@@ -192,7 +192,11 @@ func (a *captureAddon) judgeRequest(f *mitmproxy.Flow) (ScopeVerdict, bool) {
 		return ScopeVerdict{}, false
 	}
 	correlation := a.hub.resolveCorrelation(correlationTokenOf(f))
-	defer correlation.finish()
+	// The unattributed fallback correlation carries no finish: a plain nil
+	// call here panicked every such request and tore the tunnel down.
+	if correlation.finish != nil {
+		defer correlation.finish()
+	}
 	if correlation.invocation.SessionID == "" {
 		return ScopeVerdict{}, false
 	}

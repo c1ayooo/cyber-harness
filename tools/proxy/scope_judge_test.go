@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/chainreactors/cyber/core/operation"
+	"github.com/chainreactors/proxyclient"
 	mitmproxy "github.com/chainreactors/utils/mitmproxy/proxy"
 )
 
@@ -333,5 +334,53 @@ func TestScopeJudgeExemptionIsPlatformPlumbing(t *testing.T) {
 	resp3.Body.Close()
 	if resp3.StatusCode != http.StatusForbidden || !containsString(string(body3), "scope_rules_refused") {
 		t.Fatalf("without the exemption the miss must refuse: %d %s", resp3.StatusCode, body3)
+	}
+}
+
+// TestUnattributedConnectTunnelsThrough keeps the judge's deferred finish from
+// tearing tunnels down: a request with no correlation lease (no proxy
+// credentials, or a lease already released) reaches judgeRequest, the deferred
+// finish runs on a correlation that never had one, and a nil finish panicked
+// every such CONNECT — the tunnel died with the connection (production saw
+// hundreds of reset tunnels a night). Unattributed traffic stays unjudged
+// plumbing: it must tunnel through, reach the target, and leave no verdict.
+func TestUnattributedConnectTunnelsThrough(t *testing.T) {
+	var hits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+
+	hub := startHub(t, true)
+	hub.SetScopeJudge(&cannedJudge{byHost: map[string]hostDecision{
+		"127.0.0.1": {action: ActionRecord},
+	}})
+
+	// Force the CONNECT form the way the MITM tests do: the proxyclient dialer
+	// tunnels every request, so the plain-HTTP fixture still exercises the
+	// tunnel path. No proxy credentials — the unattributed plumbing.
+	dial, err := proxyclient.NewClient(mustParseProxyURL(hub.ProxyURL()))
+	if err != nil {
+		t.Fatalf("proxy client: %v", err)
+	}
+	client := &http.Client{
+		Transport: &http.Transport{DialContext: dial.DialContext, DisableKeepAlives: true},
+		Timeout:   5 * time.Second,
+	}
+	resp, err := client.Get(target.URL + "/tunnel")
+	if err != nil {
+		t.Fatalf("unattributed CONNECT through the hub: %v", err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("tunneled status = %d, want 200", resp.StatusCode)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("target hit %d times, want 1", hits.Load())
+	}
+	if len(waitForFlows(t, hub.store, 1)) == 0 {
+		t.Fatalf("tunneled exchange not captured")
 	}
 }
