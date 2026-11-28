@@ -25,6 +25,7 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 
 	"github.com/chainreactors/cyber/exts/4zfence/globalfence"
+	"github.com/chainreactors/cyber/exts/4zfence/scoperules"
 )
 
 // Bind the guardrail runtime whose journal shape and approval lifecycle the
@@ -53,9 +54,48 @@ func (e *Extension) admit(ctx context.Context, ev toolhooks.CallEvent) (toolhook
 			}
 		}
 	}
+	// The project command fence (4zdesign/20): the manifest's command section
+	// judges command-like calls the way the proxy judges requests — the object
+	// axis (the targets the command touches, extracted lexically) and the
+	// content axis (the raw text) against one rule table. A refusal denies the
+	// call here: the fence's fallback is refuse-and-queue, the same semantics
+	// the traffic fence's default miss carries, and the reason names the rule
+	// (rule=) and the refused targets (target=) the control plane parses into
+	// the pending-asset flow. A record verdict passes this stage and still
+	// reaches the policy judge below, whose risk judgment is independent of
+	// the project's range.
+	if commandLikeCall(ev.Call) {
+		if scopes, _, _ := e.stores(); scopes != nil {
+			if verdict, judged := scopes.JudgeCommandSession(operation.InvocationFromContext(ctx).SessionID, commandText(ev.Call)); judged {
+				reason := commandFenceReason(verdict)
+				// The decision records what HAPPENED to the call: a record
+				// verdict passed this stage; anything else was refused here —
+				// the section's review default is refuse-and-queue, not a hold.
+				action := guardrailext.Action_ACTION_RECORD
+				if verdict.Action != scoperules.ActionRecord {
+					action = guardrailext.Action_ACTION_BLOCK
+				}
+				e.emitDecision(ctx, &guardrailext.Decision{Action: action, Reason: reason}, ev)
+				if verdict.Action != scoperules.ActionRecord {
+					return denied(reason), nil
+				}
+			}
+		}
+	}
 	// The policy judge (4zdesign/19 E3-3) runs last: a red line denies — or holds
 	// — before any model judge sees the invocation.
 	return e.judge(ctx, ev, e.options)
+}
+
+// commandFenceReason renders one command-fence verdict as the decision
+// reason: a hit names its rule with the rule= token (the control plane's
+// documented parse convention), a default miss carries no rule token but its
+// verdict text already names the refused targets with target= tokens.
+func commandFenceReason(verdict scoperules.Verdict) string {
+	if verdict.RuleID != "" {
+		return "rule=" + verdict.RuleID + " " + verdict.Reason
+	}
+	return verdict.Reason
 }
 
 // redLine enforces one instance-fence row: a deny refuses here, a review

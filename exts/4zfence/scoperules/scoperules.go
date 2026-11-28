@@ -55,12 +55,15 @@ type Rule struct {
 
 // Set is one parsed project rule set. Shadow means judge and record but
 // always forward: the verdict travels to the control plane while no request
-// is held or refused.
+// is held or refused. Command is the command-fence half of the same document
+// (commandscope.go): absent on every manifest written before it existed, and
+// every old node ignores it the same way.
 type Set struct {
-	Enabled       bool   `json:"enabled"`
-	DefaultAction string `json:"default_action"`
-	Shadow        bool   `json:"shadow"`
-	Rules         []Rule `json:"rules"`
+	Enabled       bool           `json:"enabled"`
+	DefaultAction string         `json:"default_action"`
+	Shadow        bool           `json:"shadow"`
+	Rules         []Rule         `json:"rules"`
+	Command       CommandSection `json:"command,omitempty"`
 }
 
 // Verdict is one judged request — the payload contract's wire shape
@@ -102,6 +105,9 @@ func Parse(raw []byte) (*Set, error) {
 		if rule.Host == "" {
 			return nil, fmt.Errorf("scope rules: rule %q has no host", rule.ID)
 		}
+	}
+	if err := parseCommandSection(&set.Command); err != nil {
+		return nil, err
 	}
 	return &set, nil
 }
@@ -490,6 +496,17 @@ func (s *Store) JudgeSession(sessionID, method, rawURL string) (Verdict, bool) {
 	set := s.storeSets[sessionID]
 	s.storeMu.RUnlock()
 	return set.Judge(method, rawURL)
+}
+
+// JudgeCommandSession judges one command attributed to a session against the
+// set's command section (commandscope.go). judged is false when the session
+// has no set, or the section is absent or disabled — the command fence then
+// judges nothing, exactly like the traffic fence with no rules.
+func (s *Store) JudgeCommandSession(sessionID, raw string) (Verdict, bool) {
+	s.storeMu.RLock()
+	set := s.storeSets[sessionID]
+	s.storeMu.RUnlock()
+	return set.JudgeCommand(raw)
 }
 
 // InheritSessionRules copies the parent session's rule set to the child
