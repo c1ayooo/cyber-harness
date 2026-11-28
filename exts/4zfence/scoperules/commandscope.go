@@ -292,8 +292,11 @@ func (s *Set) JudgeCommand(raw string) (Verdict, bool) {
 				continue
 			}
 		}
+		// The hit reason describes the cells without the target= token: that
+		// token names REFUSED targets on the wire, and a hit must never be
+		// misread as one by the control plane's parser.
 		return Verdict{Action: rule.Action, RuleID: rule.ID,
-			Reason: fmt.Sprintf("命中命令围栏规则 %s（target=%s content=%s）", rule.ID, rule.Target, rule.Content),
+			Reason: fmt.Sprintf("命中命令围栏规则 %s（对象 %s / 内容 %s）", rule.ID, rule.Target, rule.Content),
 			Shadow: s.Shadow}, true
 	}
 	verdict := Verdict{Action: s.Command.DefaultAction,
