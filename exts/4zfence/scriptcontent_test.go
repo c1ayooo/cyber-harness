@@ -222,3 +222,28 @@ func TestAdmitScriptContentWithoutWorkDir(t *testing.T) {
 		t.Fatalf("a call with no workspace was judged as script execution: %v", allowed.Deny)
 	}
 }
+
+// A privilege wrapper in front of the interpreter runs the same script, so
+// the content is judged through sudo and doas, with and without their
+// options; a wrapper in front of a reading verb is still a read.
+func TestAdmitScriptContentBehindPrivilegeWrapper(t *testing.T) {
+	e, _, dir := scriptFence(t)
+	writeScript(t, dir, "case-x.sh", "#!/bin/sh\nmkfs.ext4 /dev/sda1\n")
+	cases := []struct{ cmd, op string }{
+		{"sudo sh case-x.sh", "op-sc-wrap-1"},
+		{"/usr/bin/sudo -E bash case-x.sh", "op-sc-wrap-2"},
+		{"sudo -u root sh case-x.sh", "op-sc-wrap-3"},
+		{"doas sh case-x.sh", "op-sc-wrap-4"},
+		{"SUDO sh case-x.sh", "op-sc-wrap-5"},
+	}
+	for _, c := range cases {
+		if deny := scriptCall(t, e, dir, c.cmd, c.op); deny.Deny == nil ||
+			!strings.Contains(deny.Deny.Error(), "【4zrcin 平台管控·非目标防御】") {
+			t.Errorf("%s: the script content passed behind the wrapper: %v", c.cmd, deny.Deny)
+		}
+	}
+	if deny := scriptCall(t, e, dir, "sudo cat case-x.sh", "op-sc-wrap-read"); deny.Deny != nil &&
+		strings.Contains(deny.Deny.Error(), "平台管控") {
+		t.Errorf("sudo cat case-x.sh: a read was judged: %v", deny.Deny)
+	}
+}

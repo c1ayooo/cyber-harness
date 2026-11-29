@@ -270,9 +270,10 @@ func localScriptContent(ctx context.Context, text string) (string, bool) {
 // text. Form one: the first word is a known interpreter and the first
 // non-flag argument names the file. Form two: the first word itself is
 // path-like (a path separator, a drive letter, or a script ending) and names
-// the file.
+// the file. A privilege wrapper in front is stepped over first: it runs the
+// same script.
 func executedScriptPath(text string) (string, bool) {
-	fields := strings.Fields(text)
+	fields := skipPrivilegeWrappers(strings.Fields(text))
 	if len(fields) == 0 {
 		return "", false
 	}
@@ -290,6 +291,31 @@ func executedScriptPath(text string) (string, bool) {
 		return first, true
 	}
 	return "", false
+}
+
+// privilegeWrappers run the command that follows them unchanged, so a script
+// behind one is still executed. wrapperFlagsWithValue are their options that
+// consume the following word.
+var privilegeWrappers = map[string]bool{"sudo": true, "doas": true}
+
+var wrapperFlagsWithValue = map[string]bool{
+	"-u": true, "-g": true, "-p": true, "-c": true, "-C": true, "-D": true,
+	"-r": true, "-R": true, "-t": true, "-T": true, "-h": true,
+}
+
+// skipPrivilegeWrappers drops leading sudo/doas words and their options.
+func skipPrivilegeWrappers(fields []string) []string {
+	for len(fields) > 0 && privilegeWrappers[strings.ToLower(filepath.Base(unquoteWord(fields[0])))] {
+		fields = fields[1:]
+		for len(fields) > 0 && strings.HasPrefix(fields[0], "-") {
+			flag := fields[0]
+			fields = fields[1:]
+			if wrapperFlagsWithValue[flag] && len(fields) > 0 {
+				fields = fields[1:]
+			}
+		}
+	}
+	return fields
 }
 
 // isDrivePath reports the Windows drive-letter form (C:\... or C:/...).
