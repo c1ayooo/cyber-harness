@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 
@@ -92,7 +93,12 @@ func routeNodeTraffic(s *Service, ctx context.Context, envelope *aop.Envelope, w
 			fail(envelope.GetId(), "TRAFFIC_FAILED", err)
 			return
 		}
-		_ = send(envelope.GetId(), "", reply)
+		if err := send(envelope.GetId(), "", reply); err != nil {
+			// The node answered, but the asking connection is gone: the
+			// caller will time out on its side. Say so instead of dropping
+			// the answer silently.
+			log.Printf("traffic: node %s replied but the application connection refused the reply: %v", routing.Node, err)
+		}
 	}()
 	return true
 }
