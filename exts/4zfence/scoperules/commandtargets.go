@@ -89,9 +89,20 @@ func commandTargets(raw string) ([]string, bool) {
 		// Sentence punctuation right after a bare URL ("curl http://10.0.0.5;")
 		// is not part of the host.
 		m := strings.TrimRight(rest[loc[0]:loc[1]], ".,;:!?'\")")
+		// A hostname never carries non-ASCII text: a URL glued to prose ends
+		// where the prose begins.
+		if i := strings.IndexFunc(m, func(r rune) bool { return r >= 0x80 }); i >= 0 {
+			m = m[:i]
+		}
 		scheme := m[:strings.Index(m, "://")]
 		if !networkSchemes[scheme] {
-			continue // php://stdin and file:///etc/hosts name no host
+			// php://filter/convert.base64-encode/… and file:///etc/hosts name
+			// a resource: the whole wrapper is spent so no pass reads a
+			// dotted segment of it as a host.
+			for i := loc[0]; i < loc[0]+len(m); i++ {
+				buf[i] = ' '
+			}
+			continue
 		}
 		host := m[len(scheme)+3:]
 		// The authority ends at the first path, query or fragment; the user
@@ -238,10 +249,10 @@ func wholeWordPosition(s string, start, end int) bool {
 	if start >= 9 && (strings.HasSuffix(s[:start], "/dev/tcp/") || strings.HasSuffix(s[:start], "/dev/udp/")) {
 		return true
 	}
-	if start > 0 && strings.IndexByte(" \t\r\n\"'`=([{@,;|", s[start-1]) < 0 {
+	if start > 0 && s[start-1] < 0x80 && strings.IndexByte(" \t\r\n\"'`=([{@,;|", s[start-1]) < 0 {
 		return false
 	}
-	return end == len(s) || strings.IndexByte(" \t\r\n\"'`)}]:,;|&", s[end]) >= 0
+	return end == len(s) || s[end] >= 0x80 || strings.IndexByte(" \t\r\n\"'`)}]:,;|&", s[end]) >= 0
 }
 
 func isASCIIDigit(b byte) bool { return b >= '0' && b <= '9' }
@@ -259,7 +270,7 @@ var networkSchemes = map[string]bool{
 
 // wordStartsBefore reports whether the match at start begins a shell word.
 func wordStartsBefore(s string, start int) bool {
-	return start == 0 || strings.IndexByte(" \t\r\n\"'`=([{@,;|", s[start-1]) >= 0
+	return start == 0 || s[start-1] >= 0x80 || strings.IndexByte(" \t\r\n\"'`=([{@,;|", s[start-1]) >= 0
 }
 
 // inlineCodeStartRe finds an interpreter's inline code argument: python -c,
@@ -276,6 +287,12 @@ var jsonpathValueRe = regexp.MustCompile("jsonpath=('[^']*'|\"[^\"]*\"|\\S+)")
 // an inline request connects to is still a target. Offsets are kept.
 func maskInlineCode(s string) string {
 	out := []byte(s)
+	for _, re := range []*regexp.Regexp{moduleArgumentRe, packageNamesRe} {
+		for _, loc := range re.FindAllStringSubmatchIndex(s, -1) {
+			blankExceptAddresses(out, s, loc[2], loc[3])
+		}
+	}
+	maskHereDocuments(out, s)
 	for _, re := range []*regexp.Regexp{inlineCodeStartRe, jsonpathValueRe} {
 		for _, loc := range re.FindAllStringIndex(s, -1) {
 			from, to := loc[1], loc[1]
@@ -303,6 +320,45 @@ func maskInlineCode(s string) string {
 	return string(out)
 }
 
+// moduleArgumentRe finds the module named after an interpreter's -m
+// (python -m json.tool); packageNamesRe finds what a package manager
+// installs (pip install zope.interface).
+var (
+	moduleArgumentRe = regexp.MustCompile("(?:^|[\\s\"'`(;&|])(?:\\S*/)?python[0-9.]*\\s+(?:-{1,2}\\S+\\s+)*-m\\s+(\\S+)")
+	packageNamesRe   = regexp.MustCompile("(?:^|[\\s\"'`(;&|])(?:\\S*/)?(?:pip[0-9.]*|npm|pnpm|yarn|gem|cargo|apt(?:-get)?|dnf|yum)\\s+(?:install|add|get\\s+install)\\s+([^|;&\n]*)")
+)
+
+// hereDocumentRe finds the opening of a here-document and its delimiter.
+var hereDocumentRe = regexp.MustCompile(`<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?[^\n]*\n`)
+
+// maskHereDocuments blanks here-document bodies, keeping the URL and address
+// literals inside them: the body is program text or file content, not hosts.
+func maskHereDocuments(out []byte, s string) {
+	for _, loc := range hereDocumentRe.FindAllStringSubmatchIndex(s, -1) {
+		delim := s[loc[2]:loc[3]]
+		// The body starts after the opening line's newline, wherever the
+		// match itself ended.
+		nl := strings.IndexByte(s[loc[0]:], '\n')
+		if nl < 0 {
+			continue
+		}
+		start := loc[0] + nl + 1
+		body := start
+		for {
+			end := strings.IndexByte(s[body:], '\n')
+			if end < 0 {
+				blankExceptAddresses(out, s, start, len(s))
+				break
+			}
+			if strings.TrimLeft(s[body:body+end], "\t") == delim {
+				blankExceptAddresses(out, s, start, body)
+				break
+			}
+			body += end + 1
+		}
+	}
+}
+
 func blankExceptAddresses(out []byte, s string, from, to int) {
 	if to <= from {
 		return
@@ -311,6 +367,9 @@ func blankExceptAddresses(out []byte, s string, from, to int) {
 	keep := make([]bool, len(span))
 	for _, re := range []*regexp.Regexp{urlRe, cidrRe, ipv4Re} {
 		for _, loc := range re.FindAllStringIndex(span, -1) {
+			if re == ipv4Re && versionAfter(span, loc[0]) {
+				continue // a version comparison ("pkg==4.10.0.84"), not an address
+			}
 			for i := loc[0]; i < loc[1]; i++ {
 				keep[i] = true
 			}

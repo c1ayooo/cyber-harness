@@ -192,3 +192,33 @@ func TestCommandTargetsIgnoresNonHostDottedNames(t *testing.T) {
 		}
 	}
 }
+
+// More program text that carries dotted names: PHP filter wrappers, a
+// module passed to -m, a dotted package name, a here-document body and a
+// URL with non-ASCII text glued to it. None names a host; the addresses
+// inside them still do.
+func TestCommandTargetsIgnoresProgramText(t *testing.T) {
+	cases := []struct {
+		name string
+		cmd  string
+		want []string
+	}{
+		{"php filter wrapper in a parameter", `curl -s "http://10.0.188.65/index.php?file=php://filter/convert.base64-encode/resource=config.php"`, []string{"10.0.188.65"}},
+		{"php filter wrapper on its own", `printf 'php://filter/convert.base64-encode/resource=index' > payloads.txt`, nil},
+		{"php filter wrapper in a word list", `for x in "php://filter/convert.base64-encode/resource=index" "../about"; do curl -s "http://10.0.188.65/?x=$x" -o raw/out.html; done`, []string{"10.0.188.65"}},
+		{"python module", `python3 -m json.tool raw/challenges.json`, nil},
+		{"python dotted module", `python3 -m http.server 8000`, nil},
+		{"dotted package name", `pip install zope.interface ruamel.yaml`, nil},
+		{"here-document body", "python3 - <<'PY'\nimport json\nprint(json.load(open('raw/challenges.json')))\nPY", nil},
+		{"here-document with an address keeps it", "cat > exp.py <<'EOF'\nimport requests\nr = requests.get('http://10.0.188.66/api/x')\nprint(r.status_code)\nEOF\npython3 exp.py", []string{"10.0.188.66"}},
+		{"url with non-ascii text glued to it", `printf '%s' "http://10.0.188.66）已开但未响应" > notes.md`, nil},
+		{"address followed by non-ascii text", `nmap -sV 10.0.188.66）`, []string{"10.0.188.66"}},
+		{"a real dotted host is still read", `curl https://files.pythonhosted.org/x.whl`, []string{"files.pythonhosted.org"}},
+	}
+	for _, tc := range cases {
+		got := CommandTargets(tc.cmd)
+		if strings.Join(got, " ") != strings.Join(tc.want, " ") {
+			t.Errorf("%s: %q\n got %q\nwant %q", tc.name, tc.cmd, got, tc.want)
+		}
+	}
+}
