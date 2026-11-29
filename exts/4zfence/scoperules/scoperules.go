@@ -237,6 +237,12 @@ func RequestHost(rawURL string) string {
 	return CanonicalHost(parsed.Hostname())
 }
 
+// ruleMatches compares the path in two forms: the escaped RequestURI as it
+// came in, and canonicalPath's server-eye view. A record row needs
+// BOTH inside its prefix — a raw hit on /api/ must not survive a canonical
+// escape to /admin — while a deny row (review, block) hits when EITHER form
+// lands in its prefix, so no spelling of /admin slips through. Method and
+// host matching are unchanged.
 func ruleMatches(rule Rule, method, host, path string) bool {
 	if !methodMatches(rule.Method, method) {
 		return false
@@ -244,6 +250,15 @@ func ruleMatches(rule Rule, method, host, path string) bool {
 	if !hostMatches(rule.Host, host) {
 		return false
 	}
+	canon := canonicalPath(path)
+	if rule.Action == ActionRecord {
+		return under(rule, path) && under(rule, canon)
+	}
+	return under(rule, path) || under(rule, canon)
+}
+
+// under is one row's prefix comparison: an empty prefix means /.
+func under(rule Rule, path string) bool {
 	prefix := rule.PathPrefix
 	if prefix == "" {
 		prefix = "/"

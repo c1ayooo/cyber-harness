@@ -126,6 +126,76 @@ func TestJudgeFirstHitWins(t *testing.T) {
 	}
 }
 
+// A deny row compared against the raw string lets encodings, dot segments,
+// redundant slashes and path parameters hide the path the server will act
+// on — the server reads every one of these forms as /admin, so the fence
+// must hit whichever form says so. Before the fix all of them bypassed the
+// /admin deny row into the record row below it.
+func TestJudgeDenyRowMatchesCanonicalPath(t *testing.T) {
+	set := &Set{Enabled: true, DefaultAction: ActionRecord, Rules: []Rule{
+		{ID: "adm", Action: ActionBlock, Method: "*", Host: "t.example", PathPrefix: "/admin"},
+		{ID: "rest", Action: ActionRecord, Method: "*", Host: "t.example"},
+	}}
+	for _, path := range []string{
+		"/admin",
+		"/%61dmin",
+		"/adm%69n",
+		"/./admin",
+		"/x/../admin",
+		"//admin",
+		"/;/admin",
+		"/%2fadmin",
+		"/%2e/admin",
+		"/admin/users",
+		"/admin;x=1",
+	} {
+		verdict, judged := set.Judge("GET", "https://t.example"+path)
+		if !judged || verdict.Action != ActionBlock || verdict.RuleID != "adm" {
+			t.Errorf("%s = %+v judged=%v, want block/adm", path, verdict, judged)
+		}
+	}
+}
+
+// An allow row compared against the raw string lets relative traversal land
+// inside its prefix: the server reads /api/../admin as /admin, outside
+// /api/, so the row must exclude the canonical form too. Before the fix all
+// of these hit the allow row and took record instead of the default action.
+func TestJudgeAllowRowExcludesCanonicalEscape(t *testing.T) {
+	set := &Set{Enabled: true, DefaultAction: ActionReview, Rules: []Rule{
+		{ID: "api", Action: ActionRecord, Method: "*", Host: "t.example", PathPrefix: "/api/"},
+	}}
+	for _, path := range []string{
+		"/api/../admin",
+		"/api/%2e%2e/admin",
+		"/api//../admin",
+		"/api/%2f..%2fadmin",
+		"/api/;/../admin",
+		"/api/../../etc/passwd",
+		"/api/..%2f..%2fadmin",
+		"/api/\\..\\admin",
+		"/api/v1/../../../admin",
+	} {
+		verdict, judged := set.Judge("GET", "https://t.example"+path)
+		if !judged || verdict.RuleID != "" || !verdict.DefaultMissed {
+			t.Errorf("%s = %+v judged=%v, want the default action", path, verdict, judged)
+		}
+	}
+	// /api/./admin canonicalizes to /api/admin, inside the allow range, so
+	// it must stay record: excluding traversal spellings must not push a
+	// normal dot segment within range to the default action.
+	if verdict, judged := set.Judge("GET", "https://t.example/api/./admin"); !judged || verdict.Action != ActionRecord || verdict.RuleID != "api" {
+		t.Errorf("/api/./admin = %+v judged=%v, want record/api", verdict, judged)
+	}
+	// Plain allowed paths and query-string spellings are unaffected by
+	// canonicalization.
+	for _, path := range []string{"/api/v1", "/api/", "/api/v1?x=1"} {
+		verdict, judged := set.Judge("GET", "https://t.example"+path)
+		if !judged || verdict.Action != ActionRecord || verdict.RuleID != "api" {
+			t.Errorf("%s = %+v judged=%v, want record/api", path, verdict, judged)
+		}
+	}
+}
+
 // One domain row covers the bare host and every subdomain (fork patch 26),
 // whatever spelling the row carried: an exact host, the "*." form and the
 // legacy "." form all land on the same comparison, so the control plane can
@@ -363,6 +433,48 @@ func TestInheritSessionRules(t *testing.T) {
 	testStore.InheritSessionRules("sess-parent", "sess-parent")
 	if _, judged := testStore.JudgeSession("sess-x", "GET", "http://x/"); judged {
 		t.Fatal("empty parent registered rules")
+	}
+}
+
+// canonicalPath one step at a time: the query string is appended back
+// verbatim, percent-decoding runs once (a decoded / and . must be visible
+// to the later steps), a failed decode keeps the original, backslashes are
+// slashes, consecutive slashes merge, path parameters strip off (a segment
+// left empty drops), dot segments resolve (.. at the root drops), the
+// result always starts with /, and the empty input lands on /.
+func TestCanonicalPath(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"", "/"},
+		{"/", "/"},
+		{"//", "/"},
+		{"?x=1", "/?x=1"},
+		{"/a?x=1", "/a?x=1"},
+		{"/x/../admin?y=1", "/admin?y=1"},
+		{"/%61dmin", "/admin"},
+		{"/adm%69n", "/admin"},
+		{"/%2fadmin", "/admin"},
+		{"/%2e/admin", "/admin"},
+		{"/a/%2e%2e/b", "/b"},
+		{"/%zz", "/%zz"},
+		{"/a%2zzb", "/a%2zzb"},
+		{"\\a\\..\\b", "/b"},
+		{"/a//b///c", "/a/b/c"},
+		{"/a;x=1/b;y", "/a/b"},
+		{"/;/admin", "/admin"},
+		{"/;/", "/"},
+		{"/a/./b", "/a/b"},
+		{"/a/../b", "/b"},
+		{"/..", "/"},
+		{"/../..", "/"},
+		{"/../../x", "/x"},
+		{"/api/", "/api/"},
+		{"/api/./", "/api/"},
+		{"/x/../", "/"},
+	}
+	for _, tc := range cases {
+		if got := canonicalPath(tc.in); got != tc.want {
+			t.Errorf("canonicalPath(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }
 
