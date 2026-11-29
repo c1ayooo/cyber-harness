@@ -118,16 +118,21 @@ func (e *Extension) admit(ctx context.Context, ev toolhooks.CallEvent) (toolhook
 					// the ordinary approval lifecycle (红队 CMD-3): the
 					// operator's own row named this shape as human-decision
 					// territory, same as the instance red lines and the traffic
-					// fence's review rows. The section DEFAULT review is
-					// different — refuse-and-queue below: the approval that
-					// matters is the ASSET's (pending flow), and approving one
-					// request cannot admit the target.
+					// fence's review rows.
 					return e.reviewRow(ctx, ev, reason)
 				default:
-					// Block rows and the default miss: refuse-and-queue — the
-					// reason names the rule (rule=) and the refused targets
-					// (target=) the control plane parses into the pending-asset
-					// flow.
+					// The section DEFAULT review names literals no row admits.
+					// The judge may clear it first — a command that merely
+					// mentions such a literal (payload text, a word list) passes
+					// with a record; anything else keeps the refusal, because the
+					// approval that admits a target is the ASSET's (pending flow)
+					// and no single request can grant it. Block rows never ask.
+					if verdict.DefaultMissed && e.judgeClearsDefaultMiss(ctx, ev, reason) {
+						return toolhooks.Admission{}, nil
+					}
+					// Refuse-and-queue: the reason names the rule (rule=) and the
+					// refused targets (target=) the control plane parses into the
+					// pending-asset flow.
 					e.emitDecision(ctx, &guardrailext.Decision{Action: guardrailext.Action_ACTION_BLOCK, Reason: reason}, ev)
 					return denied(reason), nil
 				}
@@ -154,6 +159,25 @@ func (e *Extension) builtinRow(ctx context.Context, ev toolhooks.CallEvent, row 
 		return denied(builtinDenyMessage(reason, row.Category)), nil
 	}
 	return e.reviewRow(ctx, ev, reason)
+}
+
+// judgeClearsDefaultMiss lets the configured judge clear the command fence's
+// default review before the refuse-and-queue outcome. The judge sees the
+// verdict's reason, which names the literals no row admits; only an explicit
+// allowance changes anything. The record it leaves carries the refused
+// literals as plain text — without the target= token — so a cleared call
+// queues no asset.
+func (e *Extension) judgeClearsDefaultMiss(ctx context.Context, ev toolhooks.CallEvent, reason string) bool {
+	if e.policy == nil || e.options.shadow || !e.options.inScope(ev.Call.GetName()) {
+		return false
+	}
+	verdict := e.judgeRow(ctx, ev, reason)
+	if verdict.Action != guardrailext.Action_ACTION_RECORD {
+		return false
+	}
+	e.emitDecision(ctx, &guardrailext.Decision{Action: guardrailext.Action_ACTION_RECORD,
+		Reason: strings.ReplaceAll(reason, "target=", "") + "；裁判放行：" + verdict.Reason}, ev)
+	return true
 }
 
 // reviewRow enforces one review-row hit (a built-in row, an instance red

@@ -572,3 +572,61 @@ func TestReviewRowJudgeWithoutHitCapabilityStillJudges(t *testing.T) {
 		t.Fatalf("plain seam published %+v, want one record", decisions)
 	}
 }
+
+// The section DEFAULT review (a command names a literal no row admits) also
+// meets the judge first: when the judge clears it, the call passes with a
+// record and nothing is queued for the asset flow; review, block, a judge
+// that cannot answer and no judge at all keep the refuse-and-queue outcome.
+func TestDefaultReviewMeetsJudge(t *testing.T) {
+	const set = `{"enabled":true,"default_action":"record","rules":[],"command":{"enabled":true,"default_action":"review","rules":[{"action":"record","target":"10.0.0.0/8","content":"*"}]}}`
+	const command = `for u in 'https://marketplace.dify.ai/' 'http://10.0.0.5/'; do curl -s -m 8 "http://10.0.188.65/?u=$u" -o raw/o.html; done`
+
+	jAllow := &rowJudge{decision: &guardrailext.Decision{Action: guardrailext.Action_ACTION_RECORD, Reason: "payload text, not a request"}}
+	e, _, judge, collected := reviewRowFixture(t, fenceconfig.Config{}, jAllow)
+	if err := e.scopes.SetRules("sess-dm", []byte(set)); err != nil {
+		t.Fatal(err)
+	}
+	if admission := rowAdmit(t, e, "sess-dm", command, "op-dm-allow"); admission.Deny != nil {
+		t.Fatalf("judge ALLOW: denied %v", admission.Deny)
+	}
+	if calls, hit := judge.snapshot(); calls != 1 || !strings.Contains(hit, "范围外 target=marketplace.dify.ai") {
+		t.Fatalf("judge ALLOW: calls %d, hit %q; want one call naming the refused target", calls, hit)
+	}
+	decisions := rowDecisions(t, collected())
+	if len(decisions) != 1 || decisions[0].Action != guardrailext.Action_ACTION_RECORD ||
+		!strings.Contains(decisions[0].Reason, "裁判放行") || strings.Contains(decisions[0].Reason, "target=") {
+		t.Fatalf("judge ALLOW: decisions %v; want one record carrying the allowance and no target= token", decisionReasons(decisions))
+	}
+
+	jReview := &rowJudge{decision: &guardrailext.Decision{Action: guardrailext.Action_ACTION_REVIEW, Reason: "operator should admit the target"}}
+	e, _, judge, _ = reviewRowFixture(t, fenceconfig.Config{}, jReview)
+	if err := e.scopes.SetRules("sess-dm", []byte(set)); err != nil {
+		t.Fatal(err)
+	}
+	admission := rowAdmit(t, e, "sess-dm", command, "op-dm-review")
+	if admission.Deny == nil || !strings.Contains(admission.Deny.Error(), "target=marketplace.dify.ai") {
+		t.Fatalf("judge REVIEW: admission %v; want the refusal that queues the asset", admission.Deny)
+	}
+	if calls, _ := judge.snapshot(); calls != 1 {
+		t.Fatalf("judge REVIEW: calls %d, want 1", calls)
+	}
+
+	e, _, judge, _ = reviewRowFixture(t, fenceconfig.Config{}, nil)
+	if judge != nil {
+		t.Fatal("a judge was installed in the no-judge fixture")
+	}
+	if err := e.scopes.SetRules("sess-dm", []byte(set)); err != nil {
+		t.Fatal(err)
+	}
+	if admission := rowAdmit(t, e, "sess-dm", command, "op-dm-plain"); admission.Deny == nil || !strings.Contains(admission.Deny.Error(), "target=marketplace.dify.ai") {
+		t.Fatalf("no judge: admission %v; want the refusal as before", admission.Deny)
+	}
+}
+
+func decisionReasons(decisions []*guardrailext.Decision) []string {
+	out := make([]string, 0, len(decisions))
+	for _, d := range decisions {
+		out = append(out, d.Action.String()+":"+d.Reason)
+	}
+	return out
+}
