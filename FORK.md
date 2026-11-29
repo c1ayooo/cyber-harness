@@ -156,6 +156,20 @@ file whose directory is excluded; it is removed, and `.gitignore` is upstream ag
     the end so coding agents — which auto-read only the root AGENTS.md — see
     the fork's red lines where they actually read. Rollback: delete the
     appended section.
+- **the Hub forwards node-directed traffic to the named node (4zrcin spec 24, node default egress proxy)**
+  - hooks: `pkg/web/service/application_dispatch.go` (3), `pkg/web/service/agents_mux.go` (3)
+  - the dispatch hook intercepts a `4zrcin.NodeRouting` sidecar payload before
+    the namespace mux; the agent-mux hook completes the waiting forwarder with
+    the node's native traffic reply. The logic lives in the fork-owned new
+    files `pkg/web/service/traffic_forward.go` and
+    `aop/payloads/noderouting.go` (the payload package stays stdlib+anypb, so
+    the control plane imports the same shapes). Cause: the `traffic` namespace
+    binds only inside the scan process, so control-plane routing requests need
+    an explicit-node bridge across the Hub. Tests:
+    `pkg/web/service/traffic_forward_test.go` (forward/reply/cancel/error
+    shapes over the in-memory agent fake), `aop/payloads/payloads_test.go`
+    (`TestNodeRouting`). Rollback: delete the hook lines and the two new
+    files; the upstream messages are untouched.
 
 ### Upstream files moved into fork-owned packages
 
