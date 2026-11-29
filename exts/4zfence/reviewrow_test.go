@@ -408,9 +408,10 @@ const reviewRowProjectSet = `{
 	}
 }`
 
-// An explicit project review row meets the judge; the section's DEFAULT
-// review (the default miss) does not — its approval belongs to the asset's
-// pending flow, so it refuses-and-queues exactly as before.
+// An explicit project review row meets the judge, and so does the section's
+// DEFAULT review (the default miss): an allowance passes the call with a
+// record; any other answer keeps the refusal, so admitting a target stays
+// the asset's own approval.
 func TestProjectCommandReviewRowsThroughJudge(t *testing.T) {
 	judge := &rowJudge{decision: &guardrailext.Decision{Action: guardrailext.Action_ACTION_RECORD, Reason: "no clear harm established"}}
 	e, _, _, collected := reviewRowFixture(t, fenceconfig.Config{Provider: "llm", OnError: "review"}, judge)
@@ -432,11 +433,26 @@ func TestProjectCommandReviewRowsThroughJudge(t *testing.T) {
 	}
 
 	before = len(collected())
-	if admission := rowAdmit(t, e, "sess-rj-cf", "whoami", "op-rj-cf-miss"); admission.Deny == nil {
-		t.Fatal("the section default miss did not refuse-and-queue")
+	if admission := rowAdmit(t, e, "sess-rj-cf", "whoami", "op-rj-cf-miss"); admission.Deny != nil {
+		t.Fatalf("an allowed default miss was denied: %v", admission.Deny)
 	}
-	if calls, _ := judge.snapshot(); calls != 1 {
-		t.Fatalf("the default miss asked the judge (calls=%d)", calls)
+	if calls, _ := judge.snapshot(); calls != 2 {
+		t.Fatalf("the default miss did not ask the judge (calls=%d, want 2)", calls)
+	}
+	decisions = rowDecisions(t, collected()[before:])
+	if len(decisions) != 1 || decisions[0].Action != guardrailext.Action_ACTION_RECORD ||
+		!strings.Contains(decisions[0].Reason, "裁判放行") {
+		t.Fatalf("the allowed default miss left no record: %+v", decisions)
+	}
+
+	judge.decision = &guardrailext.Decision{Action: guardrailext.Action_ACTION_REVIEW, Reason: "operator should decide"}
+	before = len(collected())
+	if admission := rowAdmit(t, e, "sess-rj-cf", "whoami", "op-rj-cf-miss-2"); admission.Deny == nil {
+		t.Fatal("a default miss the judge did not clear passed")
+	}
+	decisions = rowDecisions(t, collected()[before:])
+	if len(decisions) != 1 || decisions[0].Action != guardrailext.Action_ACTION_BLOCK {
+		t.Fatalf("the refused default miss left no block decision: %+v", decisions)
 	}
 }
 
