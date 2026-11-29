@@ -105,6 +105,25 @@ func Parse(raw []byte) (*Set, error) {
 		rule.Method = strings.ToUpper(strings.TrimSpace(rule.Method))
 		rule.Host = strings.ToLower(strings.TrimSpace(rule.Host))
 		rule.PathPrefix = strings.TrimSpace(rule.PathPrefix)
+		// A CIDR row the node cannot parse would degrade at match time to the
+		// exact-hostname comparison, which can only miss — a row that looks like
+		// coverage but judges nothing. Drop it with a warning, the same row-level
+		// tolerance as the other unusable shapes. An IPv4-mapped prefix parses
+		// but can never match either: cidrHostMatches unmaps the request address
+		// before the containment check, so the address families differ. Rewrite
+		// it onto the plain IPv4 prefix it names.
+		if strings.Contains(rule.Host, "/") {
+			prefix, err := netip.ParsePrefix(rule.Host)
+			if err != nil {
+				set.Warnings = append(set.Warnings, fmt.Sprintf("rule %q dropped: node cannot parse CIDR %q", rule.ID, rule.Host))
+				continue
+			}
+			if prefix.Addr().Is4In6() && prefix.Bits() >= 96 {
+				mapped := rule.Host
+				rule.Host = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96).String()
+				set.Warnings = append(set.Warnings, fmt.Sprintf("rule %q: CIDR %q is an IPv4-mapped spelling, stored as %q", rule.ID, mapped, rule.Host))
+			}
+		}
 		switch {
 		case rule.PathPrefix != "" && !strings.HasPrefix(rule.PathPrefix, "/"):
 			set.Warnings = append(set.Warnings, fmt.Sprintf("rule %q dropped: path_prefix must start with /", rule.ID))
@@ -205,7 +224,7 @@ func RequestHost(rawURL string) string {
 	parsed, err := url.Parse(rawURL)
 	if err == nil {
 		if host := parsed.Hostname(); host != "" {
-			return host
+			return CanonicalHost(host)
 		}
 		if parsed.Host != "" || strings.Contains(rawURL, "//") {
 			return ""
@@ -215,7 +234,7 @@ func RequestHost(rawURL string) string {
 	if err != nil {
 		return ""
 	}
-	return parsed.Hostname()
+	return CanonicalHost(parsed.Hostname())
 }
 
 func ruleMatches(rule Rule, method, host, path string) bool {
@@ -245,7 +264,19 @@ func methodMatches(pattern, method string) bool {
 	return false
 }
 
+// CanonicalHost folds a host name into the form the fence judges: DNS is
+// case-blind and one trailing dot is the same fully qualified host, so a
+// deny row (or the instance deny list behind the same matcher) that misses
+// on spelling silently passes. Lowercase, trimmed, one trailing dot off —
+// no IDNA/punycode conversion.
+func CanonicalHost(host string) string {
+	host = strings.TrimSpace(host)
+	host = strings.TrimSuffix(host, ".")
+	return strings.ToLower(host)
+}
+
 func hostMatches(pattern, host string) bool {
+	host = CanonicalHost(host)
 	pattern = strings.ToLower(pattern)
 	if pattern == "*" {
 		return true
@@ -355,7 +386,7 @@ func requestTarget(rawURL string) (host, path string) {
 	if err != nil {
 		return "", "/"
 	}
-	return parsed.Hostname(), parsed.RequestURI()
+	return CanonicalHost(parsed.Hostname()), parsed.RequestURI()
 }
 
 // ---------------------------------------------------------------------------
