@@ -165,10 +165,11 @@ var (
 	// eight groups), so clock-like strings ("12:34:56") do not match
 	// (红队 OBJ-3). RE2 has no lookahead, hence the candidate-then-filter.
 	ipv6Re = regexp.MustCompile(`\b[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{0,4}){2,7}\b`)
-	// inet_aton spellings: a full 32-bit hex number (0x0a006301), mixed
-	// hex/octal dotted (0x0a.0.99.1), and leading-zero dotted
-	// (010.000.000.001). A short hex number (0xff, 0xa5) is a constant in
-	// program text, not an address, and is left alone.
+	// inet_aton spellings: mixed hex/octal dotted (0x0a.0.99.1), leading-zero
+	// dotted (010.000.000.001), and a full 32-bit hex number (0x0a006301).
+	// A hex number without a dot is only read as an address where a target
+	// can stand — the argument of a command that takes a target (nc, nmap,
+	// curl…); elsewhere it is a constant in program text (0xff, 0xffffffff).
 	numIPRe = regexp.MustCompile(`\b0[xX][0-9a-fA-F]{1,2}(?:\.[0-9a-fA-FxX]{1,4}){3}\b|\b0\d{1,3}(?:\.0?\d{1,3}){3}\b|\b0[xX][0-9a-fA-F]{8}\b`)
 	// Tokens whose last label is a document/script suffix are files, not
 	// hosts. The list is the suffixes this codebase's own commands produce;

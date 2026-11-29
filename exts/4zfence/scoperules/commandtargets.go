@@ -225,6 +225,7 @@ func commandTargets(raw string) ([]string, bool) {
 	// the canonical dotted quad so a row for 10.0.99.1 covers 0x0a006301. A
 	// hex form followed by a dot is the FIRST OCTET of a dotted spelling —
 	// RE2 has no lookahead, so that check is here, not in the pattern.
+	targetTool := targetToolSegments(rest)
 	for _, loc := range numIPRe.FindAllStringIndex(rest, -1) {
 		if versionAfter(rest, loc[0]) {
 			continue
@@ -233,6 +234,11 @@ func commandTargets(raw string) ([]string, bool) {
 			continue
 		}
 		m := rest[loc[0]:loc[1]]
+		// A hex number without a dot is an address only where a target can
+		// stand; anywhere else it is a constant (0xffffffff, 0xdeadbeef).
+		if isBareHex(m) && !targetTool[loc[0]] {
+			continue
+		}
 		if canon, ok := numericToIP(m); ok && !strings.HasPrefix(canon, "127.") {
 			push(loc[0], canon)
 		}
@@ -292,6 +298,12 @@ func wholeWordPosition(s string, start, end int) bool {
 }
 
 func isASCIIDigit(b byte) bool { return b >= '0' && b <= '9' }
+
+// isBareHex reports the 0x… spelling without a dot: a whole 32-bit number,
+// not one octet of a dotted form.
+func isBareHex(m string) bool {
+	return len(m) > 2 && (m[:2] == "0x" || m[:2] == "0X") && !strings.Contains(m, ".")
+}
 
 // networkSchemes are the URL schemes whose authority is a host. Anything
 // else (php://, file://, data:, jar:) names a resource, not a target.

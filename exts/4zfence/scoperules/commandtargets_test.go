@@ -282,7 +282,10 @@ PY`
 	}{
 		{"curl http://0x0a000105/", []string{"10.0.1.5"}},
 		{"curl http://167772165/x", []string{"10.0.0.5"}},
-		{"nmap -sV 0x0a006301", []string{"10.0.99.1"}},
+		{"nc 0x0a006301 80", []string{"10.0.99.1"}},
+		{"python3 solve.py 0xffffffff 0xdeadbeef", nil},
+		{"./exp 0xffffffff; echo 0xdeadbeef", nil},
+		{"curl http://0xa9fe0501/", []string{"169.254.5.1"}},
 		{"curl http://0x0a.0.99.1/", []string{"10.0.99.1"}},
 		{"nmap -sV 010.000.000.001", []string{"8.0.0.1"}},
 		{"nmap -sV 167772165", []string{"10.0.0.5"}},
