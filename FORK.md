@@ -129,6 +129,12 @@ are registered without a budget (已决 24). Figures are added lines against
   - tests and docs: `aop/mux_lifecycle_test.go`, `exts/scanner/prompt_cyber_test.go`, `exts/scanner/skills/skills_test.go`
 - **#43 the MCP alias bash-conflict rule is one function**
   - hooks: `exts/mcp/extension.go` (2)
+- **#44 the session prompt speaks for the fork, not for a benchmark** — identity and authorization paragraphs realigned to operator-declared boundaries (4zdesign/26 D1–D4); the cyber skill no longer pre-decides which findings the operator sees (D5); goldens regenerate via the new -update-golden test flag
+  - hooks: `exts/scanner/prompt_cyber.go` (4)
+  - tests and docs: `exts/scanner/prompt_cyber_test.go`, `exts/scanner/skills/cyber/SKILL.md`, `exts/scanner/testdata/prompt_main_system.golden`, `exts/scanner/testdata/prompt_scanner_system.golden`
+- **#45 the collaboration prompt states the send gate** — a SendDisabled option lets the prompt state that ioa send is refused instead of teaching a call the tool entry rejects; the fork assembly sets it (4zdesign/26 D6–D7). The disabled text lives in fork-added files in the same package; ioa read and the inbox guidance stay untouched
+  - hooks: `exts/ioa/client/collaboration.go` (6)
+  - tests and docs: `exts/ioa/client/prompt_send_disabled_test.go`
 - **fork notes**
   - tests and docs: `README.md`, `README_CN.md`
 - **dependencies** — the chainreactors modules resolve to the c1ayooo forks; the audit module follows patch 24

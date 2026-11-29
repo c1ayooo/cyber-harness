@@ -242,7 +242,10 @@ func buildCyberScanProfile(config config) (*cyberScanProfile, error) {
 			return nil, fmt.Errorf("load IOA skills: %v", diagnostics)
 		}
 		ioa = ioaclient.New(*config.IOA)
-		options := ioaclient.CollaborationOptions{Skills: []skills.Bundle{bundle}}
+		// Every session this assembly builds refuses ioa send at the tool
+		// entry (the shell sets CYBER_IOA_SEND_DISABLED per session), so the
+		// prompt states the gate instead of teaching the call (4zdesign/26 D7).
+		options := ioaclient.CollaborationOptions{Skills: []skills.Bundle{bundle}, SendDisabled: true}
 		if p.router != nil {
 			options.Receive = p.router.Deliver
 			options.LoadCursor = p.router.LoadCursor

@@ -19,6 +19,9 @@ import (
 
 type CollaborationOptions struct {
 	Skills []skills.Bundle
+	// SendDisabled mirrors hosts whose tool entry refuses ioa send: the
+	// prompt then states that fact instead of teaching it (4zdesign/26 D6).
+	SendDisabled bool
 	// Receive admits incoming messages to a routing extension. Nil retains
 	// direct delivery for hosts that do not install an inbox router.
 	Receive func(context.Context, inbox.Message) error
@@ -64,6 +67,9 @@ func (e *CollaborationExtension) Load(scope *extension.Scope) error {
 	if err := extension.Add(scope, prompt.Contribution{
 		Name: "ioa.collaboration.prompt", Targets: []prompt.Target{prompt.MainSystem},
 		Apply: func(_ context.Context, document *prompt.Document, _ prompt.Context) error {
+			if e.options.SendDisabled {
+				return document.After(prompt.SectionIdentity, "ioa.collaboration", prompt.Static(collaborationPromptSendDisabled))
+			}
 			return document.After(prompt.SectionIdentity, "ioa.collaboration", prompt.Static(`IOA is ready in the configured space.
 Send: ioa send <session-id-or-name> "message". Reply: add --ref-messages <message-id>.
 New messages arrive automatically. Call inbox_wait only when the current task explicitly requires waiting for future messages. Otherwise return a final response when the requested work is complete; do not wait merely because IOA is connected.
