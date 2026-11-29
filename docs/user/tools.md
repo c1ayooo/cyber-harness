@@ -58,17 +58,19 @@ Guardrail 的判定来源可配置为 `none`、`jev`、`llm` 或 `hybrid`，配�
 
 `llm` 不依赖 JEV 凭据；`hybrid` 需要同时配置 LLM 与 JEV。LLM 只收到本次调用的工具名、参数和工作目录（常见凭据会脱敏），不会收到对话历史。LLM 裁判遵循“没把握就允许”：判断不确定（含低置信/缺 confidence）按 `ALLOW` 记录；**不确定不等于失败**，只有传输失败/超时/无法解析才按 `on_error` 处理（默认 `review`，可显式 `allow`/`block`）。
 
+判定旋钮在顶层 `fence` 节，审批模式与人工审批超时在顶层 `guardrail` 节（旧的 `extensions.<节>` 嵌套写法任何 harness 二进制都不再接受；完整键表见[工具审批配置](../configuration.md#工具审批配置)）：
+
 ```yaml
-extensions:
-  guardrail:
-    provider: hybrid
-    mode: safe
-    scope: [bash, subagent]
-    allow_prefixes: ["ls ", "cat "]
-    on_error: review
-    llm:
-      base_url: https://gateway.example/v1
-      model: judge-small
+guardrail:
+  mode: safe
+fence:
+  provider: hybrid
+  scope: [bash, subagent]
+  allow_prefixes: ["ls ", "cat "]
+  on_error: review
+  llm:
+    base_url: https://gateway.example/v1
+    model: judge-small
 ```
 
 以下配置能降低误报干扰和判定成本：

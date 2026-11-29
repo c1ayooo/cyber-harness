@@ -113,7 +113,7 @@ h, err := harness.New(harness.Config{
 
 `baseConfig` 和 `sessionConfig` 由发行版提供。按常规路径调用 `h.Load` / `h.Close`，加载失败也关闭。Load 验证整个配置、初始化连接、完成分页发现后，一次性贡献所有服务命令；失败时 Set 回滚已建立的连接。命令调用经过现有 command hooks，AI 的 bash 调用仍经过 tool hooks。
 
-扩展目前是可装配的 Go API，未加入 cyber-scan 的 CLI 配置声明。完整的基础接线与生命周期说明见[扩展开发](developer/extensions.md)。[examples/rmcp](../examples/rmcp/main.go)是 AOP 远程工具节点，与此处的标准 MCP 客户端不同。
+MCP 已作为节点自己的顶层 `mcp` 配置段声明并装配进 cyber-scan（补丁 17）：`exts/mcp` 向节点注册表声明该段，装配读到至少一个 server 才装载扩展、建立连接并发现命令；没有配置时与不含 MCP 的构建一致。完整的基础接线与生命周期说明见[扩展开发](developer/extensions.md)。[examples/rmcp](../examples/rmcp/main.go)是 AOP 远程工具节点，与此处的标准 MCP 客户端不同。
 
 ## 连接已有的逆向基础设施
 
