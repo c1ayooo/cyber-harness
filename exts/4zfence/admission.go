@@ -1,11 +1,11 @@
 package fence
 
-// The fence's own tool admission (4zdesign/19 P1-4): the guaranteed audit
-// (fork patch 23b) and the instance fence red lines judge on a tool.before
+// The fence's own tool admission (4zdesign/19 P1-4): the built-in
+// non-executable list and the instance fence red lines judge on a tool.before
 // hook registered ahead of the guardrail extension, so a red line denies —
 // or holds on the ordinary approval lifecycle via guardrail's SubmitReview
 // seam (G3) — before any policy concern, and no provider state can suppress
-// the audit. The guardrail runtime keeps its policy providers (JEV, LLM,
+// the built-in list. The guardrail runtime keeps its policy providers (JEV, LLM,
 // hybrid) as the approval queue; the two judges compose through the veto
 // reducer (first deny wins) and never import each other's admission logic.
 //
@@ -21,6 +21,7 @@ import (
 	"github.com/chainreactors/cyber/core/operation"
 	toolhooks "github.com/chainreactors/cyber/core/tool/hooks"
 	guardrailext "github.com/chainreactors/cyber/exts/guardrail"
+	"github.com/chainreactors/cyber/tools/resources"
 	protobuf "google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 
@@ -36,12 +37,20 @@ func (e *Extension) Bind(rt *guardrailext.Runtime) {
 	e.guardrail = rt
 }
 
-// admit is the fence's tool.before handler: the guaranteed audit, then the
-// instance fence. An empty admission hands the call to the next judge.
+// admit is the fence's tool.before handler: the built-in non-executable
+// list, then the instance fence, then the project fence. An empty admission
+// hands the call to the next judge.
 func (e *Extension) admit(ctx context.Context, ev toolhooks.CallEvent) (toolhooks.Admission, error) {
-	// The guaranteed audit: record-only, before every policy concern.
-	if reason := BuiltinCommandReason(ev.Call); reason != "" {
-		e.emitDecision(ctx, &guardrailext.Decision{Action: guardrailext.Action_ACTION_RECORD, Reason: reason}, ev)
+	// The built-in non-executable list (the factory hard fence): only
+	// command-like calls are judged — a pattern is a statement about commands,
+	// and a write tool whose content quotes "rm -rf /" is a document, not one.
+	// A deny row refuses with the platform-control message, a review row holds
+	// on the ordinary approval lifecycle; this judges before the instance
+	// fence and every policy concern, so no provider state can suppress it.
+	if commandLikeCall(ev.Call) {
+		if row, hit := BuiltinCommandHit(commandText(ev.Call)); hit {
+			return e.builtinRow(ctx, ev, row)
+		}
 	}
 	// The instance fence: only command-like calls are judged (fork patch 35) —
 	// a pattern is a statement about commands, and a write tool whose content
@@ -112,6 +121,31 @@ func (e *Extension) admit(ctx context.Context, ev toolhooks.CallEvent) (toolhook
 	// The policy judge (4zdesign/19 E3-3) runs last: a red line denies — or holds
 	// — before any model judge sees the invocation.
 	return e.judge(ctx, ev, e.options)
+}
+
+// builtinRow enforces one built-in hit: a deny row refuses with the
+// platform-control denial — the model must see this is platform control, not
+// target-side defense, or it spends turns trying to bypass a WAF — and a
+// review row holds on the ordinary approval lifecycle, like the instance red
+// lines. The Decision event keeps the raw reason ("builtin.<id> (<desc>)");
+// only the model-visible text carries the message. Without a bound runtime
+// the hold cannot happen, so the fence fails closed.
+func (e *Extension) builtinRow(ctx context.Context, ev toolhooks.CallEvent, row resources.BuiltinRow) (toolhooks.Admission, error) {
+	reason := builtinReason(row)
+	if row.Action == builtinActionDeny {
+		e.emitDecision(ctx, &guardrailext.Decision{Action: guardrailext.Action_ACTION_BLOCK, Reason: reason}, ev)
+		return denied(builtinDenyMessage(reason, row.Category)), nil
+	}
+	rt := e.boundRuntime()
+	if rt == nil {
+		return denied(reason + "（fence admission is not bound to a guardrail runtime）"), nil
+	}
+	if admission := rt.SubmitReview(ctx, ev, &guardrailext.Decision{
+		Action: guardrailext.Action_ACTION_REVIEW, Reason: reason,
+	}); admission.Deny == nil {
+		return admission, nil
+	}
+	return denied(reason), nil
 }
 
 // commandFenceReason renders one command-fence verdict as the decision

@@ -119,12 +119,13 @@ func TestInstanceFenceDeniesFoldedCommandKey(t *testing.T) {
 	}
 }
 
-// The guaranteed audit sees a folded command key: BuiltinCommandReason reads
-// the same command text the fence judges, so the row keeps its "builtin."
-// source badge instead of falling back to unmatchable raw JSON.
-func TestBuiltinAuditSeesFoldedCommandKey(t *testing.T) {
-	if got := BuiltinCommandReason(commandCall(`{"Command":"rm -rf /"}`)); !strings.HasPrefix(got, "builtin.recursive-force-delete") {
-		t.Fatalf(`{"Command":"rm -rf /"}: builtin reason = %q, want prefix "builtin.recursive-force-delete"`, got)
+// The built-in list sees a folded command key: BuiltinCommandHit reads the
+// same command text the fence judges, so the row keeps its "builtin." source
+// badge instead of falling back to unmatchable raw JSON.
+func TestBuiltinJudgmentSeesFoldedCommandKey(t *testing.T) {
+	row, hit := BuiltinCommandHit(commandText(commandCall(`{"Command":"rm -rf /"}`)))
+	if !hit || row.ID != "b-sysdir-rm-root" {
+		t.Fatalf(`{"Command":"rm -rf /"}: builtin hit = %v, row = %+v, want b-sysdir-rm-root`, hit, row)
 	}
 }
 

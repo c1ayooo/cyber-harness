@@ -52,18 +52,19 @@ func redlineFixture(t *testing.T) (*Extension, *guardrailext.Runtime, func() []r
 	}
 }
 
-// The instance fence (spec #1 工单3) judges after the guaranteed audit and
+// The instance fence (spec #1 工单3) judges after the built-in list and
 // before every policy concern: a deny red line refuses even when no provider
 // is configured, and a review red line holds the call on the ordinary
 // approval lifecycle. The deny's audit reason carries the global.<id> prefix
-// the control plane badges. (The deny pattern deliberately avoids the builtin
-// corpus so the event count stays one per verdict.)
+// the control plane badges. (The command deliberately matches no built-in
+// row, so the event count stays one per verdict and the reason is the
+// instance fence's.)
 func TestAdmitInstanceCommandFence(t *testing.T) {
 	e, rt, collected := redlineFixture(t)
 	if err := testFence.globals.SetRules("sess-gf", []byte(`{
 		"enabled_commands": true,
 		"commands": [
-			{"id": "gf-1", "pattern": "shutdown\\s+-h\\b", "desc": "关机", "action": "deny"},
+			{"id": "gf-1", "pattern": "^kill\\s+-KILL\\b", "desc": "强杀服务", "action": "deny"},
 			{"id": "gf-2", "pattern": "^curl\\b", "action": "review"}
 		],
 		"enabled_domains": true,
@@ -75,7 +76,7 @@ func TestAdmitInstanceCommandFence(t *testing.T) {
 	ctx := operation.ContextWithInvocation(context.Background(), invocation)
 
 	deny, _ := e.admit(ctx, toolhooks.CallEvent{
-		Call:      &aop.ToolCall{Name: "bash", Arguments: &aop.EncodedValue{Data: []byte(`{"command":"shutdown -h now"}`)}},
+		Call:      &aop.ToolCall{Name: "bash", Arguments: &aop.EncodedValue{Data: []byte(`{"command":"kill -KILL myservice"}`)}},
 		Operation: &operationpb.Ref{OperationId: "op-gf-deny"},
 	})
 	if deny.Deny == nil {
@@ -131,14 +132,14 @@ func TestAdmitInstanceCommandFence(t *testing.T) {
 }
 
 // Command red lines judge command-like calls only (fork patch 35): a write
-// tool whose content quotes a blocked command is a document, not a command —
+// tool whose content quotes a red line is a document, not a command —
 // judging its text would hold every report that mentions one. A bare-string
 // argument IS a command and stays judged.
 func TestAdmitInstanceCommandFenceSkipsNonCommandCalls(t *testing.T) {
 	e, _, collected := redlineFixture(t)
 	if err := testFence.globals.SetRules("sess-gf-doc", []byte(`{
 		"enabled_commands": true,
-		"commands": [{"id": "gf-doc", "pattern": "shutdown\\s+-h\\b", "desc": "关机", "action": "deny"}]
+		"commands": [{"id": "gf-doc", "pattern": "^kill\\s+-KILL\\b", "desc": "强杀服务", "action": "deny"}]
 	}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +147,7 @@ func TestAdmitInstanceCommandFenceSkipsNonCommandCalls(t *testing.T) {
 	ctx := operation.ContextWithInvocation(context.Background(), invocation)
 
 	allowed, _ := e.admit(ctx, toolhooks.CallEvent{
-		Call:      &aop.ToolCall{Name: "write", Arguments: &aop.EncodedValue{Data: []byte(`{"path":"/tmp/report.md","content":"to shut down the host run shutdown -h now"}`)}},
+		Call:      &aop.ToolCall{Name: "write", Arguments: &aop.EncodedValue{Data: []byte(`{"path":"/tmp/report.md","content":"to stop the service run kill -KILL myservice"}`)}},
 		Operation: &operationpb.Ref{OperationId: "op-gf-doc"},
 	})
 	if allowed.Deny != nil {
@@ -157,7 +158,7 @@ func TestAdmitInstanceCommandFenceSkipsNonCommandCalls(t *testing.T) {
 	}
 
 	denied, _ := e.admit(ctx, toolhooks.CallEvent{
-		Call:      &aop.ToolCall{Name: "exec", Arguments: &aop.EncodedValue{Data: []byte(`"shutdown -h now"`)}},
+		Call:      &aop.ToolCall{Name: "exec", Arguments: &aop.EncodedValue{Data: []byte(`"kill -KILL myservice"`)}},
 		Operation: &operationpb.Ref{OperationId: "op-gf-doc-2"},
 	})
 	if denied.Deny == nil {
