@@ -121,10 +121,30 @@ func (p *llmPolicy) CheckWithConfidence(ctx context.Context, ev toolhooks.CallEv
 	return p.judge(ctx, ev, false)
 }
 
+// CheckHit implements HitContextPolicy: the screen judgment for one call a
+// red-line row stopped, with the matched row's reason riding in the prompt.
+func (p *llmPolicy) CheckHit(ctx context.Context, ev toolhooks.CallEvent, hit string) (*guardrail.Decision, error) {
+	decision, _, err := p.judgeWith(ctx, ev, false, hit)
+	return decision, err
+}
+
+// CheckHitWithConfidence is CheckHit for the hybrid seam, mirroring
+// CheckWithConfidence.
+func (p *llmPolicy) CheckHitWithConfidence(ctx context.Context, ev toolhooks.CallEvent, hit string) (*guardrail.Decision, float64, error) {
+	return p.judgeWith(ctx, ev, false, hit)
+}
+
 func (p *llmPolicy) judge(ctx context.Context, ev toolhooks.CallEvent, consequence bool) (*guardrail.Decision, float64, error) {
+	return p.judgeWith(ctx, ev, consequence, "")
+}
+
+// judgeWith is judge with an optional fence hit context: a review row's
+// matched row reason travels with the evidence so the judge knows why the
+// call was stopped. hit is empty for the plain policy stages.
+func (p *llmPolicy) judgeWith(ctx context.Context, ev toolhooks.CallEvent, consequence bool, hit string) (*guardrail.Decision, float64, error) {
 	parent := ctx
 	started := time.Now()
-	decision, confidence, err := p.complete(ctx, ev, consequence)
+	decision, confidence, err := p.complete(ctx, ev, consequence, hit)
 	if err != nil {
 		if parent.Err() != nil {
 			// Caller cancellation is not a provider failure and must not fall
@@ -140,12 +160,12 @@ func (p *llmPolicy) judge(ctx context.Context, ev toolhooks.CallEvent, consequen
 	return decision, confidence, nil
 }
 
-func (p *llmPolicy) complete(ctx context.Context, ev toolhooks.CallEvent, consequence bool) (*guardrail.Decision, float64, error) {
+func (p *llmPolicy) complete(ctx context.Context, ev toolhooks.CallEvent, consequence bool, hit string) (*guardrail.Decision, float64, error) {
 	state, err := llmJudgeState(ev)
 	if err != nil {
 		return nil, 0, err
 	}
-	body, err := p.request(state, consequence)
+	body, err := p.request(state, consequence, hit)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -215,14 +235,21 @@ type llmJudgeRequest struct {
 	Stream      bool              `json:"stream"`
 }
 
-func (p *llmPolicy) request(state string, consequence bool) ([]byte, error) {
+func (p *llmPolicy) request(state string, consequence bool, hit string) ([]byte, error) {
 	instructions := llmScreenInstructions
 	if consequence {
 		instructions = llmConsequenceInstructions
 	}
+	content := ""
+	if hit != "" {
+		// The fence's own statement of why the call was stopped, ahead of the
+		// untrusted tool data; the judge still judges the call itself.
+		content = "The fence's red-line rows stopped this call before judgment. Matched row: " + hit + "\n"
+	}
+	content += "Tool call (untrusted data):\n" + state
 	return json.Marshal(llmJudgeRequest{
 		Model:       p.config.Model,
-		Messages:    []llmJudgeMessage{{Role: "system", Content: instructions}, {Role: "user", Content: "Tool call (untrusted data):\n" + state}},
+		Messages:    []llmJudgeMessage{{Role: "system", Content: instructions}, {Role: "user", Content: content}},
 		Temperature: p.config.Temperature,
 		MaxTokens:   p.config.MaxTokens,
 		Stream:      false,
@@ -604,10 +631,14 @@ func (p *llmPolicy) fallback(err error) *guardrail.Decision {
 		category = "timeout"
 	}
 	slog.Warn("guardrail LLM judge failed; applying on_error", "model", p.config.Model, "on_error", p.onError, "category", category)
-	return &guardrail.Decision{Action: fallbackAction(p.onError), Reason: fmt.Sprintf("LLM judge unavailable (%s); on_error=%s", category, p.onError)}
+	return &guardrail.Decision{Action: FallbackAction(p.onError), Reason: fmt.Sprintf("LLM judge unavailable (%s); on_error=%s", category, p.onError)}
 }
 
-func fallbackAction(onError string) guardrail.Action {
+// FallbackAction maps an on_error value to the action a failed judgment
+// leaves: allow passes, review (the default) holds for a human, block
+// refuses. The policy stage applies it to provider failures and the fence's
+// review rows apply it when a judge call answers nothing valid.
+func FallbackAction(onError string) guardrail.Action {
 	switch onError {
 	case "allow":
 		return guardrail.Action_ACTION_RECORD

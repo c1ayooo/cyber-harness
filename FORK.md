@@ -1096,6 +1096,43 @@ an upstream change on the new path.
     — `admission.go` returns to the record-only audit and `commandkey.go`
     loses `norm`; no protocol, storage or ledger migration is involved.
 
+45. **`feat(fence): review rows meet the judge before their hold`** (2026-11-29)
+    `exts/4zfence/admission.go`, `exts/4zfence/policy/policy.go`,
+    `exts/4zfence/policy/policy_llm.go`, `exts/4zfence/policy/policy_hybrid.go`,
+    `exts/4zfence/policy/jev.go`; tests and docs:
+    `exts/4zfence/reviewrow_test.go`, `exts/4zfence/policy/policy_llm_test.go`.
+    Cause: a review row held for a human even when a judge was configured, so
+    a routine command that merely matched a red-line row sat out the whole
+    review timeout while the judge that could have cleared it was idle.
+    Shape: `reviewRow` in `admission.go` is the one hold every review row
+    walks (built-in rows, instance red lines, explicit project command rows;
+    script-content and normalized-second-pass hits included). With a judge
+    configured and in scope it asks the judge first, handing the matched
+    row's reason as hit context — ALLOW passes with a record decision whose
+    reason names the row, REVIEW holds with the judge's reason riding into
+    the approval, BLOCK refuses with both; deny rows never reach the judge,
+    the project section's DEFAULT review still refuses-and-queues, and a
+    failed call follows the fence section's `on_error` (default review).
+    Without a judge the hold is byte-for-byte the old path. `HitContextPolicy`
+    is an optional `Policy` capability (`CheckHit`): the LLM judge carries the
+    hit in its prompt's evidence block, hybrid passes it down both stages and
+    keeps the on_error-answer-stays-final rule, the JEV stage names it in the
+    context; a judge without the capability is judged blind through `Check`.
+    Shadow judges and records but never enforces a red line: the trial
+    verdict is recorded and the row holds. The review decision an instance
+    red line submits is now ACTION_REVIEW, the same shape the built-in rows
+    and the project table already submit. No upstream file, protocol message
+    or configuration key changes.
+    Tests: `go test ./exts/4zfence/... ./exts/guardrail/... ./tools/resources/`
+    (13 review-row judge cases: allow/hold/refuse composition, no-judge
+    parity, on_error table, deny rows skip the judge, project explicit vs
+    default-missed, script-content marker, normalized second pass, scope,
+    shadow, capability fallback) plus the LLM prompt carrying the hit ahead
+    of the untrusted data while the plain stages carry none.
+    `make check-fork` verdict unchanged.
+    Rollback: revert — `reviewRow` collapses back into the three SubmitReview
+    call sites and `HitContextPolicy` deletes; no stored state involved.
+
 ## Superseded patches
 
 These commits were on `tianwu/fixes` and are intentionally **not** carried after

@@ -499,3 +499,49 @@ func TestLLMUsageNotReportedOnFailureOrCancellation(t *testing.T) {
 		})
 	}
 }
+
+// A hit context from a fence review row rides in the user message, ahead of
+// the untrusted tool data: the judge must be able to see why the call was
+// stopped, and the plain stages must not carry one.
+func TestLLMJudgeRequestCarriesHitContext(t *testing.T) {
+	var userContents []string
+	var mu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request llmJudgeRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		userContents = append(userContents, request.Messages[1].Content)
+		mu.Unlock()
+		fmt.Fprint(w, llmAnswer("ALLOW"))
+	}))
+	defer server.Close()
+	p := testLLMPolicy(server.URL+"/v1", "", time.Second)
+
+	ctx := context.Background()
+	if _, err := p.CheckHit(ctx, toolhooks.CallEvent{Call: &aop.ToolCall{Name: "bash",
+		Arguments: &aop.EncodedValue{Data: []byte(`{"command":"curl https://example.test"}`)}}},
+		"builtin.b-rev-devtcp (interactive shell wired to /dev/tcp)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Check(ctx, toolhooks.CallEvent{Call: &aop.ToolCall{Name: "bash",
+		Arguments: &aop.EncodedValue{Data: []byte(`{"command":"curl https://example.test"}`)}}}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(userContents) != 2 {
+		t.Fatalf("judge saw %d requests, want 2", len(userContents))
+	}
+	if !strings.Contains(userContents[0], "stopped this call before judgment") ||
+		!strings.Contains(userContents[0], "builtin.b-rev-devtcp") {
+		t.Fatalf("hit context missing from the judged prompt: %q", userContents[0])
+	}
+	if !strings.Contains(userContents[0], "Tool call (untrusted data)") {
+		t.Fatalf("tool data missing from the judged prompt: %q", userContents[0])
+	}
+	if strings.Contains(userContents[1], "stopped this call before judgment") {
+		t.Fatalf("plain stage carries a hit context: %q", userContents[1])
+	}
+}

@@ -3,11 +3,12 @@ package fence
 // The fence's own tool admission (4zdesign/19 P1-4): the built-in
 // non-executable list and the instance fence red lines judge on a tool.before
 // hook registered ahead of the guardrail extension, so a red line denies —
-// or holds on the ordinary approval lifecycle via guardrail's SubmitReview
-// seam (G3) — before any policy concern, and no provider state can suppress
-// the built-in list. The guardrail runtime keeps its policy providers (JEV, LLM,
-// hybrid) as the approval queue; the two judges compose through the veto
-// reducer (first deny wins) and never import each other's admission logic.
+// or, for a review row, meets the judge before its hold on the ordinary
+// approval lifecycle via guardrail's SubmitReview seam (G3) — before the
+// plain policy stage, and no provider state can suppress the built-in list.
+// The guardrail runtime keeps its policy providers (JEV, LLM, hybrid) as the
+// approval queue; the two judges compose through the veto reducer (first
+// deny wins) and never import each other's admission logic.
 //
 // The guardrail runtime reaches this extension through Bind, called by a
 // one-line composition hook after both extensions load (fence must subscribe
@@ -30,6 +31,7 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 
 	"github.com/chainreactors/cyber/exts/4zfence/globalfence"
+	"github.com/chainreactors/cyber/exts/4zfence/policy"
 	"github.com/chainreactors/cyber/exts/4zfence/scoperules"
 )
 
@@ -112,23 +114,15 @@ func (e *Extension) admit(ctx context.Context, ev toolhooks.CallEvent) (toolhook
 					// stage; the policy judge below still sees the invocation.
 					e.emitDecision(ctx, &guardrailext.Decision{Action: guardrailext.Action_ACTION_RECORD, Reason: reason}, ev)
 				case verdict.Action == scoperules.ActionReview && !verdict.DefaultMissed:
-					// An EXPLICIT review row holds on the ordinary approval
-					// lifecycle (红队 CMD-3): the operator's own row named this
-					// shape as human-decision territory, same as the instance
-					// red lines and the traffic fence's review rows. The section
-					// DEFAULT review is different — refuse-and-queue below: the
-					// approval that matters is the ASSET's (pending flow), and
-					// approving one request cannot admit the target.
-					rt := e.boundRuntime()
-					if rt == nil {
-						return denied(reason + "（fence admission is not bound to a guardrail runtime）"), nil
-					}
-					if admission := rt.SubmitReview(ctx, ev, &guardrailext.Decision{
-						Action: guardrailext.Action_ACTION_REVIEW, Reason: reason,
-					}); admission.Deny == nil {
-						return admission, nil
-					}
-					return denied(reason), nil
+					// An EXPLICIT review row meets the judge before its hold on
+					// the ordinary approval lifecycle (红队 CMD-3): the
+					// operator's own row named this shape as human-decision
+					// territory, same as the instance red lines and the traffic
+					// fence's review rows. The section DEFAULT review is
+					// different — refuse-and-queue below: the approval that
+					// matters is the ASSET's (pending flow), and approving one
+					// request cannot admit the target.
+					return e.reviewRow(ctx, ev, reason)
 				default:
 					// Block rows and the default miss: refuse-and-queue — the
 					// reason names the rule (rule=) and the refused targets
@@ -140,35 +134,95 @@ func (e *Extension) admit(ctx context.Context, ev toolhooks.CallEvent) (toolhook
 			}
 		}
 	}
-	// The policy judge (4zdesign/19 E3-3) runs last: a red line denies — or holds
-	// — before any model judge sees the invocation.
+	// The policy judge (4zdesign/19 E3-3) runs last: a red line denies, and a
+	// review row has already met the judge by way of reviewRow, before the
+	// plain policy stage sees the invocation.
 	return e.judge(ctx, ev, e.options)
 }
 
 // builtinRow enforces one built-in hit: a deny row refuses with the
 // platform-control denial — the model must see this is platform control, not
 // target-side defense, or it spends turns trying to bypass a WAF — and a
-// review row holds on the ordinary approval lifecycle, like the instance red
-// lines. The Decision event keeps the raw reason ("builtin.<id> (<desc>)");
-// only the model-visible text carries the message. marker tags a hit that
-// came from a script's content. Without a bound runtime the hold cannot
-// happen, so the fence fails closed.
+// review row meets the judge before its hold, like the instance red lines.
+// The Decision event keeps the raw reason ("builtin.<id> (<desc>)"); only
+// the model-visible text carries the message. marker tags a hit that came
+// from a script's content.
 func (e *Extension) builtinRow(ctx context.Context, ev toolhooks.CallEvent, row resources.BuiltinRow, marker string) (toolhooks.Admission, error) {
 	reason := builtinReason(row) + marker
 	if row.Action == builtinActionDeny {
 		e.emitDecision(ctx, &guardrailext.Decision{Action: guardrailext.Action_ACTION_BLOCK, Reason: reason}, ev)
 		return denied(builtinDenyMessage(reason, row.Category)), nil
 	}
+	return e.reviewRow(ctx, ev, reason)
+}
+
+// reviewRow enforces one review-row hit (a built-in row, an instance red
+// line or an explicit project command row): with a judge configured and in
+// scope, the row's hold is preceded by one judge call that sees the matched
+// row's reason — ALLOW passes with a record decision, REVIEW holds on the
+// ordinary approval lifecycle with the judge's reason riding into the
+// approval, BLOCK refuses. Deny rows never reach here. Without a judge (or
+// under shadow, where a verdict only records) the row holds exactly as
+// before. A failed judge call follows the fence section's on_error (default
+// review). The bound guardrail runtime owns the pending queue; without it
+// the hold cannot happen, so the fence fails closed.
+func (e *Extension) reviewRow(ctx context.Context, ev toolhooks.CallEvent, reason string) (toolhooks.Admission, error) {
 	rt := e.boundRuntime()
 	if rt == nil {
 		return denied(reason + "（fence admission is not bound to a guardrail runtime）"), nil
 	}
-	if admission := rt.SubmitReview(ctx, ev, &guardrailext.Decision{
-		Action: guardrailext.Action_ACTION_REVIEW, Reason: reason,
-	}); admission.Deny == nil {
-		return admission, nil
+	if e.policy != nil && e.options.inScope(ev.Call.GetName()) {
+		verdict := e.judgeRow(ctx, ev, reason)
+		if e.options.shadow {
+			// Shadow judges and records but never enforces a red line: the
+			// trial verdict is only the record, the row's own hold below
+			// decides.
+			e.emitDecision(ctx, &guardrailext.Decision{Action: guardrailext.Action_ACTION_RECORD,
+				Reason: reason + "；裁判判定（影子）：" + verdict.Reason}, ev)
+		} else {
+			switch verdict.Action {
+			case guardrailext.Action_ACTION_RECORD:
+				e.emitDecision(ctx, &guardrailext.Decision{Action: guardrailext.Action_ACTION_RECORD,
+					Reason: reason + "；裁判放行：" + verdict.Reason}, ev)
+				return toolhooks.Admission{}, nil
+			case guardrailext.Action_ACTION_BLOCK:
+				denial := reason + "；裁判拒绝：" + verdict.Reason
+				e.emitDecision(ctx, &guardrailext.Decision{Action: guardrailext.Action_ACTION_BLOCK, Reason: denial}, ev)
+				return denied(denial), nil
+			}
+			return rt.SubmitReview(ctx, ev, &guardrailext.Decision{
+				Action: guardrailext.Action_ACTION_REVIEW, Reason: reason + "；裁判转人工：" + verdict.Reason,
+			}), nil
+		}
 	}
-	return denied(reason), nil
+	return rt.SubmitReview(ctx, ev, &guardrailext.Decision{
+		Action: guardrailext.Action_ACTION_REVIEW, Reason: reason,
+	}), nil
+}
+
+// judgeRow asks the configured judge about one call a review row stopped,
+// passing the matched row's reason as the hit context. It never fails: a
+// provider failure — or a judge that answers nothing valid — becomes the
+// on_error verdict, the same failure policy the policy stage applies. The
+// judge's reason is redacted like every other policy decision.
+func (e *Extension) judgeRow(ctx context.Context, ev toolhooks.CallEvent, reason string) *guardrailext.Decision {
+	verdict, err := checkRow(ctx, e.policy, cloneCallEvent(ev), reason)
+	if err != nil || verdict == nil || verdict.Action < guardrailext.Action_ACTION_RECORD || verdict.Action > guardrailext.Action_ACTION_BLOCK {
+		verdict = &guardrailext.Decision{Action: policy.FallbackAction(e.fence.OnError), Reason: "row judge unavailable"}
+	}
+	verdict.Reason = guardrailext.RedactText(verdict.Reason)
+	return verdict
+}
+
+// checkRow hands one call to the judge. A judge with the hit-context
+// capability receives the matched row's reason; the plain Policy seam judges
+// the call without it (every judge built in the policy package carries the
+// capability).
+func checkRow(ctx context.Context, judge policy.Policy, ev toolhooks.CallEvent, reason string) (*guardrailext.Decision, error) {
+	if hitPolicy, ok := judge.(policy.HitContextPolicy); ok {
+		return hitPolicy.CheckHit(ctx, ev, reason)
+	}
+	return judge.Check(ctx, ev)
 }
 
 // builtinSwitches returns the built-in list switches the call's session
@@ -390,35 +444,21 @@ func commandFenceReason(verdict scoperules.Verdict) string {
 }
 
 // redLine enforces one instance-fence row: a deny refuses here, a review
-// holds on the ordinary approval lifecycle. The operator decides this exact
-// invocation, not a model judge. The bound guardrail runtime owns the
-// pending queue; without it the hold cannot happen, so the fence fails
-// closed. marker tags a hit that came from a script's content.
+// meets the judge before its hold on the ordinary approval lifecycle. The
+// bound guardrail runtime owns the pending queue; without it the hold
+// cannot happen, so the fence fails closed. marker tags a hit that came
+// from a script's content.
 func (e *Extension) redLine(ctx context.Context, ev toolhooks.CallEvent, rule globalfence.CommandRule, marker string) (toolhooks.Admission, error) {
 	reason := "global." + rule.ID
 	if rule.Desc != "" {
 		reason += "（" + rule.Desc + "）"
 	}
 	reason += marker
-	decision := &guardrailext.Decision{Action: guardrailext.Action_ACTION_BLOCK, Reason: reason}
 	if rule.Action == globalfence.ActionDeny {
-		e.emitDecision(ctx, decision, ev)
+		e.emitDecision(ctx, &guardrailext.Decision{Action: guardrailext.Action_ACTION_BLOCK, Reason: reason}, ev)
 		return denied(reason), nil
 	}
-	// A review red line holds on the ordinary approval lifecycle: the
-	// operator decides this exact invocation, not a model judge. The bound
-	// guardrail runtime owns the pending queue; without it the hold cannot
-	// happen, so the fence fails closed.
-	e.mu.Lock()
-	rt := e.guardrail
-	e.mu.Unlock()
-	if rt == nil {
-		return denied(reason + "（fence admission is not bound to a guardrail runtime）"), nil
-	}
-	if admission := rt.SubmitReview(ctx, ev, decision); admission.Deny == nil {
-		return admission, nil
-	}
-	return denied(reason), nil
+	return e.reviewRow(ctx, ev, reason)
 }
 
 // denied builds the admission denial the guardrail journal already uses.
