@@ -1171,6 +1171,13 @@ and depend on the machine, not on the code:
   `TestCookieJarToMissingScratchDirectory` fail on Linux since b5a7c19d —
   the absolute `/tmp` output path is written where it says instead of the
   session scratch directory. Open.
+- `pkg/config` and `cmd/agent`: on a machine whose operator `~/.cyber/cyber.yaml`
+  carries the fork's `guardrail`/`fence` keys, the upstream-schema reads in
+  `TestFullPriorityChain` and `TestAgentOneShotRunsAgainstOpenAICompatibleGateway`
+  fail with "unknown configuration field guardrail" (2026-11-29, verified
+  identical on a pristine `tianwu/fixes` worktree — machine state, not a code
+  regression). The scan assembly declares those keys; the standalone agent and
+  the config-loader tests read the same file with the upstream schema.
 
 ## Build and deploy
 
