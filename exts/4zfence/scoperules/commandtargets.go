@@ -1,6 +1,7 @@
 package scoperules
 
 import (
+	"net"
 	"net/netip"
 	"regexp"
 	"sort"
@@ -95,12 +96,16 @@ func commandTargets(raw string) ([]string, bool) {
 		host string
 	}
 	var found []candidate
+	// The node's own interface addresses name the node, never a foreign
+	// target: an executor that binds a listener here and has the target call
+	// back to it is talking to itself. Loopback is the same case.
+	own := ownAddresses()
 	push := func(at int, host string) {
 		host = strings.ToLower(strings.Trim(strings.TrimSpace(host), "[].,\"'"))
 		if host == "" || seen[host] || host == "localhost" || strings.HasSuffix(host, ".local") {
 			return
 		}
-		if addr, err := netip.ParseAddr(host); err == nil && addr.IsLoopback() {
+		if addr, err := netip.ParseAddr(host); err == nil && (addr.IsLoopback() || own[addr.Unmap()]) {
 			return
 		}
 		seen[host] = true
@@ -298,6 +303,29 @@ func wholeWordPosition(s string, start, end int) bool {
 }
 
 func isASCIIDigit(b byte) bool { return b >= '0' && b <= '9' }
+
+// ownAddresses lists the addresses assigned to this node's interfaces. Read
+// per command: a VPN tunnel can come up under a running session.
+func ownAddresses() map[netip.Addr]bool {
+	out := map[netip.Addr]bool{}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return out
+	}
+	for _, a := range addrs {
+		var ip netip.Addr
+		switch v := a.(type) {
+		case *net.IPNet:
+			ip, _ = netip.AddrFromSlice(v.IP)
+		case *net.IPAddr:
+			ip, _ = netip.AddrFromSlice(v.IP)
+		}
+		if ip.IsValid() {
+			out[ip.Unmap()] = true
+		}
+	}
+	return out
+}
 
 // isBareHex reports the 0x… spelling without a dot: a whole 32-bit number,
 // not one octet of a dotted form.

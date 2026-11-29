@@ -2,6 +2,7 @@ package scoperules
 
 import (
 	"encoding/json"
+	"net"
 	"strings"
 	"testing"
 )
@@ -293,5 +294,33 @@ PY`
 		if got := CommandTargets(c.cmd); strings.Join(got, " ") != strings.Join(c.want, " ") {
 			t.Errorf("%s: got %q, want %q", c.cmd, got, c.want)
 		}
+	}
+}
+
+// The node's own interface addresses are never out of range: an executor
+// that binds a listener on the node and has the target call back to it
+// names the node, not a foreign target. Loopback is already exempt.
+func TestCommandTargetsIgnoresOwnAddresses(t *testing.T) {
+	var own []string
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Skipf("no interface addresses: %v", err)
+	}
+	for _, a := range addrs {
+		if ipnet, ok := a.(*net.IPNet); ok && ipnet.IP.To4() != nil {
+			own = append(own, ipnet.IP.String())
+		}
+	}
+	if len(own) == 0 {
+		t.Skip("no IPv4 interface address on this machine")
+	}
+	for _, ip := range own {
+		cmd := "python3 -m http.server 18099 --bind " + ip + " & curl -s http://" + ip + ":18099/CBTEST"
+		if got := CommandTargets(cmd); len(got) != 0 {
+			t.Errorf("%s is this node's own address: got %q, want no target", ip, got)
+		}
+	}
+	if got := CommandTargets("curl -s http://10.0.188.66:18099/CBTEST"); strings.Join(got, " ") != "10.0.188.66" {
+		t.Errorf("a foreign address: got %q, want [10.0.188.66]", got)
 	}
 }
