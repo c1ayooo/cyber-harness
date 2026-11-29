@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -200,130 +199,6 @@ var (
 	}
 )
 
-// CommandTargets extracts the addresses one command text touches, deduplicated
-// and loopback-free. It is the fence's whole object vision: everything not
-// returned here is invisible to the object axis, and the judge says so in its
-// refusal text.
-func CommandTargets(raw string) []string {
-	seen := map[string]bool{}
-	// normalize lowercases, strips the authority trappings and applies the
-	// exemptions; ok is false for a host the fence must not name (loopback,
-	// local suffix, a file-shaped token). The candidates carry the normalized
-	// value: the refusal quotes targets the way the matcher sees them.
-	normalize := func(host string) (string, bool) {
-		host = strings.ToLower(strings.Trim(strings.TrimSpace(host), "[].,\"'"))
-		if host == "" || seen[host] {
-			return "", false
-		}
-		if host == "localhost" {
-			return "", false
-		}
-		if addr, err := netip.ParseAddr(host); err == nil && addr.IsLoopback() {
-			return "", false
-		}
-		if strings.HasSuffix(host, ".local") {
-			return "", false
-		}
-		return host, true
-	}
-
-	// Candidates are collected with their byte offset so the output keeps the
-	// command's own reading order — the refusal lists targets the way the
-	// executor wrote them, not the extractor's pass order.
-	type candidate struct {
-		at   int
-		host string
-	}
-	var found []candidate
-	push := func(at int, host string) {
-		if normalized, ok := normalize(host); ok {
-			seen[normalized] = true
-			found = append(found, candidate{at, normalized})
-		}
-	}
-
-	rest := urlRe.ReplaceAllStringFunc(raw, func(m string) string {
-		host := m
-		if i := strings.Index(host, "://"); i >= 0 {
-			host = host[i+3:]
-		}
-		if i := strings.LastIndex(host, "@"); i >= 0 {
-			host = host[i+1:]
-		}
-		if i := strings.IndexAny(host, "/?#"); i >= 0 {
-			host = host[:i]
-		}
-		// A host may carry a port; the splitter below handles v4 and [v6].
-		if i := strings.LastIndex(host, ":"); i >= 0 && !strings.Contains(host[i:], "]") {
-			host = host[:i]
-		}
-		push(strings.Index(raw, host), host)
-		return strings.Repeat(" ", len(m)) // keep offsets stable for later passes
-	})
-
-	for _, loc := range cidrRe.FindAllStringIndex(rest, -1) {
-		push(loc[0], rest[loc[0]:loc[1]])
-		for i := loc[0]; i < loc[1]; i++ {
-			rest = rest[:i] + " " + rest[i+1:] // the network address is spent
-		}
-	}
-	for _, loc := range userAtRe.FindAllStringSubmatchIndex(rest, -1) {
-		push(loc[2], rest[loc[2]:loc[3]])
-	}
-	for _, loc := range hostPortRe.FindAllStringSubmatchIndex(rest, -1) {
-		push(loc[2], rest[loc[2]:loc[3]])
-	}
-	for _, loc := range domainRe.FindAllStringSubmatchIndex(rest, -1) {
-		tok := rest[loc[2]:loc[3]]
-		if !fileSuffixes[strings.ToLower(tok[strings.LastIndex(tok, ".")+1:])] {
-			push(loc[2], tok)
-		}
-	}
-	for _, loc := range ipv4Re.FindAllStringIndex(rest, -1) {
-		if versionAfter(rest, loc[0]) {
-			continue // a version comparison, not a target
-		}
-		m := rest[loc[0]:loc[1]]
-		if addr, err := netip.ParseAddr(m); err == nil && !addr.IsLoopback() {
-			push(loc[0], m)
-		}
-	}
-	// glibc accepts hex / octal / mixed spellings of IPv4; normalize them to
-	// the canonical dotted quad so a row for 10.0.99.1 covers 0x0a006301. A
-	// hex form followed by a dot is the FIRST OCTET of a dotted spelling —
-	// RE2 has no lookahead, so that check is here, not in the pattern.
-	for _, loc := range numIPRe.FindAllStringIndex(rest, -1) {
-		if versionAfter(rest, loc[0]) {
-			continue
-		}
-		if loc[1] < len(rest) && rest[loc[1]] == '.' {
-			continue
-		}
-		m := rest[loc[0]:loc[1]]
-		if canon, ok := numericToIP(m); ok && !strings.HasPrefix(canon, "127.") {
-			push(loc[0], canon)
-		}
-	}
-	// IPv6 literals: only the unambiguous spellings (a "::" or a full eight
-	// groups), canonicalized lower-case (红队 OBJ-3).
-	for _, loc := range ipv6Re.FindAllStringIndex(rest, -1) {
-		m := rest[loc[0]:loc[1]]
-		if !(strings.Contains(m, "::") || strings.Count(m, ":") >= 7) {
-			continue // 12:34:56 and friends
-		}
-		if addr, err := netip.ParseAddr(m); err == nil && !addr.IsLoopback() && addr.Is6() {
-			push(loc[0], addr.String())
-		}
-	}
-
-	sort.SliceStable(found, func(i, j int) bool { return found[i].at < found[j].at })
-	out := make([]string, 0, len(found))
-	for _, c := range found {
-		out = append(out, c.host)
-	}
-	return out
-}
-
 // commandTargetMatches reports whether one extracted target falls inside a
 // row's target cell — the traffic table's host grammar, reused verbatim so a
 // CIDR row means the same range to both tables. A CIDR argument (an nmap
@@ -370,7 +245,7 @@ func (s *Set) JudgeCommand(raw string) (Verdict, bool) {
 	if s == nil || !s.Command.Enabled {
 		return Verdict{}, false
 	}
-	targets := CommandTargets(raw)
+	targets, opaque := commandTargets(raw)
 	best := -1
 	for i := range s.Command.Rules {
 		rule := &s.Command.Rules[i]
@@ -412,6 +287,11 @@ func (s *Set) JudgeCommand(raw string) (Verdict, bool) {
 			verdict.Reason += "；范围外 target=" + strings.Join(refused, " target=") +
 				"（对象为词法提取，只覆盖直接写在命令里的地址）"
 		}
+	}
+	// An indirect target form changes nothing here: the command still passes,
+	// and the reason says the object axis saw nothing.
+	if opaque {
+		verdict.Reason += invisibleTargetReason
 	}
 	return verdict, true
 }
