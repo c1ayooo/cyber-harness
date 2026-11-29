@@ -1094,6 +1094,10 @@ and depend on the machine, not on the code:
   `TestCookieJarToMissingScratchDirectory` fail on Linux since b5a7c19d —
   the absolute `/tmp` output path is written where it says instead of the
   session scratch directory. Open.
+- `pkg/internal/architecture`: `TestExtensionsAreTheInstallationEntryPoints`
+  reports `exts/4zfence/fence_enforcement_test.go: proxy.NewHub belongs to
+  exts/proxy`. Open; it fails identically at 060bfb24, so it predates the
+  fence-fix round and is not caused by it.
 
 ## Build and deploy
 
