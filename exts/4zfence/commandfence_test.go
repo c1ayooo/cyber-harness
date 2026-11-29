@@ -178,3 +178,23 @@ func TestAdmitCommandFenceDisabledLeavesCallsAlone(t *testing.T) {
 		t.Fatalf("a project table without a command section refused a command: %v", admission.Deny)
 	}
 }
+
+// The project content axis gets the normalized second pass like every other
+// command judge: a content rule spelled lower-case catches the upper-case
+// command the raw pass cannot match.
+func TestAdmitProjectContentNormPass(t *testing.T) {
+	e, _ := commandFenceFixture(t)
+	if err := testFence.scopes.SetRules("sess-cf", []byte(`{
+		"enabled": true, "default_action": "record", "rules": [],
+		"command": {
+			"enabled": true, "default_action": "record",
+			"rules": [{"id": "cf-norm", "action": "block", "target": "*", "content": "^nmap", "desc": "小写才命中"}]
+		}
+	}`)); err != nil {
+		t.Fatal(err)
+	}
+	admission := admitCommand(t, e, `NMAP -SV 10.0.99.1`)
+	if admission.Deny == nil || !strings.Contains(admission.Deny.Error(), "cf-norm") {
+		t.Fatalf("the normalized content pass did not judge: %v", admission.Deny)
+	}
+}

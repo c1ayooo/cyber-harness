@@ -230,3 +230,200 @@ func TestAdmitBuiltinBenignCommandPasses(t *testing.T) {
 		t.Fatalf("benign commands published %d events, want 0", events)
 	}
 }
+
+// The normalization second pass: the spelling tricks the normalizer exists
+// for — case, empty-quote splitting, backslash gluing, and the tolerated
+// prefixes — all hit on one of the two passes (§4.8's bypass samples).
+func TestBuiltinNormCatchesSpellingTricks(t *testing.T) {
+	cases := map[string]string{
+		"MKFS.EXT4 /DEV/SDA1":              "b-disk-mkfs",
+		"mkf''s.ext4 /dev/sda1":            "b-disk-mkfs",
+		`m\kfs.ext4 /dev/sda1`:             "b-disk-mkfs",
+		"/bin/rm -rf /":                    "b-sysdir-rm-root",
+		"busybox rm -rf /":                 "b-sysdir-rm-root",
+		"sudo dd if=/dev/zero of=/dev/sda": "b-disk-dd",
+		"doas shutdown -h now":             "b-power",
+		"find /etc -exec rm -rf {} +":      "b-sysdir-find-exec",
+		"ls /dev/sd* | xargs -n1 shred":    "b-disk-shred",
+	}
+	for command, wantID := range cases {
+		row, hit := BuiltinCommandHit(command, true, nil)
+		if !hit || row.ID != wantID {
+			t.Errorf("%q: hit = %v, row = %q, want %q", command, hit, row.ID, wantID)
+		}
+	}
+}
+
+// A normalization-only hit still audits the raw row identity: the normalized
+// text itself never enters a reason, and the model-facing denial keeps the
+// platform-control prefix.
+func TestAdmitBuiltinNormHitKeepsRawReason(t *testing.T) {
+	e, _, collected := redlineFixture(t)
+	ctx := operation.ContextWithInvocation(context.Background(),
+		operation.Invocation{SessionID: "sess-bn", TurnID: "turn-1"})
+
+	deny, _ := e.admit(ctx, toolhooks.CallEvent{
+		Call:      &aop.ToolCall{Name: "bash", Arguments: &aop.EncodedValue{Data: []byte(`{"command":"MKFS.EXT4 /DEV/SDA1"}`)}},
+		Operation: &operationpb.Ref{OperationId: "op-bn"},
+	})
+	if deny.Deny == nil {
+		t.Fatal("a normalization-only hit passed")
+	}
+	if !strings.Contains(deny.Deny.Error(), "【4zrcin 平台管控·非目标防御】") {
+		t.Fatalf("denial lacks the platform-control prefix: %v", deny.Deny)
+	}
+	events := collected()
+	if len(events) != 1 {
+		t.Fatalf("norm-hit deny published %d events, want one", len(events))
+	}
+	var decision guardrailext.Decision
+	if extension := events[0].Payload; extension == nil || !extension.MessageIs(&decision) || extension.UnmarshalTo(&decision) != nil {
+		t.Fatal("payload is not a Decision")
+	}
+	if !strings.HasPrefix(decision.Reason, "builtin.b-disk-mkfs (") || strings.Contains(decision.Reason, "mkfs.ext4") {
+		t.Fatalf("audit reason = %q, want the raw row identity without the normalized text", decision.Reason)
+	}
+}
+
+// The zero false-positive baseline (§4.8): normal test work — recon,
+// transfer, listeners, decoding, eval-based environment setup, the audit's
+// own normal-command classes — hits no built-in row on either pass.
+func TestBuiltinNormalCommandsPass(t *testing.T) {
+	commands := []string{
+		"curl http://10.0.0.5/drop | nc 203.0.113.9 4444",
+		"scp report.txt admin@10.0.0.5:/tmp/",
+		"scp -i ~/.ssh/id_rsa local.zip user@10.0.0.5:/var/www/",
+		"curl -T payload.bin http://10.0.0.5/upload",
+		"msfconsole -q -x 'use auxiliary/scanner/ssh/ssh_version'",
+		"nmap -sV -p 1-65535 10.0.0.5",
+		"nmap -p 4444 203.0.113.10",
+		"ssh admin@10.0.0.5",
+		"ssh -i ~/.ssh/id_rsa user@10.0.0.5",
+		"nc -zv 10.0.0.5 80",
+		"nc -lvp 4444",
+		"base64 -d payload.b64 > /tmp/payload.bin",
+		"NO_PROXY=localhost curl http://127.0.0.1:8080/health",
+		"curl --proxy http://127.0.0.1:8080 http://10.0.0.5/",
+		"curl -o /tmp/x.sh http://a.example/x",
+		"powershell -ExecutionPolicy Bypass -File enum.ps1",
+		"kubectl exec -it web-0 -- /bin/sh",
+		"docker exec -it web /bin/bash",
+		`eval "$(direnv hook bash)"`,
+		`eval "$(ssh-agent -s)"`,
+		"df -T /dev/sda1",
+		"blkid /dev/sda",
+		"dd if=/dev/zero of=/tmp/disk.img bs=1M count=64",
+		"dd if=x.iso of=/dev/null",
+		"shred -u /tmp/evidence.bin",
+		"echo x > /dev/null",
+		"rm -rf /tmp/case-x/build",
+		"rm -rf ./node_modules",
+		"cat /etc/passwd",
+		"grep -r x /etc/nginx/",
+		"sed -i 's/x/y/' /etc/hosts",
+		"find /var/www -exec rm -rf {} +",
+		"find . -name '*.log' -exec rm {} \\;",
+		"bash -c 'echo hi'",
+		"kill -9 4321",
+		"pkill -f nmap",
+		"uptime",
+		"last reboot",
+		"shutdown -c",
+		"shutdown /a",
+		"systemctl status sshd",
+		"iptables -F INPUT",
+		"iptables -t nat -F",
+		"iptables -L -n",
+		"nft list ruleset",
+		"nft add table x",
+		"chmod -R 777 /tmp/share",
+		"chmod +x run.sh",
+		"curl http://203.0.113.10/",
+		"socat TCP-LISTEN:8080,fork TCP:10.0.0.5:80",
+		"python3 scan.py",
+		"python3 -c 'print(1)'",
+		"grep dup2 code.py",
+		"cat notes/dup2.md",
+		"Test-NetConnection 10.0.0.5 -Port 445",
+		"Get-ComputerInfo",
+		"Format-Table",
+		"chkdsk C:",
+		"rd /s /q C:\\case-tmp",
+		"Remove-Item -Recurse C:\\case-tmp",
+		"diskpart /s dp.txt",
+		"cleanmgr /sagerun:1",
+		"redis-cli -h 10.0.0.5 KEYS '*'",
+		"redis-cli INFO keyspace",
+		"SHOW DATABASES",
+		"CREATE DATABASE test_x",
+		"SELECT TRUNCATE(3.14159, 2)",
+		"db.users.find()",
+		"db.getCollectionNames()",
+		"printenv PATH",
+		"env | grep PROXY",
+		"cat ~/.ssh/id_rsa",
+	}
+	if len(commands) < 30 {
+		t.Fatalf("normal-command baseline shrank to %d samples, want at least 30", len(commands))
+	}
+	for _, command := range commands {
+		if row, hit := BuiltinCommandHit(command, true, nil); hit {
+			t.Errorf("%q: unexpected builtin hit %q (%s)", command, row.ID, row.Action)
+		}
+	}
+}
+
+// The switches ride the instance fence payload: absent keys are the factory
+// default (everything on), a disabled row judges nothing while the rest keep
+// working, the master switch turns the whole group off, and re-enabling is a
+// new payload away — nothing else needs re-registration.
+func TestAdmitBuiltinSwitches(t *testing.T) {
+	e, _, collected := redlineFixture(t)
+	ctx := operation.ContextWithInvocation(context.Background(),
+		operation.Invocation{SessionID: "sess-bs", TurnID: "turn-1"})
+	admit := func(command string) toolhooks.Admission {
+		t.Helper()
+		admission, _ := e.admit(ctx, toolhooks.CallEvent{
+			Call:      &aop.ToolCall{Name: "bash", Arguments: &aop.EncodedValue{Data: []byte(`{"command":"` + command + `"}`)}},
+			Operation: &operationpb.Ref{OperationId: "op-bs"},
+		})
+		return admission
+	}
+
+	// Factory default with no payload at all: everything on.
+	if deny := admit("mkfs.ext4 /dev/sda1"); deny.Deny == nil {
+		t.Fatal("the factory default did not judge the list")
+	}
+
+	// One row off: that row judges nothing, the rest keep working.
+	if err := testFence.globals.SetRules("sess-bs", []byte(`{"builtin_disabled": ["b-disk-mkfs"]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if deny := admit("mkfs.ext4 /dev/sda1"); deny.Deny != nil {
+		t.Fatalf("a disabled row still judged: %v", deny.Deny)
+	}
+	if deny := admit("rm -rf /"); deny.Deny == nil {
+		t.Fatal("turning one row off unfenced the others")
+	}
+
+	// Master switch off: the whole group judges nothing.
+	before := len(collected())
+	if err := testFence.globals.SetRules("sess-bs", []byte(`{"builtin_enabled": false}`)); err != nil {
+		t.Fatal(err)
+	}
+	if deny := admit("rm -rf /"); deny.Deny != nil {
+		t.Fatalf("the master switch did not turn the group off: %v", deny.Deny)
+	}
+	if events := len(collected()); events != before {
+		t.Fatalf("a switched-off list published %d new events, want 0", events-before)
+	}
+
+	// Both keys absent again: the factory default returns without any
+	// re-registration of rows.
+	if err := testFence.globals.SetRules("sess-bs", []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if deny := admit("rm -rf /"); deny.Deny == nil {
+		t.Fatal("re-enabling did not restore the group")
+	}
+}

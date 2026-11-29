@@ -1056,6 +1056,46 @@ an upstream change on the new path.
     the helper. Rollback: inline the check in `Load` again and delete the two
     new files.
 
+44. **`feat(fence): the built-in non-executable list judges command text`** (2026-11-29)
+    `exts/4zfence/builtin.go`, `exts/4zfence/admission.go`, `exts/4zfence/commandkey.go`,
+    `exts/4zfence/globalfence/globalfence.go`,
+    `tools/resources/guardrail_builtin.yaml`, `tools/resources/builtin_gen.go`,
+    `tools/resources/guardrail_builtin_gen.go`; tests and docs:
+    `exts/4zfence/builtin_test.go`, `exts/4zfence/scriptcontent_test.go`,
+    `exts/4zfence/commandkey_test.go`, `exts/4zfence/redline_test.go`,
+    `exts/4zfence/commandfence_test.go`,
+    `exts/4zfence/testdata/acceptance_samples.json`,
+    `exts/4zfence/globalfence/globalfence_test.go`.
+    Cause: the guaranteed-audit corpus (patch 23b) only recorded — the engine
+    shipped no factory hard fence at all. The corpus becomes the built-in
+    non-executable list: 21 deny rows refuse outright, 12 review rows hold on
+    the ordinary approval lifecycle (no bound runtime fails closed), judged
+    on the fence's tool.before hook before the instance fence and every
+    policy concern, for command-like calls only. Each row carries action,
+    category, desc and hit/miss assertion samples; the generator validates
+    the action/category closed sets, compiles every pattern and asserts every
+    sample at generation time, and emits the row table (`GuardrailBuiltinRows`)
+    the control plane imports for the fence page. Judgment runs the pattern
+    over the raw text AND a normalized form (`norm` in `commandkey.go`:
+    lower-case, empty quotes and backslash gluing removed) — the stricter
+    verdict wins across the two passes, ties keeping the raw pass, for the
+    built-in list, the instance red lines and the project content axis alike.
+    Executing a local script (interpreter + positional file, or a path-like
+    first word) reads the first 16 KiB inside the workspace (lexical and
+    symlink-checked) and judges its content against the built-in list and the
+    instance bans, the Decision reason carrying a "（命中于脚本内容）" marker;
+    `globalfence.Parse` accepts `builtin_enabled`/`builtin_disabled` (absent
+    keys = factory defaults, everything on). Deny refusals carry the
+    platform-control message with the category phrase; audit reasons stay the
+    raw `builtin.<id>` form.
+    Tests: `go test ./exts/4zfence/... ./tools/resources/` (per-row corpus
+    table, bypass and 70+ normal-command tables, script content with the
+    workspace boundary and the 16 KiB cap, switch payloads, two-pass merge,
+    denial/reason channels). The acceptance corpus rows the change made stale
+    were updated to the new semantics (see the git commit). Rollback: revert
+    — `admission.go` returns to the record-only audit and `commandkey.go`
+    loses `norm`; no protocol, storage or ledger migration is involved.
+
 ## Superseded patches
 
 These commits were on `tianwu/fixes` and are intentionally **not** carried after

@@ -16,6 +16,10 @@ package fence
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
 
 	aop "github.com/chainreactors/cyber/aop"
 	"github.com/chainreactors/cyber/core/operation"
@@ -38,44 +42,62 @@ func (e *Extension) Bind(rt *guardrailext.Runtime) {
 }
 
 // admit is the fence's tool.before handler: the built-in non-executable
-// list, then the instance fence, then the project fence. An empty admission
-// hands the call to the next judge.
+// list, the instance fence, the script-content check, then the project
+// fence. An empty admission hands the call to the next judge.
 func (e *Extension) admit(ctx context.Context, ev toolhooks.CallEvent) (toolhooks.Admission, error) {
-	// The built-in non-executable list (the factory hard fence): only
-	// command-like calls are judged — a pattern is a statement about commands,
-	// and a write tool whose content quotes "rm -rf /" is a document, not one.
-	// A deny row refuses with the platform-control message, a review row holds
-	// on the ordinary approval lifecycle; this judges before the instance
-	// fence and every policy concern, so no provider state can suppress it.
+	// Every fence stage below is a statement about commands, and a write tool
+	// whose content quotes "rm -rf /" is a document, not one. Other calls
+	// still reach the policy judge (4zdesign/19 E3-3).
 	if commandLikeCall(ev.Call) {
-		if row, hit := BuiltinCommandHit(commandText(ev.Call)); hit {
-			return e.builtinRow(ctx, ev, row)
+		text := commandText(ev.Call)
+		enabled, disabled := e.builtinSwitches(ctx)
+		// The built-in non-executable list (the factory hard fence) judges
+		// first, over the raw text and its normalized form: a deny row
+		// refuses with the platform-control message, a review row holds on
+		// the ordinary approval lifecycle. No provider state can suppress it.
+		if row, hit := BuiltinCommandHit(text, enabled, disabled); hit {
+			return e.builtinRow(ctx, ev, row, "")
 		}
-	}
-	// The instance fence: only command-like calls are judged (fork patch 35) —
-	// a pattern is a statement about commands, and a write tool whose content
-	// quotes "rm -rf /" is a document, not one. Other calls skip the red lines
-	// but still reach the policy judge (4zdesign/19 E3-3).
-	if commandLikeCall(ev.Call) {
+		// The instance fence red lines (fork patch 35), raw and normalized
+		// text, the stricter verdict winning.
 		if _, globals, _ := e.stores(); globals != nil {
-			if rule, hit := globals.JudgeCommand(operation.InvocationFromContext(ctx).SessionID, commandText(ev.Call)); hit {
-				return e.redLine(ctx, ev, rule)
+			if rule, hit := judgedInstanceCommand(globals, operation.InvocationFromContext(ctx).SessionID, text); hit {
+				return e.redLine(ctx, ev, rule, "")
 			}
 		}
-	}
-	// The project command fence (4zdesign/20): the manifest's command section
-	// judges command-like calls the way the proxy judges requests — the object
-	// axis (the targets the command touches, extracted lexically) and the
-	// content axis (the raw text) against one rule table. A refusal denies the
-	// call here: the fence's fallback is refuse-and-queue, the same semantics
-	// the traffic fence's default miss carries, and the reason names the rule
-	// (rule=) and the refused targets (target=) the control plane parses into
-	// the pending-asset flow. A record verdict passes this stage and still
-	// reaches the policy judge below, whose risk judgment is independent of
-	// the project's range.
-	if commandLikeCall(ev.Call) {
+		// Executing a local script reads the script and judges its content
+		// against the built-in list and the instance bans — the second step
+		// of write-then-execute is judged like the first. Reads stay inside
+		// the workspace; a call that names no readable workspace script is
+		// judged on its text only.
+		if content, ok := localScriptContent(ctx, text); ok {
+			if row, hit := BuiltinCommandHit(content, enabled, disabled); hit {
+				return e.builtinRow(ctx, ev, row, scriptContentMarker)
+			}
+			if _, globals, _ := e.stores(); globals != nil {
+				if rule, hit := judgedInstanceCommand(globals, operation.InvocationFromContext(ctx).SessionID, content); hit {
+					return e.redLine(ctx, ev, rule, scriptContentMarker)
+				}
+			}
+		}
+		// The project command fence (4zdesign/20): the manifest's command section
+		// judges command-like calls the way the proxy judges requests — the object
+		// axis (the targets the command touches, extracted lexically) and the
+		// content axis (the raw text) against one rule table. A refusal denies the
+		// call here: the fence's fallback is refuse-and-queue, the same semantics
+		// the traffic fence's default miss carries, and the reason names the rule
+		// (rule=) and the refused targets (target=) the control plane parses into
+		// the pending-asset flow. A record verdict passes this stage and still
+		// reaches the policy judge below, whose risk judgment is independent of
+		// the project's range. The content axis gets the normalized second pass
+		// like every other judge in this fence.
 		if scopes, _, _ := e.stores(); scopes != nil {
-			if verdict, judged := scopes.JudgeCommandSession(operation.InvocationFromContext(ctx).SessionID, commandText(ev.Call)); judged {
+			sessionID := operation.InvocationFromContext(ctx).SessionID
+			verdict, judged := scopes.JudgeCommandSession(sessionID, text)
+			if nVerdict, nJudged := scopes.JudgeCommandSession(sessionID, norm(text)); nJudged && (!judged || fenceActionSeverity(nVerdict.Action) > fenceActionSeverity(verdict.Action)) {
+				verdict, judged = nVerdict, true
+			}
+			if judged {
 				reason := commandFenceReason(verdict)
 				// Shadow judges and passes — always (红队 CMD-4): the verdict is
 				// the trial output, never an enforcement.
@@ -128,10 +150,11 @@ func (e *Extension) admit(ctx context.Context, ev toolhooks.CallEvent) (toolhook
 // target-side defense, or it spends turns trying to bypass a WAF — and a
 // review row holds on the ordinary approval lifecycle, like the instance red
 // lines. The Decision event keeps the raw reason ("builtin.<id> (<desc>)");
-// only the model-visible text carries the message. Without a bound runtime
-// the hold cannot happen, so the fence fails closed.
-func (e *Extension) builtinRow(ctx context.Context, ev toolhooks.CallEvent, row resources.BuiltinRow) (toolhooks.Admission, error) {
-	reason := builtinReason(row)
+// only the model-visible text carries the message. marker tags a hit that
+// came from a script's content. Without a bound runtime the hold cannot
+// happen, so the fence fails closed.
+func (e *Extension) builtinRow(ctx context.Context, ev toolhooks.CallEvent, row resources.BuiltinRow, marker string) (toolhooks.Admission, error) {
+	reason := builtinReason(row) + marker
 	if row.Action == builtinActionDeny {
 		e.emitDecision(ctx, &guardrailext.Decision{Action: guardrailext.Action_ACTION_BLOCK, Reason: reason}, ev)
 		return denied(builtinDenyMessage(reason, row.Category)), nil
@@ -146,6 +169,187 @@ func (e *Extension) builtinRow(ctx context.Context, ev toolhooks.CallEvent, row 
 		return admission, nil
 	}
 	return denied(reason), nil
+}
+
+// builtinSwitches returns the built-in list switches the call's session
+// carries. A session that never received an instance fence payload gets the
+// factory defaults: everything on, nothing disabled.
+func (e *Extension) builtinSwitches(ctx context.Context) (bool, map[string]bool) {
+	_, globals, _ := e.stores()
+	if globals == nil {
+		return true, nil
+	}
+	return globals.BuiltinSwitches(operation.InvocationFromContext(ctx).SessionID)
+}
+
+// fenceActionSeverity orders the fence actions across the built-in list, the
+// instance red lines and the project table for the two-pass merge: the
+// stricter verdict wins, never the pass order. The instance fence and the
+// project table spell "review" the same way, so one case covers both.
+func fenceActionSeverity(action string) int {
+	switch action {
+	case globalfence.ActionDeny, scoperules.ActionBlock:
+		return 2
+	case globalfence.ActionReview:
+		return 1
+	default:
+		return 0
+	}
+}
+
+// judgedInstanceCommand judges one text against the session's instance red
+// lines twice — raw, then normalized — and returns the stricter hit, ties
+// keeping the raw pass.
+func judgedInstanceCommand(globals *globalfence.Store, sessionID, text string) (globalfence.CommandRule, bool) {
+	rule, hit := globals.JudgeCommand(sessionID, text)
+	if nRule, nHit := globals.JudgeCommand(sessionID, norm(text)); nHit && (!hit || fenceActionSeverity(nRule.Action) > fenceActionSeverity(rule.Action)) {
+		return nRule, true
+	}
+	return rule, hit
+}
+
+// scriptContentMarker tags a Decision reason when the hit came from a
+// script's content rather than the command text, so the operator can tell
+// the two apart on the hits page.
+const scriptContentMarker = "（命中于脚本内容）"
+
+// maxScriptRead caps one script-content read: the first 16 KiB are judged; a
+// larger tail is an honestly stated boundary, not silently read whole.
+const maxScriptRead = 16 << 10
+
+// scriptInterpreters are the known interpreters whose first positional
+// argument names a file the call executes directly. Reading verbs (cat,
+// grep, head) are deliberately absent — a direct cat of the same file judges
+// nothing.
+var scriptInterpreters = map[string]bool{
+	"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "ash": true,
+	"python": true, "python2": true, "python3": true, "perl": true, "ruby": true,
+	"node": true, "php": true, "pwsh": true, "powershell": true, "cmd": true,
+}
+
+// scriptExtensions are the endings that make a first word path-like on their
+// own: a bare "run.sh" still names a script.
+var scriptExtensions = map[string]bool{
+	".sh": true, ".py": true, ".pl": true, ".rb": true, ".js": true,
+	".ps1": true, ".bat": true, ".cmd": true, ".exe": true,
+}
+
+// localScriptContent reads the script a command-like call would execute
+// directly: either the first word is a known interpreter with a positional
+// file argument, or the first word itself is path-like and names the file.
+// The file must resolve inside the call's workspace, lexically and through
+// symlinks; the first 16 KiB are judged. ok is false when the call names no
+// readable workspace script — the fence then judges the command text only
+// and does not claim coverage of the file.
+func localScriptContent(ctx context.Context, text string) (string, bool) {
+	workDir := operation.InvocationFromContext(ctx).WorkDir
+	if workDir == "" {
+		return "", false
+	}
+	candidate, ok := executedScriptPath(text)
+	if !ok {
+		return "", false
+	}
+	resolved, ok := workspaceFile(workDir, candidate)
+	if !ok {
+		return "", false
+	}
+	file, err := os.Open(resolved)
+	if err != nil {
+		return "", false
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxScriptRead))
+	if err != nil || len(data) == 0 {
+		return "", false
+	}
+	return string(data), true
+}
+
+// executedScriptPath extracts the candidate script path from one command
+// text. Form one: the first word is a known interpreter and the first
+// non-flag argument names the file. Form two: the first word itself is
+// path-like (a path separator, a drive letter, or a script ending) and names
+// the file.
+func executedScriptPath(text string) (string, bool) {
+	fields := strings.Fields(text)
+	if len(fields) == 0 {
+		return "", false
+	}
+	first := unquoteWord(fields[0])
+	if scriptInterpreters[strings.ToLower(filepath.Base(first))] {
+		for _, field := range fields[1:] {
+			if strings.HasPrefix(field, "-") {
+				continue
+			}
+			return unquoteWord(field), true
+		}
+		return "", false
+	}
+	if strings.Contains(first, "/") || isDrivePath(first) || scriptExtensions[strings.ToLower(filepath.Ext(first))] {
+		return first, true
+	}
+	return "", false
+}
+
+// isDrivePath reports the Windows drive-letter form (C:\... or C:/...).
+func isDrivePath(word string) bool {
+	if len(word) < 3 || word[1] != ':' {
+		return false
+	}
+	c := word[0]
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// unquoteWord strips one matching pair of surrounding quotes from a shell
+// word — the only quote handling the path extraction does; anything fancier
+// resolves to a path the workspace check refuses, which is an honest miss.
+func unquoteWord(word string) string {
+	if len(word) >= 2 {
+		if q := word[0]; q == '\'' || q == '"' {
+			if word[len(word)-1] == q {
+				return word[1 : len(word)-1]
+			}
+		}
+	}
+	return word
+}
+
+// workspaceFile resolves one candidate path against the workspace root: a
+// relative path joins the root, an absolute one must already be inside it,
+// and any symlink-resolved location that escapes the root is not read. ok is
+// false for everything outside — the fence does not claim coverage it cannot
+// verify.
+func workspaceFile(root, candidate string) (string, bool) {
+	rootReal, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", false
+	}
+	path := candidate
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(root, path)
+	}
+	path = filepath.Clean(path)
+	if !within(root, path) {
+		return "", false
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", false
+	}
+	if !within(rootReal, resolved) {
+		return "", false
+	}
+	return resolved, true
+}
+
+// within reports whether path is root itself or lexically below it.
+func within(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	return rel == "." || rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // commandFenceReason renders one command-fence verdict as the decision
@@ -163,12 +367,13 @@ func commandFenceReason(verdict scoperules.Verdict) string {
 // holds on the ordinary approval lifecycle. The operator decides this exact
 // invocation, not a model judge. The bound guardrail runtime owns the
 // pending queue; without it the hold cannot happen, so the fence fails
-// closed.
-func (e *Extension) redLine(ctx context.Context, ev toolhooks.CallEvent, rule globalfence.CommandRule) (toolhooks.Admission, error) {
+// closed. marker tags a hit that came from a script's content.
+func (e *Extension) redLine(ctx context.Context, ev toolhooks.CallEvent, rule globalfence.CommandRule, marker string) (toolhooks.Admission, error) {
 	reason := "global." + rule.ID
 	if rule.Desc != "" {
 		reason += "（" + rule.Desc + "）"
 	}
+	reason += marker
 	decision := &guardrailext.Decision{Action: guardrailext.Action_ACTION_BLOCK, Reason: reason}
 	if rule.Action == globalfence.ActionDeny {
 		e.emitDecision(ctx, decision, ev)

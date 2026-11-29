@@ -16,6 +16,25 @@ import (
 // commandKeys are the documented command fields, in priority order.
 var commandKeys = []string{"command", "cmd", "script", "input", "code"}
 
+// norm returns the normalized form of one command text: lower-case, shell
+// empty quotes (” and "") removed, backslash gluing removed. Every
+// command-text judge in this fence runs the pattern over the raw text AND
+// this form, so a spelling trick that exists only in one of them —
+// MKFS.EXT4, mkf”s, m\kfs — still hits. The normalized text itself never
+// enters a reason or an audit row.
+func norm(text string) string {
+	out := strings.ToLower(text)
+	for {
+		stripped := strings.ReplaceAll(out, "''", "")
+		stripped = strings.ReplaceAll(stripped, `""`, "")
+		if stripped == out {
+			break
+		}
+		out = stripped
+	}
+	return strings.ReplaceAll(out, "\\", "")
+}
+
 // commandField reads the command text out of a tool call's raw JSON arguments
 // the way a command tool decodes them. A bare JSON string is the command text
 // itself; invalid JSON and other non-objects are not commands. An object is

@@ -123,7 +123,7 @@ func TestInstanceFenceDeniesFoldedCommandKey(t *testing.T) {
 // same command text the fence judges, so the row keeps its "builtin." source
 // badge instead of falling back to unmatchable raw JSON.
 func TestBuiltinJudgmentSeesFoldedCommandKey(t *testing.T) {
-	row, hit := BuiltinCommandHit(commandText(commandCall(`{"Command":"rm -rf /"}`)))
+	row, hit := BuiltinCommandHit(commandText(commandCall(`{"Command":"rm -rf /"}`)), true, nil)
 	if !hit || row.ID != "b-sysdir-rm-root" {
 		t.Fatalf(`{"Command":"rm -rf /"}: builtin hit = %v, row = %+v, want b-sysdir-rm-root`, hit, row)
 	}

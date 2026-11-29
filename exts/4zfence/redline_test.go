@@ -165,3 +165,51 @@ func TestAdmitInstanceCommandFenceSkipsNonCommandCalls(t *testing.T) {
 		t.Fatal("a bare-string command was not judged")
 	}
 }
+
+// The normalization second pass merges by severity, never by pass order: a
+// normalized deny hit is not masked by a raw review hit, and two deny hits
+// of equal severity keep the raw pass's row.
+func TestAdmitInstanceFenceTwoPassMerge(t *testing.T) {
+	e, _, _ := redlineFixture(t)
+	// Each pass returns the instance fence's own first-match-in-row-order
+	// verdict; the merge compares the two pass results. The patterns below
+	// are case-sensitive so each row matches exactly one pass: the review
+	// row only the raw upper-case text, the deny row only the normalized
+	// lower-case text.
+	if err := testFence.globals.SetRules("sess-merge", []byte(`{
+		"enabled_commands": true,
+		"commands": [
+			{"id": "gf-raw-review", "pattern": "^CURL", "action": "review"},
+			{"id": "gf-norm-deny", "pattern": "curl\\s+--insecure", "action": "deny"},
+			{"id": "gf-tie-raw", "pattern": "^RM\\s+-RF", "action": "deny"},
+			{"id": "gf-tie-norm", "pattern": "rm\\s+-rf\\s+/tmp", "action": "deny"}
+		]
+	}`)); err != nil {
+		t.Fatal(err)
+	}
+	ctx := operation.ContextWithInvocation(context.Background(),
+		operation.Invocation{SessionID: "sess-merge", TurnID: "turn-1"})
+	admit := func(command string) toolhooks.Admission {
+		t.Helper()
+		admission, _ := e.admit(ctx, toolhooks.CallEvent{
+			Call:      &aop.ToolCall{Name: "bash", Arguments: &aop.EncodedValue{Data: []byte(`{"command":"` + command + `"}`)}},
+			Operation: &operationpb.Ref{OperationId: "op-merge"},
+		})
+		return admission
+	}
+
+	// The raw pass hits a review row, the normalized pass a deny row: the
+	// deny wins.
+	denied := admit(`CURL --INSECURE https://x`)
+	if denied.Deny == nil || !strings.Contains(denied.Deny.Error(), "gf-norm-deny") {
+		t.Fatalf("a normalized deny hit was masked by a raw review hit: %v", denied.Deny)
+	}
+
+	// Both passes hit deny rows of equal severity: the raw pass keeps its row.
+	// (The command deliberately stays off the built-in rows, which would
+	// deny before the instance fence is consulted.)
+	denied = admit(`RM -RF /tmp/case-x/build`)
+	if denied.Deny == nil || !strings.Contains(denied.Deny.Error(), "gf-tie-raw") || strings.Contains(denied.Deny.Error(), "gf-tie-norm") {
+		t.Fatalf("an equal-severity tie did not keep the raw pass: %v", denied.Deny)
+	}
+}

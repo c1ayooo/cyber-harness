@@ -69,6 +69,17 @@ type Set struct {
 	// the operator's own infrastructure.
 	EnabledAllowDomains bool         `json:"enabled_allow_domains"`
 	AllowDomains        []DomainRule `json:"allow_domains,omitempty"`
+	// BuiltinEnabled gates the engine's built-in non-executable list for this
+	// session, and BuiltinDisabled names the rows the operator switched off.
+	// The payload only ever carries the operator's deviation from the factory
+	// state (everything on), so an absent builtin_enabled key parses as on.
+	BuiltinEnabled  bool     `json:"builtin_enabled"`
+	BuiltinDisabled []string `json:"builtin_disabled,omitempty"`
+
+	// disabledRows is the lookup form of BuiltinDisabled, built at Parse; the
+	// parsed Set is read-only afterwards, so sharing it (inheritance) shares
+	// the map safely.
+	disabledRows map[string]bool
 	// Warnings names the rows Parse dropped (row-level tolerance): the
 	// caller logs them.
 	Warnings []string `json:"-"`
@@ -81,6 +92,20 @@ func Parse(raw []byte) (*Set, error) {
 	set := new(Set)
 	if err := json.Unmarshal(raw, set); err != nil {
 		return nil, fmt.Errorf("global fence: %w", err)
+	}
+	// The built-in list switches default to the factory state: the payload
+	// only ever carries the operator's deviation, so an absent
+	// builtin_enabled key is on, not off.
+	switches := struct {
+		Enabled *bool `json:"builtin_enabled"`
+	}{}
+	if err := json.Unmarshal(raw, &switches); err != nil {
+		return nil, fmt.Errorf("global fence: %w", err)
+	}
+	set.BuiltinEnabled = switches.Enabled == nil || *switches.Enabled
+	set.disabledRows = make(map[string]bool, len(set.BuiltinDisabled))
+	for _, id := range set.BuiltinDisabled {
+		set.disabledRows[id] = true
 	}
 	for i := range set.Commands {
 		rule := &set.Commands[i]
@@ -326,6 +351,20 @@ func (s *Store) TakeParkedSession(sessionID string) (set *Set, ok bool) {
 		}
 	}
 	return set, ok
+}
+
+// BuiltinSwitches returns the built-in list switches the session carries:
+// whether the list is on and which row ids are off. A session that never
+// received a payload gets the factory defaults — everything on, nothing
+// disabled.
+func (s *Store) BuiltinSwitches(sessionID string) (enabled bool, disabled map[string]bool) {
+	s.storeMu.RLock()
+	set := s.storeSets[sessionID]
+	s.storeMu.RUnlock()
+	if set == nil {
+		return true, nil
+	}
+	return set.BuiltinEnabled, set.disabledRows
 }
 
 // JudgeCommand matches one command's text against the session's enabled

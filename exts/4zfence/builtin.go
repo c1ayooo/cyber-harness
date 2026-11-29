@@ -25,17 +25,35 @@ const (
 	builtinActionReview = "review"
 )
 
-// BuiltinCommandHit judges one command text against the built-in list.
-// ok is false when no row matches. When rows of different actions match,
-// the deny row wins; same-action ties keep the first row in table order.
-func BuiltinCommandHit(text string) (resources.BuiltinRow, bool) {
+// BuiltinCommandHit judges one command text against the built-in list. The
+// raw text and its normalized form are each judged once — a hit in either
+// counts — and when the two passes hit rows of different actions the
+// stricter one wins, ties keeping the raw pass. enabled and disabled carry
+// the session's switches for the list: a disabled row judges nothing, and a
+// session that never received switches gets the factory defaults
+// (everything on) from the caller.
+func BuiltinCommandHit(text string, enabled bool, disabled map[string]bool) (resources.BuiltinRow, bool) {
+	if !enabled {
+		return resources.BuiltinRow{}, false
+	}
+	row, ok := builtinPass(text, disabled)
+	if normRow, normOK := builtinPass(norm(text), disabled); normOK && (!ok || builtinSeverity(normRow.Action) > builtinSeverity(row.Action)) {
+		return normRow, true
+	}
+	return row, ok
+}
+
+// builtinPass judges one text form against every enabled row; a deny row
+// outranks a review row regardless of table order, same-action ties keeping
+// the first row in table order.
+func builtinPass(text string, disabled map[string]bool) (resources.BuiltinRow, bool) {
 	if text == "" {
 		return resources.BuiltinRow{}, false
 	}
 	found := -1
 	deny := false
 	for i, row := range resources.GuardrailBuiltinRows {
-		if !row.Pattern.MatchString(text) {
+		if disabled[row.ID] || !row.Pattern.MatchString(text) {
 			continue
 		}
 		if found < 0 || (!deny && row.Action == builtinActionDeny) {
@@ -46,6 +64,14 @@ func BuiltinCommandHit(text string) (resources.BuiltinRow, bool) {
 		return resources.BuiltinRow{}, false
 	}
 	return resources.GuardrailBuiltinRows[found], true
+}
+
+// builtinSeverity orders the two row actions for the two-pass merge.
+func builtinSeverity(action string) int {
+	if action == builtinActionDeny {
+		return 2
+	}
+	return 1
 }
 
 // builtinReason is the audit reason for one built-in hit. The raw form —

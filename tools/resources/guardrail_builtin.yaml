@@ -144,7 +144,7 @@ patterns:
     action: deny
     category: power
     desc: 关闭或重启节点
-    pattern: '(^|[;&|]{1,2}\s*|\$\()\s*((sudo|doas)\s+)?(/[\w./-]*/)?(reboot\b|halt\b|poweroff\b|shutdown\s+(-[^c;\s]|[^-\s;])|init\s+[06]\b)'
+    pattern: '(^|[;&|]{1,2}\s*|\$\()\s*((sudo|doas)\s+)?(/[\w./-]*/)?(reboot\b|halt\b|poweroff\b|shutdown\s+(-[^c;\s]|[^-/\s;])|init\s+[06]\b)'
     hit:
       - 'shutdown -h now'
       - 'sudo reboot'

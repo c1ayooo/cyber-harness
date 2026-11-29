@@ -297,3 +297,58 @@ func TestInheritSessionRulesRefusesAtCapacity(t *testing.T) {
 	}
 	testStore.DropSession("gf-inherit-parent")
 }
+
+// The built-in list switches default to the factory state: an absent
+// builtin_enabled key is on, not off — the payload only ever carries the
+// operator's deviation. A disabled row id that names nothing is inert, not
+// an error (the control plane drops stale ids on save; the node never
+// turns a key into a hole).
+func TestParseBuiltinSwitches(t *testing.T) {
+	set, err := Parse([]byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !set.BuiltinEnabled || len(set.BuiltinDisabled) != 0 {
+		t.Fatalf("absent keys = %v / %v, want on / none", set.BuiltinEnabled, set.BuiltinDisabled)
+	}
+
+	set, err = Parse([]byte(`{"builtin_enabled": false, "builtin_disabled": ["b-disk-dd", "row-the-node-never-had"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if set.BuiltinEnabled {
+		t.Fatal("builtin_enabled: false parsed as on")
+	}
+	if len(set.disabledRows) != 2 || !set.disabledRows["b-disk-dd"] || !set.disabledRows["row-the-node-never-had"] {
+		t.Fatalf("disabled rows = %v, want both ids recorded", set.disabledRows)
+	}
+
+	set, err = Parse([]byte(`{"builtin_enabled": true, "builtin_disabled": ["b-disk-dd"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !set.BuiltinEnabled || !set.disabledRows["b-disk-dd"] {
+		t.Fatalf("explicit on + one disabled row = %v / %v", set.BuiltinEnabled, set.disabledRows)
+	}
+}
+
+// The switches travel with the session store like the rest of the fence, and
+// a session that never received a payload gets the factory defaults.
+func TestStoreBuiltinSwitches(t *testing.T) {
+	enabled, disabled := testStore.BuiltinSwitches("sess-never-registered")
+	if !enabled || disabled != nil {
+		t.Fatalf("unregistered session = %v / %v, want on / nil", enabled, disabled)
+	}
+	if err := testStore.SetRules("sess-sw", []byte(`{"builtin_enabled": false, "builtin_disabled": ["b-disk-dd"]}`)); err != nil {
+		t.Fatal(err)
+	}
+	enabled, disabled = testStore.BuiltinSwitches("sess-sw")
+	if enabled || !disabled["b-disk-dd"] {
+		t.Fatalf("registered session = %v / %v, want off / b-disk-dd", enabled, disabled)
+	}
+	testStore.DropSession("sess-sw")
+	enabled, _ = testStore.BuiltinSwitches("sess-sw")
+	if !enabled {
+		t.Fatal("a dropped session kept its switches")
+	}
+}
