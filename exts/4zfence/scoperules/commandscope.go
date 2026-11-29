@@ -165,11 +165,11 @@ var (
 	// eight groups), so clock-like strings ("12:34:56") do not match
 	// (红队 OBJ-3). RE2 has no lookahead, hence the candidate-then-filter.
 	ipv6Re = regexp.MustCompile(`\b[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{0,4}){2,7}\b`)
-	// inet_aton spellings: hex (0x0a006301), mixed hex/octal dotted
-	// (0x0a.0.99.1), and leading-zero dotted (010.000.000.001). A bare
-	// decimal integer is deliberately NOT extracted — sizes and counts
-	// collide with it far more often than tools use the spelling.
-	numIPRe = regexp.MustCompile(`\b0[xX][0-9a-fA-F]{1,2}(?:\.[0-9a-fA-FxX]{1,4}){3}\b|\b0\d{1,3}(?:\.0?\d{1,3}){3}\b|\b0[xX][0-9a-fA-F]{1,8}\b`)
+	// inet_aton spellings: a full 32-bit hex number (0x0a006301), mixed
+	// hex/octal dotted (0x0a.0.99.1), and leading-zero dotted
+	// (010.000.000.001). A short hex number (0xff, 0xa5) is a constant in
+	// program text, not an address, and is left alone.
+	numIPRe = regexp.MustCompile(`\b0[xX][0-9a-fA-F]{1,2}(?:\.[0-9a-fA-FxX]{1,4}){3}\b|\b0\d{1,3}(?:\.0?\d{1,3}){3}\b|\b0[xX][0-9a-fA-F]{8}\b`)
 	// Tokens whose last label is a document/script suffix are files, not
 	// hosts. The list is the suffixes this codebase's own commands produce;
 	// a real host spelled exactly like one goes through URL extraction.

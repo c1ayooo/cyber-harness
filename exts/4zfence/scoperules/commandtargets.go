@@ -146,6 +146,13 @@ func commandTargets(raw string) ([]string, bool) {
 		if strings.ContainsAny(host, "${}") {
 			opaque = true // a host spelled through a variable
 		} else {
+			// A URL host in an inet_aton spelling (http://0x0a000105/,
+			// http://167772165/) names the address it decodes to.
+			if canon, ok := numericToIP(host); ok {
+				host = canon
+			} else if v, err := strconv.ParseUint(host, 10, 32); err == nil && v >= 1<<24 {
+				host = netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)}).String()
+			}
 			push(loc[0]+strings.Index(m, host), host)
 		}
 		for i := loc[0]; i < loc[1]; i++ {

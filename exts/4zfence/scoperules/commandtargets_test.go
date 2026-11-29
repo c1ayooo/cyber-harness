@@ -264,3 +264,31 @@ func TestCommandTargetsIgnoresFilePositions(t *testing.T) {
 		}
 	}
 }
+
+// A hex or octal constant in program text is not an address. Only the full
+// 32-bit hex spelling tools actually use for an address is normalized;
+// shellcode and byte literals (0xff, 0xa5, 0377) stay what they are.
+func TestCommandTargetsIgnoresShortHexConstants(t *testing.T) {
+	code := `python3 - <<'PY'
+payload = b"\x90" + bytes([0xff, 0xa5, 0x4130]) + (0377).to_bytes(1, "big")
+print(0x1348, 0x7f)
+PY`
+	if got := CommandTargets(code); len(got) != 0 {
+		t.Errorf("hex constants: got %q, want no target", got)
+	}
+	for _, c := range []struct {
+		cmd  string
+		want []string
+	}{
+		{"curl http://0x0a000105/", []string{"10.0.1.5"}},
+		{"curl http://167772165/x", []string{"10.0.0.5"}},
+		{"nmap -sV 0x0a006301", []string{"10.0.99.1"}},
+		{"curl http://0x0a.0.99.1/", []string{"10.0.99.1"}},
+		{"nmap -sV 010.000.000.001", []string{"8.0.0.1"}},
+		{"nmap -sV 167772165", []string{"10.0.0.5"}},
+	} {
+		if got := CommandTargets(c.cmd); strings.Join(got, " ") != strings.Join(c.want, " ") {
+			t.Errorf("%s: got %q, want %q", c.cmd, got, c.want)
+		}
+	}
+}
