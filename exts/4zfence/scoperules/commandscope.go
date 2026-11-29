@@ -195,7 +195,9 @@ var (
 		"ps1": true, "msi": true, "ico": true, "svg": true, "gif": true,
 		"webp": true, "mp4": true, "mkv": true, "ttf": true, "woff": true,
 		"woff2": true, "iso": true, "img": true, "7z": true, "rar": true,
-		"xz": true, "bz2": true, "zst": true,
+		"xz": true, "bz2": true, "zst": true, "tgz": true, "jsonl": true,
+		"ndjson": true, "fifo": true, "sock": true, "pid": true, "idx": true,
+		"err": true, "raw": true, "pcapng": true, "evtx": true,
 	}
 	// Comparison operators that turn the next number into a version, not a
 	// target ("opencv-python==4.10.0.84"). A single "=" is a variable

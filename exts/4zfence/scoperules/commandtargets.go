@@ -8,13 +8,39 @@ import (
 	"strings"
 )
 
-// Reading verbs: a bare address among their arguments is text the command
-// reads or prints, not an address it connects to.
+// Reading and file verbs: a bare address among their arguments is text the
+// command reads or prints, or a file it handles, not an address it connects
+// to.
 var readVerbs = map[string]bool{
 	"grep": true, "egrep": true, "fgrep": true, "rg": true, "awk": true, "sed": true,
 	"echo": true, "printf": true, "cat": true, "less": true, "more": true, "head": true,
 	"tail": true, "sort": true, "cut": true, "tr": true, "wc": true, "jq": true,
 	"file": true, "strings": true,
+	"mkfifo": true, "touch": true, "tee": true, "cp": true, "mv": true, "rm": true,
+	"chmod": true, "chown": true, "chgrp": true, "ln": true, "install": true,
+	"truncate": true, "mkdir": true, "rmdir": true, "stat": true, "du": true,
+	"gzip": true, "gunzip": true, "xz": true, "zip": true, "unzip": true, "tar": true,
+	"7z": true, "md5sum": true, "sha1sum": true, "sha256sum": true, "sha512sum": true,
+	"xxd": true, "objdump": true, "readelf": true, "nm": true, "ldd": true, "strip": true,
+	"basename": true, "dirname": true, "realpath": true, "readlink": true, "diff": true,
+	"cmp": true, "column": true,
+}
+
+// outputOptionRe matches text that ends in an option taking a file: a
+// redirection (>, >>, 2>, &>) or curl's output flags.
+var outputOptionRe = regexp.MustCompile(`(?:[0-9&]*>{1,2}|\s-(?:o|D|w|F)\s+|\s--(?:output|output-file|out|dump-header|write-out|cookie-jar|jar|trace-ascii|cert|key|ca-cert|ciphers)\s+\??\s*)$`)
+
+// inFilePosition reports whether the candidate at rest[start] stands where a
+// file stands: after a path separator, after a redirection or an output
+// option. A host never does.
+func inFilePosition(rest string, start int) bool {
+	if start == 0 {
+		return false
+	}
+	if rest[start-1] == '/' {
+		return true // a path piece ("raw/relay.pl", ".zrcin/facts.jsonl")
+	}
+	return outputOptionRe.MatchString(rest[:start])
 }
 
 // Shell variables that name the operator's own environment, never a target.
@@ -150,6 +176,9 @@ func commandTargets(raw string) ([]string, bool) {
 		if strings.HasSuffix(rest[:loc[2]], "$") || variableLabelRe.MatchString(rest[:loc[2]]) {
 			opaque = true
 			continue
+		}
+		if inFilePosition(rest, loc[2]) {
+			continue // a file in a file's position
 		}
 		tok := rest[loc[2]:loc[3]]
 		if !fileSuffixes[strings.ToLower(tok[strings.LastIndex(tok, ".")+1:])] {

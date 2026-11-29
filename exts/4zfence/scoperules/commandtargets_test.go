@@ -222,3 +222,45 @@ func TestCommandTargetsIgnoresProgramText(t *testing.T) {
 		}
 	}
 }
+
+// A dotted name in a file's position is a file: a path piece, the receiving
+// end of a redirection or an output option, the argument of a command that
+// only handles files. Hosts in host positions are still read.
+func TestCommandTargetsIgnoresFilePositions(t *testing.T) {
+	notHosts := []string{
+		"cat >> .zrcin/facts.jsonl <<'EOF'\n{\"kind\":\"loot\",\"note\":\"a.b\"}\nEOF",
+		"mkfifo in.fifo; cat raw/relay.pl > in.fifo 2> relay.err",
+		"python3 sh.py -put raw/relay.pl /tmp",
+		"cp exploit.py /tmp && chmod +x /tmp/exploit.py && python3 /tmp/exploit.py data.jsonl",
+		"touch notes.log; tee -a notes.log",
+		"tar czf case.tgz raw/; unzip -o case.zip -d raw/",
+		"sha256sum payload.bin > sums.txt; md5sum sums.txt",
+		"for f in *.jsonl; do cat \"$f\"; done",
+		"objdump -d a05.jar; readelf -h elf.bin",
+	}
+	for _, cmd := range notHosts {
+		if got := CommandTargets(cmd); len(got) != 0 {
+			t.Errorf("%q: got %q, want no target", cmd, got)
+		}
+	}
+	hosts := []struct {
+		cmd  string
+		want []string
+	}{
+		{"curl https://pypi.org/simple/", []string{"pypi.org"}},
+		{"git clone https://github.com/org/repo.git", []string{"github.com"}},
+		{"ssh user@portal.internal", []string{"portal.internal"}},
+		{"nc -zv portal.internal 443", []string{"portal.internal"}},
+		{"ping -c1 db.corp", []string{"db.corp"}},
+		{"nmap -sV box.lan", []string{"box.lan"}},
+		{"dig +short example.com", []string{"example.com"}},
+		{"wget http://10.0.188.66/big.zip", []string{"10.0.188.66"}},
+		{"curl -s -o up.out http://10.0.188.66/", []string{"10.0.188.66"}},
+		{"ssh root@10.0.188.66 'cat /flag.txt' > flag.out", []string{"10.0.188.66"}},
+	}
+	for _, c := range hosts {
+		if got := CommandTargets(c.cmd); strings.Join(got, " ") != strings.Join(c.want, " ") {
+			t.Errorf("host %q: got %q, want %q", c.cmd, got, c.want)
+		}
+	}
+}
