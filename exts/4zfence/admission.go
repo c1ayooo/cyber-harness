@@ -68,15 +68,42 @@ func (e *Extension) admit(ctx context.Context, ev toolhooks.CallEvent) (toolhook
 		if scopes, _, _ := e.stores(); scopes != nil {
 			if verdict, judged := scopes.JudgeCommandSession(operation.InvocationFromContext(ctx).SessionID, commandText(ev.Call)); judged {
 				reason := commandFenceReason(verdict)
-				// The decision records what HAPPENED to the call: a record
-				// verdict passed this stage; anything else was refused here —
-				// the section's review default is refuse-and-queue, not a hold.
-				action := guardrailext.Action_ACTION_RECORD
-				if verdict.Action != scoperules.ActionRecord {
-					action = guardrailext.Action_ACTION_BLOCK
+				// Shadow judges and passes — always (红队 CMD-4): the verdict is
+				// the trial output, never an enforcement.
+				if verdict.Shadow {
+					e.emitDecision(ctx, &guardrailext.Decision{Action: guardrailext.Action_ACTION_RECORD,
+						Reason: "影子模式：" + reason}, ev)
+					return toolhooks.Admission{}, nil
 				}
-				e.emitDecision(ctx, &guardrailext.Decision{Action: action, Reason: reason}, ev)
-				if verdict.Action != scoperules.ActionRecord {
+				switch {
+				case verdict.Action == scoperules.ActionRecord:
+					// The decision records what HAPPENED to the call: passed this
+					// stage; the policy judge below still sees the invocation.
+					e.emitDecision(ctx, &guardrailext.Decision{Action: guardrailext.Action_ACTION_RECORD, Reason: reason}, ev)
+				case verdict.Action == scoperules.ActionReview && !verdict.DefaultMissed:
+					// An EXPLICIT review row holds on the ordinary approval
+					// lifecycle (红队 CMD-3): the operator's own row named this
+					// shape as human-decision territory, same as the instance
+					// red lines and the traffic fence's review rows. The section
+					// DEFAULT review is different — refuse-and-queue below: the
+					// approval that matters is the ASSET's (pending flow), and
+					// approving one request cannot admit the target.
+					rt := e.boundRuntime()
+					if rt == nil {
+						return denied(reason + "（fence admission is not bound to a guardrail runtime）"), nil
+					}
+					if admission := rt.SubmitReview(ctx, ev, &guardrailext.Decision{
+						Action: guardrailext.Action_ACTION_REVIEW, Reason: reason,
+					}); admission.Deny == nil {
+						return admission, nil
+					}
+					return denied(reason), nil
+				default:
+					// Block rows and the default miss: refuse-and-queue — the
+					// reason names the rule (rule=) and the refused targets
+					// (target=) the control plane parses into the pending-asset
+					// flow.
+					e.emitDecision(ctx, &guardrailext.Decision{Action: guardrailext.Action_ACTION_BLOCK, Reason: reason}, ev)
 					return denied(reason), nil
 				}
 			}

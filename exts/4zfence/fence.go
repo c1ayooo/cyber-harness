@@ -319,6 +319,12 @@ func (e *Extension) turnScopeRules(req *aop.RunTurnRequest) error {
 			return fmt.Errorf("scope rules: %w", err)
 		}
 		log.Printf("aop: ignore invalid scope rules for session %s: %v", req.GetSessionId(), err)
+		return nil
+	}
+	// Row-level tolerance: Parse drops rows it cannot judge and reports them
+	// here, so a narrowed table stays visible in the node log.
+	for _, w := range scopes.WarningsOf(req.GetSessionId()) {
+		log.Printf("aop: scope rules for session %s: %s", req.GetSessionId(), w)
 	}
 	return nil
 }

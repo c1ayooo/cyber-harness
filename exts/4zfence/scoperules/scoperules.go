@@ -64,6 +64,9 @@ type Set struct {
 	Shadow        bool           `json:"shadow"`
 	Rules         []Rule         `json:"rules"`
 	Command       CommandSection `json:"command,omitempty"`
+	// Warnings names the rows Parse dropped (row-level tolerance): the
+	// caller logs them so a silently narrowed table stays visible.
+	Warnings []string `json:"-"`
 }
 
 // Verdict is one judged request — the payload contract's wire shape
@@ -78,8 +81,13 @@ const maxRules = 512
 
 var validAction = map[string]bool{ActionRecord: true, ActionReview: true, ActionBlock: true}
 
-// Parse decodes and validates one manifest rule set. The control plane is the
-// authority for the schema; this only refuses sets it cannot judge honestly.
+// Parse decodes and validates one manifest rule set. The control plane is
+// the authority for the schema; the node refuses what it cannot judge at the
+// DOCUMENT level (malformed JSON, an unusable default action) but tolerates
+// it at the ROW level: an invalid row is dropped with a warning and the rest
+// of the table judges (红队 H33 — one undecodable command row used to cost
+// the session its whole table, traffic and command fences together). Warnings
+// ride the set for the caller to log.
 func Parse(raw []byte) (*Set, error) {
 	var set Set
 	if err := json.Unmarshal(raw, &set); err != nil {
@@ -91,21 +99,24 @@ func Parse(raw []byte) (*Set, error) {
 	if len(set.Rules) > maxRules {
 		return nil, fmt.Errorf("scope rules: more than %d rows", maxRules)
 	}
+	kept := make([]Rule, 0, len(set.Rules))
 	for i := range set.Rules {
 		rule := &set.Rules[i]
 		rule.Method = strings.ToUpper(strings.TrimSpace(rule.Method))
 		rule.Host = strings.ToLower(strings.TrimSpace(rule.Host))
 		rule.PathPrefix = strings.TrimSpace(rule.PathPrefix)
-		if rule.PathPrefix != "" && !strings.HasPrefix(rule.PathPrefix, "/") {
-			return nil, fmt.Errorf("scope rules: rule %q path_prefix must start with /", rule.ID)
-		}
-		if !validAction[rule.Action] {
-			return nil, fmt.Errorf("scope rules: rule %q action %q is not record/review/block", rule.ID, rule.Action)
-		}
-		if rule.Host == "" {
-			return nil, fmt.Errorf("scope rules: rule %q has no host", rule.ID)
+		switch {
+		case rule.PathPrefix != "" && !strings.HasPrefix(rule.PathPrefix, "/"):
+			set.Warnings = append(set.Warnings, fmt.Sprintf("rule %q dropped: path_prefix must start with /", rule.ID))
+		case !validAction[rule.Action]:
+			set.Warnings = append(set.Warnings, fmt.Sprintf("rule %q dropped: action %q is not record/review/block", rule.ID, rule.Action))
+		case rule.Host == "":
+			set.Warnings = append(set.Warnings, fmt.Sprintf("rule %q dropped: no host", rule.ID))
+		default:
+			kept = append(kept, *rule)
 		}
 	}
+	set.Rules = kept
 	if err := parseCommandSection(&set.Command); err != nil {
 		return nil, err
 	}
@@ -413,6 +424,18 @@ func (s *Store) SetRules(sessionID string, raw []byte) error {
 	}
 	s.storeSets[sessionID] = set
 	return nil
+}
+
+// WarningsOf returns the row-level warnings the session's last Parse
+// produced (rows dropped, rest judged). Unknown ids have none.
+func (s *Store) WarningsOf(sessionID string) []string {
+	s.storeMu.RLock()
+	defer s.storeMu.RUnlock()
+	set := s.storeSets[sessionID]
+	if set == nil {
+		return nil
+	}
+	return set.Warnings
 }
 
 // DropSession forgets one session's rule set. Called when the session closes,

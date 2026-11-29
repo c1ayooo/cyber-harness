@@ -62,6 +62,11 @@ func (e *Extension) Load(scope *extension.Scope) error {
 	hub.SetScopeJudge(e.config.ScopeJudge)
 	hub.SetRequestExemption(e.config.RequestExemption)
 	hub.SetSessionRoutes(e.config.SessionRoutes)
+	// The hub is the tools' egress proxy, not the host's pipe: only callers
+	// with a live per-call lease are admitted (红队 HTTP-3). Without this an
+	// unauthenticated local caller forwarded unjudged — past explicit block
+	// rows too. Tests build the hub directly and keep the open default.
+	hub.SetProxyAuth(hub.LeaseAuth)
 
 	binding, err := proxytool.TrafficNamespace(hub)
 	if err != nil {

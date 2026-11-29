@@ -35,12 +35,10 @@ func TestParseAcceptsAndNormalizes(t *testing.T) {
 }
 
 func TestParseRejectsInvalidSets(t *testing.T) {
+	// Document-level problems refuse the whole set.
 	for name, raw := range map[string]string{
 		"malformed json":     `{`,
 		"bad default action": `{"enabled":true,"default_action":"steal"}`,
-		"bad row action":     `{"enabled":true,"default_action":"record","rules":[{"id":"x","action":"hold","host":"a.com"}]}`,
-		"row without host":   `{"enabled":true,"default_action":"record","rules":[{"id":"x","action":"record"}]}`,
-		"path without slash": `{"enabled":true,"default_action":"record","rules":[{"id":"x","action":"record","host":"a.com","path_prefix":"api"}]}`,
 		// manyRules closes the array itself; appending another "]" here would
 		// fail on JSON syntax instead of the row cap (the old case did).
 		"too many rows": `{"enabled":true,"default_action":"record","rules":[` + manyRules(maxRules+1),
@@ -50,6 +48,35 @@ func TestParseRejectsInvalidSets(t *testing.T) {
 				t.Fatalf("Parse accepted %s", name)
 			}
 		})
+	}
+}
+
+// Row-level problems drop the ROW with a warning; the rest of the table
+// judges (红队 H33: one undecodable row used to cost the session its whole
+// fence, traffic and command together).
+func TestParseDropsInvalidRowsKeepsTheRest(t *testing.T) {
+	set, err := Parse([]byte(`{"enabled":true,"default_action":"review","rules":[
+		{"id":"sr-ok","action":"record","method":"*","host":"ok.test","path_prefix":"/"},
+		{"id":"sr-bad","action":"hold","host":"a.com","path_prefix":"/"},
+		{"id":"sr-nohost","action":"record"},
+		{"id":"sr-path","action":"record","host":"b.com","path_prefix":"api"}],
+	 "command":{"enabled":true,"default_action":"review","rules":[
+		{"id":"cf-ok","action":"record","target":"10.0.0.0/8","content":"*"},
+		{"id":"cf-bad","action":"block","target":"srv_db.corp","content":"*"}]}}`))
+	if err != nil {
+		t.Fatalf("row-tolerant parse: %v", err)
+	}
+	if len(set.Rules) != 1 || set.Rules[0].ID != "sr-ok" {
+		t.Fatalf("traffic rows = %+v", set.Rules)
+	}
+	if len(set.Command.Rules) != 1 || set.Command.Rules[0].ID != "cf-ok" {
+		t.Fatalf("command rows = %+v", set.Command.Rules)
+	}
+	if len(set.Warnings) != 3 {
+		t.Fatalf("traffic warnings = %v", set.Warnings)
+	}
+	if len(set.Command.Warnings) != 1 {
+		t.Fatalf("command warnings = %v", set.Command.Warnings)
 	}
 }
 

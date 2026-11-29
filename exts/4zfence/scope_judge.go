@@ -105,9 +105,18 @@ func (j *ScopeJudge) JudgeScopeRequest(req scoperules.ScopeRequest) scoperules.S
 	// operator. Explicit rows keep their event-backed hold/refuse semantics.
 	// The decision carries the verdict verbatim (fork patch 33), so the
 	// proxy's sidecar keeps default_missed/passive instead of a projection.
+	//
+	// A default miss under the review default REFUSES (红队 HTTP-1): the
+	// refusal rides the decision for the proxy to apply, the sidecar still
+	// carries default_missed for the control plane's asset-pending flow.
+	// Shadow judges and forwards by definition; a record verdict is a hit.
+	var quietRefusal *mitmproxy.Response
+	if verdict.DefaultMissed && !verdict.Shadow && verdict.Action == scoperules.ActionReview {
+		quietRefusal = scopeRefusal(rawURL, verdict)
+	}
 	if verdict.DefaultMissed || verdict.Shadow || verdict.Action == scoperules.ActionRecord {
 		return scoperules.ScopeDecision{Judged: true, Action: verdict.Action, RuleID: verdict.RuleID, Reason: verdict.Reason,
-			Verdict: &verdict}
+			Verdict: &verdict, Refusal: quietRefusal}
 	}
 	decision := &guardrailext.Decision{Action: scopeActionEnum(verdict.Action), Reason: verdict.Reason}
 	refusal := scopeRefusal(rawURL, verdict)
@@ -183,9 +192,16 @@ func (j *ScopeJudge) JudgeScopeConnect(req scoperules.ScopeRequest) scoperules.S
 	}
 	ctx := operation.ContextWithInvocation(context.Background(), req.Invocation)
 	scoperules.RecordVerdict(scopeRequestFlowID(req.Call), verdict)
+	// The CONNECT twin of the request-side quiet path (红队 HTTP-1): a
+	// default miss under the review default refuses the tunnel, not forwards
+	// it. Shadow judges and forwards; a record verdict is a hit.
+	var quietRefusal *mitmproxy.Response
+	if verdict.DefaultMissed && !verdict.Shadow && verdict.Action == scoperules.ActionReview {
+		quietRefusal = scopeRefusal(rawURL, verdict)
+	}
 	if verdict.DefaultMissed || verdict.Shadow || verdict.Action == scoperules.ActionRecord {
 		return scoperules.ScopeDecision{Judged: true, Action: verdict.Action, RuleID: verdict.RuleID, Reason: verdict.Reason,
-			Verdict: &verdict}
+			Verdict: &verdict, Refusal: quietRefusal}
 	}
 	decision := &guardrailext.Decision{Action: scopeActionEnum(verdict.Action), Reason: verdict.Reason}
 	refusal := scopeRefusal(rawURL, verdict)
