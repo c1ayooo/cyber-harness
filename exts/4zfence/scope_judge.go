@@ -63,16 +63,17 @@ func (j *ScopeJudge) JudgeScopeRequest(req scoperules.ScopeRequest) scoperules.S
 	// denied domain refuses even when a project row allowlists it. Domain
 	// hits are rare enough that the audit row is worth its journal line, and
 	// the sidecar names the global entry so the traffic view shows it. The
-	// default-allow list (fork patch 37) sits between them: infrastructure
-	// the operator always permits is recorded and forwarded before the
-	// project fence can queue it as a pending asset.
+	// default-allow list (fork patch 37) sits behind the deny list — the red
+	// line wins when a host is on both — and ahead of the project
+	// fence: infrastructure the operator always permits is recorded and
+	// forwarded before the project fence can queue it as a pending asset.
 	scopes, globals, _ := j.fence.stores()
 	if globals != nil {
-		if rule, hit := globals.AllowDomainHit(req.Invocation.SessionID, requestHost(rawURL)); hit {
-			return j.allowGlobal(req, rule, scopeRequestFlowID(req.Call))
-		}
 		if rule, hit := globals.DomainHit(req.Invocation.SessionID, requestHost(rawURL)); hit {
 			return j.refuseGlobal(req, rule, scopeRequestFlowID(req.Call))
+		}
+		if rule, hit := globals.AllowDomainHit(req.Invocation.SessionID, requestHost(rawURL)); hit {
+			return j.allowGlobal(req, rule, scopeRequestFlowID(req.Call))
 		}
 	}
 	if scopes == nil {
@@ -176,11 +177,11 @@ func (j *ScopeJudge) JudgeScopeConnect(req scoperules.ScopeRequest) scoperules.S
 	rawURL := scopeRequestURL(req.Call)
 	scopes, globals, _ := j.fence.stores()
 	if globals != nil {
-		if rule, hit := globals.AllowDomainHit(req.Invocation.SessionID, scoperules.RequestHost(rawURL)); hit {
-			return j.allowGlobal(req, rule, scopeRequestFlowID(req.Call))
-		}
 		if rule, hit := globals.DomainHit(req.Invocation.SessionID, scoperules.RequestHost(rawURL)); hit {
 			return j.refuseGlobal(req, rule, scopeRequestFlowID(req.Call))
+		}
+		if rule, hit := globals.AllowDomainHit(req.Invocation.SessionID, scoperules.RequestHost(rawURL)); hit {
+			return j.allowGlobal(req, rule, scopeRequestFlowID(req.Call))
 		}
 	}
 	if scopes == nil {

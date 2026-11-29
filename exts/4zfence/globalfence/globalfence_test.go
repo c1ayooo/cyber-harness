@@ -3,6 +3,7 @@ package globalfence
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -169,6 +170,55 @@ func TestAllowDomainHit(t *testing.T) {
 	}
 	if _, hit := testStore.AllowDomainHit("sess-off", "dns.alidns.com"); hit {
 		t.Fatal("disabled allow list matched")
+	}
+}
+
+// The allow list validates like the deny list, with row-level tolerance: a
+// wide allow row — "*" or a /0 CIDR — is dropped with a warning instead of
+// refusing the whole set, because a refused set leaves the session with no
+// fence at all and its deny rows die with it. Rows the matcher would never
+// honestly evaluate never reach the table.
+func TestParseValidatesAllowDomains(t *testing.T) {
+	wide := []string{
+		`{"enabled_domains":true,"domains":[{"id":"red","host":"gov.cn"}],"enabled_allow_domains":true,"allow_domains":[{"id":"wide-*","host":"*"}]}`,
+		`{"enabled_domains":true,"domains":[{"id":"red","host":"gov.cn"}],"enabled_allow_domains":true,"allow_domains":[{"id":"wide-v4","host":"0.0.0.0/0"}]}`,
+		`{"enabled_domains":true,"domains":[{"id":"red","host":"gov.cn"}],"enabled_allow_domains":true,"allow_domains":[{"id":"wide-v6","host":"::/0"}]}`,
+	}
+	for _, raw := range wide {
+		set, err := Parse([]byte(raw))
+		if err != nil {
+			t.Fatalf("wide allow row refused the whole set (%s): %v", raw, err)
+		}
+		if len(set.AllowDomains) != 0 {
+			t.Fatalf("wide allow row kept: %+v", set.AllowDomains)
+		}
+		if len(set.Warnings) != 1 {
+			t.Fatalf("wide allow row warnings = %v", set.Warnings)
+		}
+		if !strings.Contains(set.Warnings[0], "放行全部") {
+			t.Fatalf("warning does not say why: %v", set.Warnings)
+		}
+	}
+	// The set's own deny rows survive the dropped allow row.
+	store := NewStore()
+	if err := store.SetRules("sess-row", []byte(wide[0])); err != nil {
+		t.Fatal(err)
+	}
+	if _, hit := store.DomainHit("sess-row", "www.gov.cn"); !hit {
+		t.Fatal("deny rows died with the dropped allow row")
+	}
+	if warnings := store.WarningsOf("sess-row"); len(warnings) != 1 {
+		t.Fatalf("WarningsOf = %v", warnings)
+	}
+	if _, err := Parse([]byte(`{"enabled_allow_domains":true,"allow_domains":[{"id":"ok","host":"10.0.0.0/8"},{"id":"ok2","host":"example.com"}]}`)); err != nil {
+		t.Fatalf("legitimate allow rows refused: %v", err)
+	}
+	set, err := Parse([]byte(`{"enabled_allow_domains":true,"allow_domains":[{"id":"ok","host":"10.0.0.0/8"},{"id":"ok2","host":"example.com"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(set.Warnings) != 0 {
+		t.Fatalf("legitimate allow rows produced warnings: %v", set.Warnings)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	operationpb "github.com/chainreactors/cyber/aop/operation"
 	"github.com/chainreactors/cyber/core/events"
 	"github.com/chainreactors/cyber/core/operation"
+	"github.com/chainreactors/cyber/exts/4zfence/globalfence"
 	"github.com/chainreactors/cyber/exts/4zfence/scoperules"
 	guardrailext "github.com/chainreactors/cyber/exts/guardrail"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -396,5 +397,48 @@ func TestJudgeScopeRequestExplicitRowBeatsPassive(t *testing.T) {
 	}
 	if events := collected(); len(events) != 1 {
 		t.Fatalf("explicit block published %d events, want the one Decision", len(events))
+	}
+}
+
+// The instance deny list outranks the instance's own default-allow list:
+// before the fix both judges consulted the allow list first, so a host
+// on both lists — the metadata endpoint inside an allow-everything
+// infrastructure row — was forwarded on the allow row instead of refused on
+// the red line. A host only the allow list names keeps its standing record.
+func TestGlobalDenyListOutranksGlobalAllowList(t *testing.T) {
+	e := &Extension{scopes: scoperules.NewStore(), globals: globalfence.NewStore()}
+	// The allow row is the widest shape the allow-list validation accepts
+	// (the parse refuses "/"0 rows): 128.0.0.0/2 still covers the denied
+	// host, which is what the ordering bug needs.
+	if err := e.globals.SetRules("s1", []byte(`{"enabled_domains":true,"domains":[{"id":"red","host":"169.254.169.254/32"}],"enabled_allow_domains":true,"allow_domains":[{"id":"oops","host":"128.0.0.0/2"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	j := NewScopeJudge(e)
+
+	args, _ := json.Marshal(map[string]any{"method": "GET", "url": "http://169.254.169.254/", "flow_id": "f1"})
+	denied := j.JudgeScopeRequest(scoperules.ScopeRequest{
+		Invocation: operation.Invocation{SessionID: "s1", CallID: "c1"},
+		Call:       &aop.ToolCall{Name: scoperules.ScopeCallToolName, Arguments: &aop.EncodedValue{Data: args}},
+	})
+	if !denied.Judged || denied.Action != scoperules.ActionBlock || denied.RuleID != "global:red" {
+		t.Fatalf("deny must outrank the allow list: %+v", denied)
+	}
+
+	conn, _ := json.Marshal(map[string]any{"method": "CONNECT", "url": "169.254.169.254:443", "flow_id": "f2"})
+	deniedTunnel := j.JudgeScopeConnect(scoperules.ScopeRequest{
+		Invocation: operation.Invocation{SessionID: "s1", CallID: "c2"},
+		Call:       &aop.ToolCall{Name: scoperules.ScopeCallToolName, Arguments: &aop.EncodedValue{Data: conn}},
+	})
+	if !deniedTunnel.Judged || deniedTunnel.Action != scoperules.ActionBlock || deniedTunnel.RuleID != "global:red" {
+		t.Fatalf("CONNECT deny must outrank the allow list: %+v", deniedTunnel)
+	}
+
+	args, _ = json.Marshal(map[string]any{"method": "GET", "url": "http://128.5.0.5/", "flow_id": "f3"})
+	allowed := j.JudgeScopeRequest(scoperules.ScopeRequest{
+		Invocation: operation.Invocation{SessionID: "s1", CallID: "c3"},
+		Call:       &aop.ToolCall{Name: scoperules.ScopeCallToolName, Arguments: &aop.EncodedValue{Data: args}},
+	})
+	if !allowed.Judged || allowed.Action != scoperules.ActionRecord {
+		t.Fatalf("allow-only host must still record: %+v", allowed)
 	}
 }

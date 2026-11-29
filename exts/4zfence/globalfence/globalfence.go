@@ -69,6 +69,9 @@ type Set struct {
 	// the operator's own infrastructure.
 	EnabledAllowDomains bool         `json:"enabled_allow_domains"`
 	AllowDomains        []DomainRule `json:"allow_domains,omitempty"`
+	// Warnings names the rows Parse dropped (row-level tolerance): the
+	// caller logs them.
+	Warnings []string `json:"-"`
 }
 
 // Parse decodes and validates one instance fence. Every pattern must compile
@@ -95,7 +98,40 @@ func Parse(raw []byte) (*Set, error) {
 			return nil, &InvalidSetError{ID: d.ID, Reason: "host 只能是域名（含裸域与子域树）或 CIDR 网段"}
 		}
 	}
+	// The allow list validates like the deny list, minus the two shapes that
+	// would unfence everything: "*" and a zero-length CIDR cover every host,
+	// which turns the default-allow list into a no-op fence. A bad row is
+	// dropped with a warning instead of refusing the whole set — the set's
+	// deny rows must keep working, exactly like the scope rules' row-level
+	// tolerance.
+	kept := set.AllowDomains[:0]
+	for _, a := range set.AllowDomains {
+		if !allowHostShapeOK(a.Host) {
+			set.Warnings = append(set.Warnings,
+				fmt.Sprintf("放行行 %q 丢弃：host 是 %q，放行全部等于关闭项目围栏", a.ID, a.Host))
+			continue
+		}
+		kept = append(kept, a)
+	}
+	set.AllowDomains = kept
 	return set, nil
+}
+
+// allowHostShapeOK is hostShapeOK for the default-allow list: the same host
+// shapes, but "*" and a zero-prefix CIDR are refused — an allow row naming
+// every host unfences the whole instance, not infrastructure.
+func allowHostShapeOK(host string) bool {
+	if host == "*" {
+		return false
+	}
+	if strings.Contains(host, "/") {
+		prefix, err := netip.ParsePrefix(strings.ToLower(strings.TrimSpace(host)))
+		if err != nil || prefix.Bits() == 0 {
+			return false
+		}
+		return true
+	}
+	return hostShapeOK(host)
 }
 
 // hostShapeOK accepts the same host shapes the control plane stores for the
@@ -205,6 +241,18 @@ func (s *Store) SetRules(sessionID string, raw []byte) error {
 	}
 	s.storeSets[sessionID] = set
 	return nil
+}
+
+// WarningsOf returns the row-level warnings the session's last Parse
+// produced (rows dropped, rest judged). Unknown ids have none.
+func (s *Store) WarningsOf(sessionID string) []string {
+	s.storeMu.RLock()
+	defer s.storeMu.RUnlock()
+	set := s.storeSets[sessionID]
+	if set == nil {
+		return nil
+	}
+	return set.Warnings
 }
 
 // DropSession forgets one session's instance fence. Called when the session

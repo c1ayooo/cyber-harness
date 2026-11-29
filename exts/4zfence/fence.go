@@ -351,6 +351,12 @@ func (e *Extension) turnGlobalFence(req *aop.RunTurnRequest) error {
 			return fmt.Errorf("global fence: %w", err)
 		}
 		log.Printf("aop: ignore invalid global fence for session %s: %v", req.GetSessionId(), err)
+		return nil
+	}
+	// Row-level tolerance: Parse drops rows it cannot judge and reports them
+	// here, so a narrowed table stays visible in the node log.
+	for _, w := range globals.WarningsOf(req.GetSessionId()) {
+		log.Printf("aop: global fence for session %s: %s", req.GetSessionId(), w)
 	}
 	return nil
 }
