@@ -129,3 +129,34 @@ func TestJudgeCommandSeparatesRefusedFromInvisible(t *testing.T) {
 		t.Errorf("invisible target not named: %q", verdict.Reason)
 	}
 }
+
+// A CIDR argument is admitted by the row that carries its whole range and by
+// a wider one, never by a narrower one; the last address of the range is the
+// prefix's own, so an argument equal to the row is not "out of range".
+func TestJudgeCommandCIDRArgumentAgainstRows(t *testing.T) {
+	var set Set
+	if err := json.Unmarshal([]byte(`{"enabled":true,"default_action":"review","rules":[
+		{"id":"lab","action":"record","target":"10.0.128.0/18","content":"*"}]}`), &set.Command); err != nil {
+		t.Fatal(err)
+	}
+	if err := parseCommandSection(&set.Command); err != nil {
+		t.Fatal(err)
+	}
+	admitted := []string{`nmap -sV -p- 10.0.128.0/18`, `nmap -sV 10.0.130.0/24`, `nmap -sV 10.0.130.4/32`}
+	for _, cmd := range admitted {
+		verdict, judged := set.JudgeCommand(cmd)
+		if !judged || verdict.Action != ActionRecord || verdict.RuleID == "" {
+			t.Errorf("%q: verdict %v rule %q, want admitted by a row | %s", cmd, verdict.Action, verdict.RuleID, verdict.Reason)
+		}
+	}
+	refused := []string{`nmap -sV 10.0.0.0/17`, `nmap -sV 10.0.127.0/24`, `nmap -sV 192.168.0.0/16`}
+	for _, cmd := range refused {
+		verdict, _ := set.JudgeCommand(cmd)
+		if verdict.Action != ActionReview || !strings.Contains(verdict.Reason, "范围外 target=") {
+			t.Errorf("%q: verdict %v, want held with a refused target | %s", cmd, verdict.Action, verdict.Reason)
+		}
+	}
+	if got := CommandTargets("curl -s -m 10 http://10.0.100.58; echo"); strings.Join(got, " ") != "10.0.100.58" {
+		t.Errorf("URL followed by a semicolon: got %q, want [10.0.100.58]", got)
+	}
+}

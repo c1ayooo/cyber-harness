@@ -86,7 +86,9 @@ func commandTargets(raw string) ([]string, bool) {
 	// so no later pass re-reads the address inside it.
 	rest := string(buf)
 	for _, loc := range urlRe.FindAllStringIndex(rest, -1) {
-		m := rest[loc[0]:loc[1]]
+		// Sentence punctuation right after a bare URL ("curl http://10.0.0.5;")
+		// is not part of the host.
+		m := strings.TrimRight(rest[loc[0]:loc[1]], ".,;:!?'\")")
 		host := m[strings.Index(m, "://")+3:]
 		// The authority ends at the first path, query or fragment; the user
 		// info sits before the last "@" of what remains. Cutting "@" first

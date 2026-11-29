@@ -217,11 +217,16 @@ func commandTargetMatches(pattern, target string) bool {
 		hostBits := prefix.Addr().BitLen() - prefix.Bits()
 		lastAddr := first.Addr()
 		if hostBits > 0 && lastAddr.Is4() {
+			// Every host bit of the prefix set to one: 2^hostBits - 1. A
+			// shift by 32 is undefined, so a /0 is spelled out.
+			inv := ^uint32(0)
+			if hostBits < 32 {
+				inv = uint32(1)<<uint(hostBits) - 1
+			}
 			a4 := lastAddr.As4()
-			inv := uint32(0xffffffff) >> uint(hostBits)
 			v := uint32(a4[0])<<24 | uint32(a4[1])<<16 | uint32(a4[2])<<8 | uint32(a4[3])
 			v |= inv
-			lastAddr, _ = netip.AddrFromSlice([]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
+			lastAddr = netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
 		}
 		return hostMatches(pattern, first.Addr().String()) && hostMatches(pattern, lastAddr.String())
 	}
