@@ -192,6 +192,9 @@ func commandTargets(raw string) ([]string, bool) {
 		if inFilePosition(rest, loc[2]) {
 			continue // a file in a file's position
 		}
+		if loc[3] < len(rest) && rest[loc[3]] == '=' {
+			continue // the name of a form field or a parameter ("a.b=1")
+		}
 		tok := rest[loc[2]:loc[3]]
 		if !fileSuffixes[strings.ToLower(tok[strings.LastIndex(tok, ".")+1:])] {
 			push(loc[2], tok)

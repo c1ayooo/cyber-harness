@@ -324,3 +324,24 @@ func TestCommandTargetsIgnoresOwnAddresses(t *testing.T) {
 		t.Errorf("a foreign address: got %q, want [10.0.188.66]", got)
 	}
 }
+
+// A dotted name followed by an equals sign is the name of a form field or
+// a parameter, not a host — including inside a fuzzing word list where a
+// percent-encoded prefix leaves a bare label in front of the dot.
+func TestCommandTargetsIgnoresFormNames(t *testing.T) {
+	cases := []struct {
+		name string
+		cmd  string
+		want []string
+	}{
+		{"form field with a dotted name", `curl -s -m 8 --data-urlencode 'php_code.execute=$_==[]' http://10.0.188.64/control.php`, []string{"10.0.188.64"}},
+		{"fuzzing word list of parameter spellings", `C="curl -s"; for body in 'php_code.execute%00=1' 'php_code.exec%75te=1' 'php_code.execute==1' 'php_code%20.execute=1' 'php_code%5fcode.execute=1'; do $C -s --data-binary "$body" http://10.0.188.64/control.php; done`, []string{"10.0.188.64"}},
+		{"query parameter with a dotted name", `curl -s 'http://10.0.188.64/x?a.b.c=1'`, []string{"10.0.188.64"}},
+		{"a host is still read", `curl -s https://pypi.org/simple/`, []string{"pypi.org"}},
+	}
+	for _, tc := range cases {
+		if got := CommandTargets(tc.cmd); strings.Join(got, " ") != strings.Join(tc.want, " ") {
+			t.Errorf("%s: %q\n got %q\nwant %q", tc.name, tc.cmd, got, tc.want)
+		}
+	}
+}
