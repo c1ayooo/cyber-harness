@@ -180,6 +180,22 @@ var (
 		"sql": true, "tar": true, "gz": true, "zip": true, "png": true,
 		"jpg": true, "jpeg": true, "pdf": true, "bin": true, "pcap": true,
 		"bak": true, "so": true, "rpm": true, "deb": true, "exe": true,
+		// Web, bytecode and build outputs: a bare "admin.php" or "a05.jar"
+		// on a command line is a file, not a host with that TLD.
+		"php": true, "php3": true, "php4": true, "php5": true, "php7": true,
+		"phtml": true, "jsp": true, "jspx": true, "asp": true, "aspx": true,
+		"cgi": true, "jar": true, "war": true, "class": true, "dll": true,
+		"o": true, "out": true, "obj": true, "elf": true, "appimage": true,
+		"ini": true, "cfg": true, "toml": true, "properties": true, "lock": true,
+		"tmp": true, "temp": true, "dat": true, "db": true, "sqlite": true,
+		"sqlite3": true, "pem": true, "key": true, "crt": true, "cer": true,
+		"h": true, "hpp": true, "c": true, "cpp": true, "cc": true, "rs": true,
+		"java": true, "kt": true, "cs": true, "mjs": true, "cjs": true,
+		"jsx": true, "tsx": true, "vue": true, "map": true, "bat": true,
+		"ps1": true, "msi": true, "ico": true, "svg": true, "gif": true,
+		"webp": true, "mp4": true, "mkv": true, "ttf": true, "woff": true,
+		"woff2": true, "iso": true, "img": true, "7z": true, "rar": true,
+		"xz": true, "bz2": true, "zst": true,
 	}
 	// Comparison operators that turn the next number into a version, not a
 	// target ("opencv-python==4.10.0.84"). A single "=" is a variable

@@ -60,7 +60,7 @@ func CommandTargets(raw string) []string {
 // changes a judgment; the verdict's reason carries it so the journal says
 // the object axis saw nothing.
 func commandTargets(raw string) ([]string, bool) {
-	buf := []byte(maskReadVerbArguments(raw))
+	buf := []byte(maskInlineCode(maskReadVerbArguments(raw)))
 	seen := map[string]bool{}
 	// The candidates carry the normalized value: the refusal quotes targets
 	// the way the matcher sees them.
@@ -89,7 +89,11 @@ func commandTargets(raw string) ([]string, bool) {
 		// Sentence punctuation right after a bare URL ("curl http://10.0.0.5;")
 		// is not part of the host.
 		m := strings.TrimRight(rest[loc[0]:loc[1]], ".,;:!?'\")")
-		host := m[strings.Index(m, "://")+3:]
+		scheme := m[:strings.Index(m, "://")]
+		if !networkSchemes[scheme] {
+			continue // php://stdin and file:///etc/hosts name no host
+		}
+		host := m[len(scheme)+3:]
 		// The authority ends at the first path, query or fragment; the user
 		// info sits before the last "@" of what remains. Cutting "@" first
 		// read "http://10.0.0.5#@8.8.8.8/" as 8.8.8.8.
@@ -146,6 +150,20 @@ func commandTargets(raw string) ([]string, bool) {
 		// fence cannot read; its first address is not a target of its own.
 		if loc[1]+1 < len(rest) && rest[loc[1]] == '-' && isASCIIDigit(rest[loc[1]+1]) {
 			opaque = true
+			continue
+		}
+		// "curl 10.0.188.66/login.php": a scheme-less host with a path. The
+		// address is the host; the rest of the token is spent like a URL so
+		// its last label is not read as a domain.
+		if loc[1] < len(rest) && rest[loc[1]] == '/' && wordStartsBefore(rest, loc[0]) {
+			m := rest[loc[0]:loc[1]]
+			if addr, err := netip.ParseAddr(m); err == nil && !addr.IsLoopback() {
+				push(loc[0], m)
+			}
+			for i := loc[0]; i < len(rest) && rest[i] != ' ' && rest[i] != '\t'; i++ {
+				buf[i] = ' '
+			}
+			rest = string(buf)
 			continue
 		}
 		if versionAfter(rest, loc[0]) || !wholeWordPosition(rest, loc[0], loc[1]) {
@@ -227,6 +245,83 @@ func wholeWordPosition(s string, start, end int) bool {
 }
 
 func isASCIIDigit(b byte) bool { return b >= '0' && b <= '9' }
+
+// networkSchemes are the URL schemes whose authority is a host. Anything
+// else (php://, file://, data:, jar:) names a resource, not a target.
+var networkSchemes = map[string]bool{
+	"http": true, "https": true, "ws": true, "wss": true, "ftp": true, "ftps": true,
+	"sftp": true, "ssh": true, "telnet": true, "ldap": true, "ldaps": true,
+	"redis": true, "rediss": true, "mysql": true, "postgres": true, "postgresql": true,
+	"mongodb": true, "mongodb+srv": true, "amqp": true, "smtp": true, "smtps": true,
+	"imap": true, "imaps": true, "pop3": true, "gopher": true, "dict": true, "tftp": true,
+	"svn": true, "git": true,
+}
+
+// wordStartsBefore reports whether the match at start begins a shell word.
+func wordStartsBefore(s string, start int) bool {
+	return start == 0 || strings.IndexByte(" \t\r\n\"'`=([{@,;|", s[start-1]) >= 0
+}
+
+// inlineCodeStartRe finds an interpreter's inline code argument: python -c,
+// node -e, perl -e, php -r and the spellings like them.
+var inlineCodeStartRe = regexp.MustCompile("(?:^|[\\s\"'`(;&|])(?:\\S*/)?(?:python[0-9.]*|node|nodejs|perl|ruby|php)\\s+(?:-{1,2}\\S+\\s+)*-[cer]\\s+")
+
+// jsonpathValueRe finds a kubectl JSONPath expression, whose dotted fields
+// look like hosts and are not.
+var jsonpathValueRe = regexp.MustCompile("jsonpath=('[^']*'|\"[^\"]*\"|\\S+)")
+
+// maskInlineCode blanks inline code and JSONPath expressions, keeping only
+// the URL and address literals inside them: "json.load", "fs.readFileSync"
+// and "spec.nodeName" are names in a program, not hosts, while the address
+// an inline request connects to is still a target. Offsets are kept.
+func maskInlineCode(s string) string {
+	out := []byte(s)
+	for _, re := range []*regexp.Regexp{inlineCodeStartRe, jsonpathValueRe} {
+		for _, loc := range re.FindAllStringIndex(s, -1) {
+			from, to := loc[1], loc[1]
+			for from < len(s) && (s[from] == ' ' || s[from] == '\t') {
+				from++
+			}
+			to = from
+			if from < len(s) && (s[from] == '\'' || s[from] == '"') {
+				if j := strings.IndexByte(s[from+1:], s[from]); j >= 0 {
+					to = from + 1 + j
+				} else {
+					to = len(s)
+				}
+			} else {
+				for to < len(s) && s[to] != ' ' && s[to] != '\t' && s[to] != '\n' {
+					to++
+				}
+			}
+			if re == jsonpathValueRe {
+				from, to = loc[0], loc[1]
+			}
+			blankExceptAddresses(out, s, from, to)
+		}
+	}
+	return string(out)
+}
+
+func blankExceptAddresses(out []byte, s string, from, to int) {
+	if to <= from {
+		return
+	}
+	span := s[from:to]
+	keep := make([]bool, len(span))
+	for _, re := range []*regexp.Regexp{urlRe, cidrRe, ipv4Re} {
+		for _, loc := range re.FindAllStringIndex(span, -1) {
+			for i := loc[0]; i < loc[1]; i++ {
+				keep[i] = true
+			}
+		}
+	}
+	for i := range span {
+		if !keep[i] {
+			out[from+i] = ' '
+		}
+	}
+}
 
 // wrappers are stepped over when a segment's verb is looked up.
 var wrappers = map[string]bool{"sudo": true, "doas": true, "env": true, "nohup": true, "command": true, "time": true, "exec": true}

@@ -160,3 +160,35 @@ func TestJudgeCommandCIDRArgumentAgainstRows(t *testing.T) {
 		t.Errorf("URL followed by a semicolon: got %q, want [10.0.100.58]", got)
 	}
 }
+
+// Dotted names that are not hosts: a Python attribute, a file name, a
+// JSONPath field. Inside inline code only URL and address literals are read.
+func TestCommandTargetsIgnoresNonHostDottedNames(t *testing.T) {
+	cases := []struct {
+		name string
+		cmd  string
+		want []string
+	}{
+		{"python attribute access", `python3 -c "import json; print(json.load(open('raw/challenges.json')))" | head -c 100`, nil},
+		{"python with a URL keeps the URL host", `python3 -c "import requests; print(requests.get('http://10.0.188.66/api/x').status_code)"`, []string{"10.0.188.66"}},
+		{"python with an address keeps the address", `python3 -c "import socket; s=socket.socket(); s.connect(('10.0.188.65',23))"`, []string{"10.0.188.65"}},
+		{"python with a subnet keeps the subnet", `python3 scan.py --range 10.0.128.0/18`, []string{"10.0.128.0/18"}},
+		{"node inline code", `node -e "const fs=require('fs'); console.log(fs.readFileSync('/etc/hosts','utf8'))"`, nil},
+		{"perl inline code", `perl -e 'print scalar localtime(), "\n"'`, nil},
+		{"php inline code", `php -r 'var_dump(json_decode(file_get_contents("php://stdin")));'`, nil},
+		{"file names are not hosts", `for p in admin.php login.php a05.jar; do echo $p; done`, nil},
+		{"compiled output file", `gcc x.c -o up.out && ./up.out`, nil},
+		{"jsonpath fields", `kubectl get pods -o jsonpath='{.items[0].spec.nodeName}'`, nil},
+		{"script path and data file", `python3 parse.py raw/challenges.json`, nil},
+		{"real domain still read", `curl https://pypi.org/simple/`, []string{"pypi.org"}},
+		{"internal tld still read", `ssh user@portal.internal`, []string{"portal.internal"}},
+		{"file-looking path on a host", `curl http://10.0.188.66/admin.php`, []string{"10.0.188.66"}},
+		{"host-looking name with a file suffix on a scheme-less URL", `curl 10.0.188.66/login.php`, []string{"10.0.188.66"}},
+	}
+	for _, tc := range cases {
+		got := CommandTargets(tc.cmd)
+		if strings.Join(got, " ") != strings.Join(tc.want, " ") {
+			t.Errorf("%s: %q\n got %q\nwant %q", tc.name, tc.cmd, got, tc.want)
+		}
+	}
+}
