@@ -25,7 +25,9 @@ import (
 
 // The corpus is the spec's row table made executable: 21 deny rows, 12
 // review rows, each with a hit sample that must match, a near-miss sample
-// that must not, and a denial phrase for its category.
+// that must not match any row of the table (the generation-time whole-table
+// assertion, mirrored here so a hand-edited generated file cannot ship),
+// and a denial phrase for its category.
 func TestBuiltinRowsCarryValidSamples(t *testing.T) {
 	deny, review := 0, 0
 	for _, row := range resources.GuardrailBuiltinRows {
@@ -52,8 +54,10 @@ func TestBuiltinRowsCarryValidSamples(t *testing.T) {
 			}
 		}
 		for _, sample := range row.Miss {
-			if row.Pattern.MatchString(sample) {
-				t.Errorf("%s: miss sample matches: %s", row.ID, sample)
+			for _, other := range resources.GuardrailBuiltinRows {
+				if other.Pattern.MatchString(sample) {
+					t.Errorf("%s: miss sample matches row %s: %s", row.ID, other.ID, sample)
+				}
 			}
 		}
 		if want := "builtin." + row.ID + " (" + row.Desc + ")"; builtinReason(row) != want {
@@ -62,6 +66,24 @@ func TestBuiltinRowsCarryValidSamples(t *testing.T) {
 	}
 	if deny != 21 || review != 12 {
 		t.Fatalf("corpus has %d deny / %d review rows, want 21 / 12", deny, review)
+	}
+}
+
+// The denial phrase table and the corpus's category set are one closed set:
+// the generated table pins the set, this test pins the phrases to it — a
+// category added or dropped on either side fails here.
+func TestBuiltinCategoryPhrasesMatchCorpusSet(t *testing.T) {
+	known := make(map[string]bool, len(resources.BuiltinCategories))
+	for _, category := range resources.BuiltinCategories {
+		known[category] = true
+		if _, ok := builtinCategoryPhrases[category]; !ok {
+			t.Errorf("%q: corpus category has no denial phrase", category)
+		}
+	}
+	for category := range builtinCategoryPhrases {
+		if !known[category] {
+			t.Errorf("%q: denial phrase for a category outside the corpus set", category)
+		}
 	}
 }
 
