@@ -20,8 +20,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chainreactors/cyber/core/egress"
 	"github.com/chainreactors/cyber/core/events"
+	"github.com/chainreactors/cyber/core/extension"
+	"github.com/chainreactors/cyber/core/hooks"
+	"github.com/chainreactors/cyber/core/namespaces"
 	"github.com/chainreactors/cyber/core/operation"
+	coretool "github.com/chainreactors/cyber/core/tool"
+	proxyext "github.com/chainreactors/cyber/exts/proxy"
 	cfg "github.com/chainreactors/cyber/pkg/config"
 	"github.com/chainreactors/cyber/tools/proxy"
 )
@@ -90,6 +96,10 @@ func rtNonLoopbackIP(t *testing.T) string {
 
 // rtJudgeHub builds the production pair: a real hub with the real judge, in
 // relay mode (record, no HTTPS decryption — the running instance's shape).
+// The hub is installed by its owner extension (exts/proxy) inside an
+// extension set — the composition the production assembly uses — and the test
+// borrows the started hub back as the egress capability; constructing the hub
+// directly belongs to exts/proxy (architecture gate).
 func rtJudgeHub(t *testing.T, rules string) *proxy.Hub {
 	t.Helper()
 	installStores(t)
@@ -100,17 +110,35 @@ func rtJudgeHub(t *testing.T, rules string) *proxy.Hub {
 	if err := e.scopes.SetRules("sess-rt", []byte(rules)); err != nil {
 		t.Fatalf("rules: %v", err)
 	}
-	resource, err := proxy.NewHub(t.TempDir(), "", true, nil, cfg.TrafficOptions{BodyStorage: "disk"})
+	var endpoint egress.Endpoint
+	borrow := extension.Func{LoadFunc: func(scope *extension.Scope) error {
+		var err error
+		endpoint, err = extension.Use[egress.Endpoint](scope)
+		return err
+	}}
+	set, err := extension.New(
+		namespaces.New(),
+		extension.Provided[*hooks.Registry](hooks.New()),
+		coretool.NewCommandRegistry(),
+		proxyext.New(proxyext.Config{
+			WorkDir:    t.TempDir(),
+			Capture:    true,
+			Storage:    cfg.TrafficOptions{BodyStorage: "disk"},
+			ScopeJudge: NewScopeJudge(e),
+		}),
+		borrow,
+	)
 	if err != nil {
-		t.Fatalf("hub: %v", err)
+		t.Fatalf("extension set: %v", err)
 	}
-	hub := resource.Hub
-	hub.SetScopeJudge(NewScopeJudge(e))
+	t.Cleanup(func() { _ = set.Close(context.Background()) })
+	if err := set.Load(t.Context()); err != nil {
+		t.Fatalf("proxy extension: %v", err)
+	}
+	// The extension provides the hub itself as the capability; the concrete
+	// type is only borrowed here to pin the relay-mode capture state.
+	hub := endpoint.(*proxy.Hub)
 	hub.SetCapture(true, false)
-	if err := resource.Start(context.Background()); err != nil {
-		t.Fatalf("hub start: %v", err)
-	}
-	t.Cleanup(func() { _ = resource.Close(context.Background()) })
 	return hub
 }
 
@@ -262,7 +290,6 @@ func TestLeaseAuthGatesIngress(t *testing.T) {
 	l := rtListen(t)
 	host, _, _ := net.SplitHostPort(l.addr)
 	hub := rtJudgeHub(t, rtRulesFor(host))
-	hub.SetProxyAuth(hub.LeaseAuth)
 	proxyURL := rtAttributed(t, hub)
 
 	// The attributed path still forwards.
