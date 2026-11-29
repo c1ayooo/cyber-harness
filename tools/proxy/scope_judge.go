@@ -200,17 +200,18 @@ func (a *captureAddon) judgeRequest(f *mitmproxy.Flow) (ScopeVerdict, bool) {
 	if correlation.invocation.SessionID == "" {
 		return ScopeVerdict{}, false
 	}
+	// A CONNECT tunnel is judged once, at the auth stage
+	// (authorizeConnectScope), in every capture mode: the lib
+	// transponds a CONNECT raw, so a refusal set here would not be applied in
+	// relay mode, and judging here too would make a review approve the same
+	// tunnel twice. The decrypted inner requests carry the full judgment on
+	// their own.
+	if strings.EqualFold(f.Request.Method, http.MethodConnect) {
+		return ScopeVerdict{}, false
+	}
 	call := &aop.ToolCall{Name: ScopeCallToolName, Arguments: &aop.EncodedValue{Data: scopeRequestArguments(f)}}
 	req := ScopeRequest{Invocation: correlation.invocation, Call: call, Operation: correlation.operation}
-	// A CONNECT tunnel is judged host-form only: the tunnel setup carries no
-	// method or path, and the decrypted inner requests carry the full judgment
-	// on their own.
-	var decision ScopeDecision
-	if strings.EqualFold(f.Request.Method, http.MethodConnect) {
-		decision = a.hub.scopeJudge.JudgeScopeConnect(req)
-	} else {
-		decision = a.hub.scopeJudge.JudgeScopeRequest(req)
-	}
+	decision := a.hub.scopeJudge.JudgeScopeRequest(req)
 	if !decision.Judged {
 		return ScopeVerdict{}, false
 	}

@@ -69,14 +69,14 @@ func (h *Hub) authorizeConnect(req *http.Request) error {
 	return h.authorizeConnectScope(req)
 }
 
-// authorizeConnectScope is the relay-mode CONNECT enforcement (红队 HTTP-1):
-// the interceptor never sees a CONNECT here — the lib transponds it raw — so
-// the fence's host-form verdict is applied at the auth stage. A verdict that
-// is not a plain record refuses the tunnel with 407; a record or an
-// unattributed request (no live lease, no judge) goes through exactly as the
-// addon path would have judged it.
+// authorizeConnectScope judges a CONNECT at the auth stage, in every capture
+// mode (红队 HTTP-1): the interceptor never sees a CONNECT here — the
+// lib transponds it raw, and relay mode does not apply a judge's refusal —
+// so this is the only place a tunnel is judged. A verdict that is not a
+// plain record refuses the tunnel with 407; a record or an unattributed
+// request (no live lease, no judge) goes through.
 func (h *Hub) authorizeConnectScope(req *http.Request) error {
-	if h.scopeJudge == nil || !h.recording.Load() {
+	if h.scopeJudge == nil {
 		return nil
 	}
 	token := leaseTokenOf(req)
