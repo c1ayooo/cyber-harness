@@ -23,7 +23,7 @@ type compilation struct {
 }
 
 func (e *Extension) compile(ctx context.Context, job declaration, seed string) (resultErr error) {
-	if e.config.Learning == "frozen" {
+	if e.learningFrozen() {
 		return nil
 	}
 	if parent := traceFrom(ctx); parent != nil {

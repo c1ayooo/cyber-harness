@@ -26,9 +26,12 @@ func TestJEVAccelerationAndRiskComposeIndependently(t *testing.T) {
 		name, mode, risk, key string
 		command               bool
 	}{
+		// Credentials alone install the extension now: the switches must be
+		// flippable while the node runs, so the takeover-off assembly is the
+		// point, not the absence, of the extension.
 		{"off", "off", "none", "", false},
-		{"credential without policy", "off", "", "fixture-key", false},
-		{"explicit risk only", "off", "jev", "fixture-key", false},
+		{"credential without policy", "off", "", "fixture-key", true},
+		{"explicit risk only", "off", "jev", "fixture-key", true},
 		{"auto only", "auto", "none", "fixture-key", true},
 		{"risk and auto", "auto", "jev", "fixture-key", true},
 	} {

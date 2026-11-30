@@ -27,6 +27,7 @@ const Defer = "defer"
 
 type Extension struct {
 	config    Config
+	runtime   runtimeKnobs
 	client    *jevapi.Client
 	contracts *coretool.NativeContractRegistry
 	stream    *events.Stream
@@ -49,7 +50,7 @@ type Extension struct {
 func New(config Config) *Extension {
 	idle := make(chan struct{})
 	close(idle)
-	return &Extension{config: defaults(config), tasks: map[string]taskRecord{}, queued: map[string]declaration{}, queue: make(chan string, 64), idle: idle,
+	return &Extension{config: defaults(config), runtime: newRuntime(config), tasks: map[string]taskRecord{}, queued: map[string]declaration{}, queue: make(chan string, 64), idle: idle,
 		library: library{Claims: map[string]claimRecord{}, Reflexes: map[string]Reflex{}}}
 }
 
@@ -70,17 +71,25 @@ func (e *Extension) Load(scope *extension.Scope) error {
 	}
 	e.config.Directory = directory
 	e.contracts, _ = extension.Use[*coretool.NativeContractRegistry](scope)
-	if e.config.Mode == "off" {
-		return e.loadLibrary()
-	}
+	// The runtime switch decides the takeover, not the load-time mode: with
+	// credentials the hooks install whatever the switch says, so a live flip
+	// to auto has a path to act through. Without a usable client the
+	// extension stays inert (library only) unless the startup mode demands
+	// acceleration and fails fast.
 	client, err := extension.Use[*jevapi.Client](scope)
 	if err != nil {
-		return err
+		if e.config.Mode != "off" {
+			return err
+		}
+		return e.loadLibrary()
+	}
+	if strings.TrimSpace(client.APIKey) == "" {
+		if e.config.Mode != "off" {
+			return errors.New("jev acceleration requires TYPESAFE_API_KEY or jev.api_key")
+		}
+		return e.loadLibrary()
 	}
 	e.client = client
-	if strings.TrimSpace(client.APIKey) == "" {
-		return errors.New("jev acceleration requires TYPESAFE_API_KEY or jev.api_key")
-	}
 	registry, err := extension.Use[*corehooks.Registry](scope)
 	if err != nil {
 		return err
@@ -105,8 +114,11 @@ func (e *Extension) Load(scope *extension.Scope) error {
 		}),
 		toolhooks.Before.On(registry, "jev-supplement", e.admitSupplement),
 		toolhooks.Completed.On(registry, "jev-supplement", e.observeSupplement),
-		hooks.BeforeModel.On(registry, "jev", e.beforeModel),
+		hooks.BeforeModel.On(registry, "jev", e.beforeModelIfActive),
 		hooks.AfterModel.On(registry, "jev", func(ctx context.Context, ev hooks.ContextEvent) (struct{}, error) {
+			if !e.learningActive() {
+				return struct{}{}, nil
+			}
 			if cfg, ok := agent.ToolAgentConfig(ctx); ok {
 				e.enqueue(cfg, ev)
 			}
