@@ -140,6 +140,7 @@ func InitWithOptions(ctx context.Context, opts resources.Options, logger telemet
 		logger.Warnf("%s", telemetry.StartupLine("fail", "spray", err.Error()))
 	} else {
 		set.Spray = sprayEngine
+		sprayEngine.InstallFingerSource()
 		logger.Infof("%s", telemetry.StartupOK("spray", ""))
 	}
 

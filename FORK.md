@@ -1567,6 +1567,11 @@ an upstream change on the new path.
   - manifests: `go.mod`, `go.sum`
   - Tests: each library's own full test command and its base-commit failures are recorded in its `FORK.md`; the engine's `go test ./...` and `make check-fork STRICT=1` pass on this pin.
   - Rollback: restore the previous require/replace versions in `go.mod` and `go.sum`; the library branches are additive and can stay.
+- **the spray pseudo-command sees the instance finger engine (2026-12-01, 4zrcin 37 #04)** — `spraycore.RunWithArgs` (the model-facing `spray` command) calls `option.Prepare` → `LoadDynamicFingers` → `pkg.LoadFingers`, which rebuilt `pkg.FingerEngine` from the resource bytes and dropped the sdk-injected engine and its instance fingerprints. The spray fork's `pkg.LoadFingers` now prefers a live source registered with `pkg.SetFingerSource` (falling back to the resource rebuild when none is set; `--finger-file` and URL files still stack on top), the 4zgears spray module registers its current container through `InstallFingerSource`, and the scan assembly calls it once. The source is a closure, so every sdk `Reload` is visible on the next command instead of pinning the container that existed at registration time. The `scan` pipeline path is unchanged: it already re-applied the current container before each execute.
+  - hooks: `tools/scan/engine/set.go` (1)
+  - manifests: `go.mod`, `go.sum` (`github.com/chainreactors/spray` → `github.com/c1ayooo/spray v1.3.3-0.20261130191616-b8ea36afa34e`; `github.com/chainreactors/sdk/spray` → `github.com/c1ayooo/4zgears/spray v0.0.0-20261130191723-30c606a56b75`)
+  - tests: `go test ./tools/scan/engine -run TestSprayCommandSeesInstanceFingerChanges -count=1`; `go test -race ./exts/4zrules/... ./tools/scan/engine/... ./tools/spray/...`; `make check-fork STRICT=1`
+  - Rollback: drop the `InstallFingerSource` call and restore the previous `spray`/`sdk/spray` pins; the spray command rebuilds from resources again and the instance fingers disappear from it.
 
 ## Superseded patches
 
