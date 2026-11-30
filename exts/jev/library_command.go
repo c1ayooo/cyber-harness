@@ -41,7 +41,7 @@ func (e *Extension) runLibraryCommand(ctx context.Context, ex *coretool.Executio
 		}
 		value = json.RawMessage(jsonText(e.snapshot()))
 	case "claim":
-		if e.config.Learning == "frozen" {
+		if e.learningFrozen() {
 			return nil, errors.New("JEV learning is frozen")
 		}
 		if len(ex.Args) != 2 || len(ex.Args[1]) > 16<<10 {
@@ -61,7 +61,7 @@ func (e *Extension) runLibraryCommand(ctx context.Context, ex *coretool.Executio
 			ID string `json:"claim_id"`
 		}{ids[0]}))
 	case "compile":
-		if e.config.Learning == "frozen" {
+		if e.learningFrozen() {
 			return nil, errors.New("JEV learning is frozen")
 		}
 		if len(ex.Args) < 2 || len(ex.Args) > 3 {

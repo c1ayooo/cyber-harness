@@ -200,6 +200,38 @@ file whose directory is excluded; it is removed, and `.gitignore` is upstream ag
     `go test ./agent/subagent/sessionexec ./exts/4zsubagentops ./pkg/web/service -run 'TestInstances|TestStopForSession|TestList|TestKill|TestUnknown|TestSubagentOps' -count=1`.
     Rollback: remove the assembly line, then the namespace registers nowhere
     and the console face reports the node unavailable.
+- **the JEV takeover/learning switches flip while the node runs (2026-11-30,
+  4zrcin ticket 34-08)** — `jev.mode` and `jev.learning` were load-time-fixed
+  (five direct reads of `e.config.Learning`, two of `e.config.Mode`), the
+  Hub's shared codec refused the `jev` section outright, and a takeover-off
+  node assembled no jev extension at all, so no push could ever turn it on.
+  Three pieces, shaped like the guardrail mode live switch: the shared codec
+  declares the `jev` section (the node file's `jev` section follows the
+  distributed document — the second documented exception to "product
+  sections stay node-only"; `SharedRootKeys` picks the section up from the
+  codec, no separate list); the node reload classifies a switch-only edit
+  (`JEVSwitchChange`: only `mode`/`learning` differ, omitted fields keep the
+  stored value) and reaches the profile's `SetJEVSwitch` instead of
+  rebuilding, so a running run and its sessions stay; the extension carries
+  `SetSwitch`/`Switch` on a mutex-guarded knob pair seeded from the section,
+  every read goes through a snapshot (`knobsNow`), and the takeover-off
+  assembly installs the extension (credentials required) so the switch has a
+  path to act through — mode off gates both takeover and background learning
+  exactly as the old absent extension did. A takeover that already crossed
+  its boundary keeps its turn under the mode that admitted it; freezing
+  learning stops queued work at its next gate, published Claims stay. The
+  fence judge is untouched: it borrows the shared `jevapi.Client`, not the
+  extension, and the extension's tool hooks stay inert without an active
+  takeover.
+  - hooks: `exts/jev/extension.go` (20), `exts/jev/trace.go` (3), `exts/jev/declare.go` (2), `exts/jev/compile.go` (1), `exts/jev/library_command.go` (2), `pkg/node/agent.go` (9)
+  - fork-added files in upstream packages: `exts/jev/switch.go` (the knob pair, the snapshot reads and `SetSwitch`), `exts/jev/section.go` (the section accessor shared with Declare), `pkg/config/jev_switch.go` (the reload classification)
+  - tests and docs: `docs/configuration.md`, `exts/jev/switch_test.go`, `pkg/config/jev_switch_test.go`, `pkg/web/host/jev_section_test.go`, `pkg/assembly/jev_switch_test.go`, `pkg/assembly/jev_profile_test.go` (the credential-without-takeover rows now expect the extension installed — the point of the change), `pkg/node/reload_jev_test.go`; `pkg/web/host/product_sections.go` gains the section (registered above with the guardrail mode switch)
+  - Tests: `go test ./pkg/config ./pkg/web/host ./exts/jev ./pkg/assembly ./pkg/node -count=1`; `go test -race ./exts/jev -run TestRuntimeSwitch -count=1`; `make check-fork STRICT=1`
+  - Rollback: drop the productSections entry, the `JEVSwitchChange`
+    classification branch and `SetJEVSwitch`, and the extension's knob pair
+    (restore the load-time `mode == "off"` early return); the jev section is
+    refused again by the shared codec, switch-only pushes rebuild the
+    profile, and the extension reverts to load-time-fixed switches.
 
 ### Upstream files moved into fork-owned packages
 

@@ -62,6 +62,7 @@ type cyberScanProfile struct {
 	router             *inboxext.Router
 	guardrail          *guardrailext.Runtime
 	fence              *fenceext.Extension
+	jev                *jevext.Extension
 	extensions         *extension.Set
 	providers          *provider.State
 	providerController provider.Controller
@@ -142,7 +143,13 @@ func buildCyberScanProfile(config config) (*cyberScanProfile, error) {
 	// first. The observers follow it: they subscribe to hooks and to the event
 	// stream, both of which fire at run time rather than during load.
 	values := []extension.Extension{nodeext.New()}
-	if judge.NeedsJEV() || (jevConfig.Mode != "" && jevConfig.Mode != "off") {
+	// The takeover-off assembly is the point, not the absence, of the jev
+	// extension: credentials alone install it, so the operator can flip the
+	// switches while the node runs. Only a takeover switched on without
+	// credentials fails the build, as before.
+	jevActive := jevConfig.Mode != "" && jevConfig.Mode != "off"
+	jevConfigured := strings.TrimSpace(jevConfig.APIKey) != ""
+	if judge.NeedsJEV() || jevActive || jevConfigured {
 		if strings.TrimSpace(jevConfig.APIKey) == "" {
 			return nil, fmt.Errorf("JEV requires jev.api_key or TYPESAFE_API_KEY")
 		}
@@ -152,12 +159,13 @@ func buildCyberScanProfile(config config) (*cyberScanProfile, error) {
 		values = append(values, extension.Func{LoadFunc: func(scope *extension.Scope) error { return extension.Provide[*jevapi.Client](scope, client) }, CloseFunc: func(context.Context) error { client.Close(); return nil }})
 	}
 	values = append(values, graph...)
-	if jevConfig.Mode != "" && jevConfig.Mode != "off" {
+	if jevActive || jevConfigured {
 		value := *jevConfig
 		if value.Directory == "" {
 			value.Directory = filepath.Join(workDir, ".cyber", "jev")
 		}
-		values = append(values, jevext.New(value))
+		p.jev = jevext.New(value)
+		values = append(values, p.jev)
 	}
 	lookup := envLookup(config.Option)
 	options, err := otelext.OptionsFromEnv(lookup)
@@ -284,7 +292,7 @@ func buildCyberScanProfile(config config) (*cyberScanProfile, error) {
 		}
 		values = append(values, sessionext.NewProtocol())
 		values = append(values, guardrailext.NewProtocol())
-		if jevConfig.Mode != "" && jevConfig.Mode != "off" {
+		if jevActive || jevConfigured {
 			values = append(values, jevext.NewProtocol())
 		}
 		values = append(values, sessionext.NewConsole())
@@ -497,6 +505,17 @@ func (p *cyberScanProfile) SetGuardrailMode(mode string) error {
 		}
 	}
 	return p.guardrail.SetMode(guardrailext.Mode(mode))
+}
+
+// SetJEVSwitch flips the JEV extension's runtime switches in place; sessions
+// keep running and the next turn sees the new mode. The reload path reaches
+// it only for edits the classification recognized as switch-only, so an
+// absent extension reports unavailable instead of pretending to switch.
+func (p *cyberScanProfile) SetJEVSwitch(mode, learning string) error {
+	if !p.Active() || p.jev == nil {
+		return fmt.Errorf("jev runtime is unavailable")
+	}
+	return p.jev.SetSwitch(mode, learning)
 }
 
 // ReloadProvider delegates live provider changes to the provider extension.

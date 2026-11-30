@@ -41,7 +41,7 @@ func taskIdentity(ev hooks.ContextEvent) (string, string) {
 	return run, run
 }
 func (e *Extension) enqueue(cfg agent.Config, ev hooks.ContextEvent) {
-	if e.config.Learning == "frozen" {
+	if e.learningFrozen() {
 		return
 	}
 	skipped := func(reason string) {
@@ -411,7 +411,7 @@ func compilerInput(state json.RawMessage, capabilities map[string]any) (map[stri
 }
 
 func (e *Extension) declare(ctx context.Context, job declaration) error {
-	if e.config.Learning == "frozen" {
+	if e.learningFrozen() {
 		return nil
 	}
 	capabilities, err := e.capabilities(job.cfg, job.state)
