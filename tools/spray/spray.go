@@ -86,6 +86,7 @@ func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any
 	}
 	defer release()
 	args = c.ResolvePaths(ctx, execution, sprayFileFlags)
+	args = toolargs.PreserveFlagValues(execution.Args, args, sprayFileFlags, namedDictionary)
 	var buf bytes.Buffer
 	jsonOut := toolargs.BoolFlagEnabled(args, "-j") || toolargs.BoolFlagEnabled(args, "--json")
 	if c.engine != nil {

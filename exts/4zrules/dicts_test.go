@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chainreactors/cyber/tools/scan/engine"
 	sdkSpray "github.com/chainreactors/sdk/spray"
 	spraycore "github.com/chainreactors/spray/core"
 	spraypkg "github.com/chainreactors/spray/pkg"
-	"github.com/chainreactors/cyber/tools/scan/engine"
 	"gopkg.in/yaml.v3"
 )
 

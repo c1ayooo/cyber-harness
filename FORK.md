@@ -68,8 +68,14 @@ are registered without a budget (已决 24). Figures are added lines against
 - **#5 exclude agent tools via CYBER_EXCLUDE_TOOLS**
   - moved to `pkg/assembly` (4zdesign/19 P6): `cmd/cyber-scan/cli.go`
 - **#6 native command invocation directories**
-  - hooks: `tools/gogo/gogo.go` (10), `tools/katana/katana.go` (7), `tools/neutron/neutron.go` (15), `tools/proton/command.go` (3), `tools/scan/command.go` (1), `tools/spray/spray.go` (1), `tools/toolargs/resolve.go` (15), `tools/zombie/zombie.go` (1)
+  - hooks: `tools/gogo/gogo.go` (10), `tools/katana/katana.go` (7), `tools/neutron/neutron.go` (15), `tools/proton/command.go` (3), `tools/scan/command.go` (2), `tools/spray/spray.go` (2), `tools/toolargs/resolve.go` (15), `tools/zombie/zombie.go` (1)
   - tests and docs: `tools/gogo/gogo_test.go`, `tools/neutron/neutron_test.go`, `tools/scan/command_test.go`
+- **the rules command keeps dictionary names (2026-12-01, 4zrcin 37 #07b)** — `-d <name>` and `scan --dict <name>` are dictionary names (built-in or instance), not file paths; the per-turn path resolver turned every relative value into the workdir path, so the spray layer's `pkg.Dicts` lookup missed and it tried to open the name as a file. The tools now restore a value the spray registry knows after resolution. `tools/toolargs/preserve.go` (fork-owned) is the shared helper; `tools/spray/additions_dicts.go` and `tools/scan/additions_dicts.go` supply the predicate. End-to-end proof: `exts/4zrulescmd` and 4zrcin's `scripts/acceptance/rules-dicts.sh`.
+  - hooks: `tools/scan/command.go` (1 added line), `tools/spray/spray.go` (1 added line)
+  - fork-owned files: `tools/toolargs/preserve.go`, `tools/toolargs/preserve_test.go`, `tools/spray/additions_dicts.go`, `tools/scan/additions_dicts.go`
+  - tests and docs: `tools/scan/command_test.go` (the instance-dictionary probe case)
+  - tests: `go test ./tools/toolargs ./tools/spray ./tools/scan ./exts/4zrulescmd`; the full engine gate and `make check-fork STRICT=1`.
+  - rollback: drop the two hook lines and the fork-owned files; `-d` is resolved as a path again.
 - **#7 null device arguments and environment contracts** — includes the 2026-11-20 change that passes the per-turn tool environment through the invocation context instead of the process-level baseEnv
   - hooks: `core/operation/operation.go` (0), `tools/terminal/bash.go` (3)
   - tests and docs: `exts/scanner/testdata/prompt_main_system.golden`, `exts/scanner/testdata/prompt_scanner_system.golden`, `exts/skills/assets/runtime/arsenal.md`, `tools/terminal/bash_test.go`

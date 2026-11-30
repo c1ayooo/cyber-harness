@@ -623,6 +623,20 @@ func readGeneratedBy(dir, path string) *GeneratedBy {
 // writeStateLocked reports what the node runs. The file is replaced whole, so
 // the console never reads a half-written state.
 func (e *Extension) writeStateLocked() {
+	state := e.stateLocked()
+	data, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		e.logger.Warnf("rules: encode state: %v", err)
+		return
+	}
+	path := filepath.Join(e.config.Dir, NodeDir, "state.json")
+	if err := writeFileAtomic(path, append(data, '\n')); err != nil {
+		e.logger.Warnf("rules: write %s: %v", path, err)
+	}
+}
+
+// stateLocked is the report the node writes and `rules status` returns.
+func (e *Extension) stateLocked() State {
 	e.updated = time.Now().UTC()
 	state := State{
 		Brick:         brickVersion,
@@ -640,15 +654,17 @@ func (e *Extension) writeStateLocked() {
 	for _, path := range sortedKeys(e.applied) {
 		state.Files = append(state.Files, e.applied[path].FileState)
 	}
-	data, err := json.MarshalIndent(state, "", "  ")
-	if err != nil {
-		e.logger.Warnf("rules: encode state: %v", err)
+	return state
+}
+
+// moveForward keeps the modification time strictly increasing after a
+// same-size rewrite: the brick's signature is size plus modification time.
+func moveForward(path string, prev time.Time) {
+	info, err := os.Stat(path)
+	if err != nil || info.ModTime().After(prev) {
 		return
 	}
-	path := filepath.Join(e.config.Dir, NodeDir, "state.json")
-	if err := writeFileAtomic(path, append(data, '\n')); err != nil {
-		e.logger.Warnf("rules: write %s: %v", path, err)
-	}
+	_ = os.Chtimes(path, prev.Add(time.Second), prev.Add(time.Second))
 }
 
 // signature lists the rule files under fingers/ and pocs/ with their size and

@@ -88,6 +88,11 @@ func Declare(resources *resource.Registry) error {
 func (e *Extension) Load(scope *extension.Scope) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	// The command surface is available even when no directory is configured:
+	// it answers "not configured" instead of the node failing to assemble.
+	if err := extension.Provide[Runtime](scope, e); err != nil {
+		return err
+	}
 	if e.config.Dir == "" {
 		return nil
 	}
