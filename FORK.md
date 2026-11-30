@@ -187,7 +187,9 @@ file whose directory is excluded; it is removed, and `.gitignore` is upstream ag
     (fork-owned `tools/toolargs/preserve.go`) restores a value the library
     knows as a rule name (`pkg.Rules`) after the per-turn path pass — the same
     shape as the `-d <dictionary name>` fix. Tests:
-    `tools/toolargs/preserve_test.go`, `tools/zombie/rules_path_test.go`.
+    `tools/toolargs/preserve_test.go`, `tools/zombie/rules_path_test.go`, and
+    `tools/zombie/zombie_test.go` (the existing flag table gains the two
+    flags).
     Rollback: delete the two map entries, the preserve call and the helper; a
     relative rule path is read from the process directory again.
 - **fork rules appended to AGENTS.md (2026-11-28)**
