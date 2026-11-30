@@ -100,6 +100,37 @@ func TestSidecars(t *testing.T) {
 	}
 }
 
+// TestNodeRouting covers the node-directed traffic sidecar: a well-formed
+// payload round-trips with its inner native message untouched, foreign
+// payloads are reported as not-mine, and a payload that claimed the namespace
+// without decoding returns an error instead.
+func TestNodeRouting(t *testing.T) {
+	// The inner message is whatever native traffic message the control plane
+	// wrapped; this package only carries the Any, so a plain stand-in works.
+	inner := &anypb.Any{TypeUrl: "type.googleapis.com/cyber.aop.traffic.ProtocolMessage", Value: []byte("native-bytes")}
+	payload, err := NodeRoutingPayload(NodeRouting{Node: "scan_1", Message: inner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !IsNodeRouting(payload) {
+		t.Fatal("the built payload is not recognized")
+	}
+	routing, err := ParseNodeRouting(payload)
+	if err != nil || routing.Node != "scan_1" || string(routing.Message.Value) != "native-bytes" {
+		t.Fatalf("parse = %+v err=%v", routing, err)
+	}
+
+	if IsNodeRouting(&anypb.Any{TypeUrl: RunGoalExtensionURL}) {
+		t.Fatal("a foreign namespace must not be claimed")
+	}
+	if _, err := ParseNodeRouting(&anypb.Any{TypeUrl: NodeRoutingExtensionURL, Value: []byte(`{"node":"scan_1"}`)}); err == nil {
+		t.Fatal("a missing traffic message must fail to parse")
+	}
+	if _, err := NodeRoutingPayload(NodeRouting{Message: inner}); err == nil {
+		t.Fatal("a payload without a node must be rejected")
+	}
+}
+
 func mustJSON(v any) []byte {
 	raw, err := json.Marshal(v)
 	if err != nil {

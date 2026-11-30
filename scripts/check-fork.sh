@@ -116,7 +116,7 @@ while IFS=$'\t' read -r status from to; do
 done < <(git diff --name-status -M "$UPSTREAM...HEAD" --diff-filter=DR | sort -k2)
 
 printf 'hooks ok: %d | hooks over budget: %d | hooks unregistered: %d | tests/docs unregistered: %d | manifests unregistered: %d | generated data unregistered: %d | upstream files moved: %d, unregistered: %d\n' \
-  "$hook_ok" "$hook_over" "$hook_unreg" "$test_unreg" "$manifest_unreg" "$moved" "$moved_unreg" "$generated_unreg"
+  "$hook_ok" "$hook_over" "$hook_unreg" "$test_unreg" "$manifest_unreg" "$generated_unreg" "$moved" "$moved_unreg"
 
 if (( STRICT )); then
   exit "$fail"

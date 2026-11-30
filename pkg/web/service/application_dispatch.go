@@ -401,6 +401,9 @@ func (s *Service) serveApplication(connection *aopconn.Connection, registerNames
 		}
 	}
 	dispatch := func(_ context.Context, envelope *aop.Envelope, sendEnvelope aop.SendFunc) error {
+		if routeNodeTraffic(s, ctx, envelope, &workers, send, fail) {
+			return nil
+		}
 		handled, err := mux.Dispatch(envelope, sendEnvelope)
 		if err != nil {
 			fail(envelope.GetId(), "INVALID_PAYLOAD", err)
