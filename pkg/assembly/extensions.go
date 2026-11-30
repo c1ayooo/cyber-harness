@@ -18,6 +18,7 @@ import (
 	mcpext "github.com/chainreactors/cyber/exts/mcp"
 	okfext "github.com/chainreactors/cyber/exts/okf"
 	proxyext "github.com/chainreactors/cyber/exts/proxy"
+	ptyext "github.com/chainreactors/cyber/exts/pty"
 	searchext "github.com/chainreactors/cyber/exts/search"
 	subagentext "github.com/chainreactors/cyber/exts/subagent"
 	terminalext "github.com/chainreactors/cyber/exts/terminal"
@@ -28,7 +29,8 @@ import (
 
 // extensions returns the product's extensions in load order. Gateway binds
 // configuration to the existing owners before their consumers are loaded.
-func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxyext.Extension, guardrailConfig guardrailext.Config, judge Judge) ([]extension.Extension, error) {
+func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxyext.Extension, guardrailConfig guardrailext.Config, judge Judge, sessionOption ...bool) ([]extension.Extension, error) {
+	session := len(sessionOption) > 0 && sessionOption[0]
 	config.DataDir = cfg.ResolveDataDir(config.DataDir)
 	config.Scanner.Resources.CacheDir = filepath.Join(config.DataDir, "cache")
 
@@ -81,7 +83,13 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 	// The ops node executor (4zrcin ticket 35-05): one command on the same
 	// operator command channel as the webshell control path. Hidden from model
 	// discovery; absent assembly leaves the command unknown.
-	extensions = append(extensions, opsext.New(opsext.Config{}))
+	opsExtension := opsext.New(opsext.Config{})
+	extensions = append(extensions, opsExtension)
+	if session {
+		// The PTY bridge gains the SSH session source as one option on its
+		// existing brick; the source itself lives in the 4zops adapter.
+		extensions = append(extensions, ptyext.New(ptyext.WithOpener("ssh", opsExtension.TerminalOpener())))
+	}
 
 	// The engine block is the recipe boundary (4zrcin docs/rules.md): --capture-only
 	// skips it entirely, so the proxy and guardrail above are the capture

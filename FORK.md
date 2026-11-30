@@ -1603,8 +1603,10 @@ the 2026-11-09 rebase. Do not reintroduce them without new evidence.
     the new `core/tool/operator.go` defines that marker. The ops command
     requires the marker, so a model bash session cannot drive it; no session
     title or other caller-supplied string is part of the decision. The fork-owned
-    `pkg/assembly/extensions.go` holds the one import, the assembly line and
-    the `HiddenCommands: []string{"ops"}` row.
+    `pkg/assembly/extensions.go` holds the one import, the assembly line, the
+    `HiddenCommands: []string{"ops"}` row, and the PTY `WithOpener("ssh", …)`
+    option that installs the 4zops SSH session source; the PTY router itself is
+    upstream and unchanged.
   - manifests: `go.mod`, `go.sum`, `cmd/audit/go.mod`, `cmd/audit/go.sum` (the
     nested audit module's go.mod was re-tidied only because the engine's
     changed indirect dependency set moved; it needs no 4zops replace and does

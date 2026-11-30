@@ -36,7 +36,6 @@ import (
 	observeext "github.com/chainreactors/cyber/exts/observe"
 	otelext "github.com/chainreactors/cyber/exts/otel"
 	proxyext "github.com/chainreactors/cyber/exts/proxy"
-	ptyext "github.com/chainreactors/cyber/exts/pty"
 	sessionext "github.com/chainreactors/cyber/exts/session"
 	subagentext "github.com/chainreactors/cyber/exts/subagent"
 	tuiext "github.com/chainreactors/cyber/exts/tui"
@@ -134,7 +133,7 @@ func buildCyberScanProfile(config config) (*cyberScanProfile, error) {
 		WorkDir: workDir, Proxy: config.Base.Scanner.Resources.Proxy,
 		Capture: capture, Storage: config.Base.TrafficStorage,
 	}, config.Option.ServerURL)
-	graph, err := extensions(config.Base, loop, workDir, proxyExtension, guardrailValue, judge)
+	graph, err := extensions(config.Base, loop, workDir, proxyExtension, guardrailValue, judge, config.Session != nil)
 	if err != nil {
 		return nil, fmt.Errorf("construct Cyber application: %w", err)
 	}
@@ -276,7 +275,6 @@ func buildCyberScanProfile(config config) (*cyberScanProfile, error) {
 	}
 	if config.Session != nil {
 		// No recap worker (FORK.md #16): its unreported model call would skew per-run spend accounting.
-		values = append(values, ptyext.New())
 		agentConfig := *config.Session
 		agentConfig.BaseSkills = append([]string{"cyber"}, agentConfig.BaseSkills...)
 		agentConfig.NodeName = nodeName
