@@ -21,6 +21,12 @@ import (
 // seam end to end: a URL straight from Hub.Egress, driven through
 // proxyclient's client chain, must pass the production ingress policy
 // (LeaseAuth, installed by exts/proxy Load).
+//
+// The second half (same day, found by cmd/harness's OrderLab smoke test):
+// Python's stdlib urllib sends Proxy-Authorization only for a pair whose two
+// halves are both non-empty, so the explicit-empty-password form still left
+// every urllib call a model's script made at 407. The shape assertion below
+// now requires a non-empty password; the OrderLab test is the urllib proof.
 func TestEgressLeaseURLPassesLeaseAuthThroughProxyClient(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "probe reached target")
@@ -40,14 +46,20 @@ func TestEgressLeaseURLPassesLeaseAuthThroughProxyClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The issued userinfo must have the password bit present (an empty
-	// password is enough): that is the only form proxyclient's setBasicAuth
-	// transmits. Assert the shape here so the failure names the exact defect.
+	// The issued userinfo must be a complete user:password pair with both
+	// halves non-empty: proxyclient's setBasicAuth transmits nothing for a
+	// username-only userinfo, and Python's stdlib urllib nothing for an empty
+	// password. Assert the shape here so the failure names the exact defect.
 	if proxyURL.User == nil || proxyURL.User.Username() == "" {
 		t.Fatalf("egress URL %q carries no credential", route)
 	}
-	if _, hasPassword := proxyURL.User.Password(); !hasPassword {
-		t.Fatalf("egress URL %q issues a username-only credential: scan clients send no Proxy-Authorization for it and hit the lease gate with 407", route)
+	password, hasPassword := proxyURL.User.Password()
+	if !hasPassword || password == "" {
+		shape := "username-only"
+		if hasPassword {
+			shape = "username-plus-empty-password"
+		}
+		t.Fatalf("egress URL %q issues a %s credential: proxyclient sends no Proxy-Authorization for the first and Python's urllib none for the second; both hit the lease gate with 407", route, shape)
 	}
 	dial, err := proxyclient.NewClient(proxyURL)
 	if err != nil {

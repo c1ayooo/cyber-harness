@@ -1301,6 +1301,16 @@ an upstream change on the new path.
     must forward through `LeaseAuth`; red on the bare-username form (the
     userinfo-shape assertion fires first; with it relaxed the probe fails at
     the gate with `proxy CONNECT failed: 407`).
+    Second follow-up (2026-11-30, the urllib half): an empty password is not
+    "the one credential form every client transmits" — Python's stdlib urllib
+    guards the header with `if user and password`, so every urllib call a
+    model's script made through the agent's shell still got 407 (found by
+    `cmd/harness`'s OrderLab smoke test once its `python` lookup was fixed,
+    #54). `egressURL` now issues the token with a fixed non-empty filler
+    (`tools/proxy/lease_credential.go`, fork-owned): not a secret, stripped
+    before forwarding, and the gate still reads the username only. The shape
+    assertion in `egress_lease_test.go` requires both halves non-empty; the
+    OrderLab smoke test is the urllib proof end to end.
     Rollback: revert — unauthenticated local callers forward unjudged again.
 
 47. **`feat(fence): the project command fence judges commands on targets and
