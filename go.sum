@@ -194,8 +194,8 @@ github.com/buger/jsonparser v1.1.2/go.mod h1:6RYKKt7H4d4+iWqouImQ9R2FZql3VbhNgx2
 github.com/bwesterb/go-ristretto v1.2.0/go.mod h1:fUIoIZaG73pV5biE2Blr2xEzDoMj7NFEuV9ekS419A0=
 github.com/c1ayooo/4zgears v0.3.4-0.20261128085002-6d95d1bd74c1 h1:uQ9jpt5QD2Dqp6KSKNwfJwN77t9Xw8IARDhIE87mgyk=
 github.com/c1ayooo/4zgears v0.3.4-0.20261128085002-6d95d1bd74c1/go.mod h1:SkcTgyo+bDEV44sLBX2+1G0UfmDdJaRCkqnyc5rEdmo=
-github.com/c1ayooo/4zgears/gogo v0.0.0-20260708104745-dcad8620f5e9 h1:ADlw71MFVRS+yBEj+9M1jsmuwwa1pohMmfqxUqxPrWI=
-github.com/c1ayooo/4zgears/gogo v0.0.0-20260708104745-dcad8620f5e9/go.mod h1:2s9c3JVh33o+RLK/ATVoHPtLsln7oq3EZRCu6IIwFok=
+github.com/c1ayooo/4zgears/gogo v0.0.0-20261130182743-36822c210365 h1:q4kGrCgmJ1xgtyaPxd84BaR0V7BRC8Ik77+k06UBTE0=
+github.com/c1ayooo/4zgears/gogo v0.0.0-20261130182743-36822c210365/go.mod h1:2s9c3JVh33o+RLK/ATVoHPtLsln7oq3EZRCu6IIwFok=
 github.com/c1ayooo/4zgears/spray v0.0.0-20260708104745-dcad8620f5e9 h1:ImUIdWNZ6fbyUpMPPbHvuiIbRW41aMHsB65+Lbkn7IA=
 github.com/c1ayooo/4zgears/spray v0.0.0-20260708104745-dcad8620f5e9/go.mod h1:rb6iY0hDiAvyPc3YuzlrcNV8vyMqWnz9SJUOi6LJbpY=
 github.com/c1ayooo/4zgears/zombie v0.0.0-20260708104745-dcad8620f5e9 h1:vyXGBjyAKxLFbp9AXAXhhOaVZuXo0V37omzzTPjHpfc=
@@ -265,8 +265,6 @@ github.com/cespare/xxhash/v2 v2.1.1/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XL
 github.com/cespare/xxhash/v2 v2.1.2/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
-github.com/chainreactors/native v1.11.1-native.1 h1:A8423ayl6zLIfa5AgWZfVmxeQKmXCuFezw/iS8tRbfw=
-github.com/chainreactors/native v1.11.1-native.1/go.mod h1:2W+7GrrdO4NHv7ITHz8Yy3a1IxzjZCk8JR5zgTprxZs=
 github.com/charlievieth/fastwalk v1.0.14 h1:3Eh5uaFGwHZd8EGwTjJnSpBkfwfsak9h6ICgnWlhAyg=
 github.com/charlievieth/fastwalk v1.0.14/go.mod h1:diVcUreiU1aQ4/Wu3NbxxH4/KYdKpLDojrQ1Bb2KgNY=
 github.com/charmbracelet/bubbles v1.0.0 h1:12J8/ak/uCZEMQ6KU7pcfwceyjLlWsDLAxB5fXonfvc=

@@ -179,6 +179,13 @@ func (e *Extension) applyLocked(ctx context.Context, signature string, files map
 		if err := e.set.Fingers.Reload(ctx); err != nil {
 			e.logger.Warnf("rules: reload fingers: %v", err)
 			e.failFingers(applied, err)
+		} else if e.set.Gogo != nil {
+			// Reload builds a new implementation inside the sdk engine; gogo
+			// recorded the old one at Init and keeps matching with it until it
+			// is handed the new one.
+			if err := e.set.Gogo.ReapplyFingers(); err != nil {
+				e.logger.Warnf("rules: gogo takes the reloaded fingerprints: %v", err)
+			}
 		}
 	}
 	if e.set.Index != nil {
