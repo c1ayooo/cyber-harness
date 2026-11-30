@@ -1300,6 +1300,33 @@ an upstream change on the new path.
     Rollback: restore the inline worker closure in `extension.go` and delete
     `usage.go`; no stored state involved.
 
+51. **`feat(scan): the sniper's research status rides the Loot event`**
+    (2026-11-30, same ticket, second engine-side gap)
+    `aop/payloads/research.go`, `aop/payloads/research_test.go`,
+    `tools/scan/research.go`, `tools/scan/research_status_test.go` — fork-owned
+    additions; the upstream hooks are the `EmitLootCtx` sidecar parameter and
+    its one call-site argument.
+    - hooks: `tools/toolargs/base.go` (6), `tools/scan/command.go` (2 — the
+      #6 flag hook plus the call-site argument)
+    Root cause: `runSniperPass` stores `research_status` in `loot.Data`, but
+    `emitLoots` forwards only `verification_status` and the upstream Loot
+    message has no field for the research outcome — the control plane
+    structurally cannot count fingerprint-intel queries and records the count
+    as unknown with a reason.
+    Shape: the fork payload `4zrcin.ResearchStatus` (JSON-in-Any, stdlib +
+    anypb like every payload) is attached to the fingerprint loot's event as
+    an extension sidecar; `EmitLootCtx` gains variadic extras appended to the
+    event's extension list (correlation ref first, extras after); a loot
+    without a research status carries none. Consumers that do not know the
+    sidecar ignore it — old control planes see byte-identical Loot rows.
+    Counting the sniper attempts on the control-plane side is a shell change,
+    tracked in the ticket report for the supervisor.
+    Tests: `go test ./aop/payloads ./tools/scan ./tools/toolargs` (round trip
+    in both namespaces, foreign/malformed sidecars refused; the fingerprint
+    loot carries status=info, the vuln loot none). Rollback: drop the
+    variadic parameter, the call-site argument and the payload file; Loot
+    events return to `verification_status` only.
+
 ## Superseded patches
 
 These commits were on `tianwu/fixes` and are intentionally **not** carried after
