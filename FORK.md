@@ -345,6 +345,40 @@ file whose directory is excluded; it is removed, and `.gitignore` is upstream ag
     loopback-family match in `exemption.go`; the whole loopback family is
     exempt again and loopback plaintext HTTP returns past the fence.
 
+- **the honeypot signature sidecar (2026-12-01, 4zrcin 派发)** — scan
+  targets get a static honeypot assessment. The fork-owned `exts/4zhoney` brick
+  embeds the 11-signature library (`exts/4zhoney/signatures.json`, each entry
+  carries its public source) and matches the observed port, banner or HTTP
+  Server header, HTTP title and body fragment; the highest matching confidence
+  is the score. It attaches the JSON-in-Any sidecar `4zrcin.HoneypotVerdict`
+  (new contract file `aop/payloads/honeypot.go`: target, tool, score, and per
+  hit the signature id/name, confidence and the satisfied conditions with their
+  observed values) to the scan artifact event or captured HTTP flow event that
+  produced the observation. Old readers ignore unknown sidecars and the
+  upstream messages are untouched. The decoration seam is the shared event
+  stream: a one-slot `SetDecorator` hook runs the brick's decorator after
+  stamping and before observers; the hook is one field, one setter and one
+  call in `core/events/stream.go`, and all assessment logic — its panic
+  isolation included — lives in `exts/4zhoney`. The brick is installed with
+  one line in `pkg/assembly/extensions.go`; capture-only nodes keep it because their
+  captured flows are the only observations they see. Inputs stop where the
+  public contracts stop: a non-HTTP banner crosses the artifact boundary only
+  as gogo's 13-byte response prefix (the full socket response stays in gogo's
+  internal Result.Content), so long banner signatures stay quiet on artifacts;
+  the HTTP Server header and the captured flow body are the reachable
+  banner/body inputs. TLS certificate subject/issuer do not cross either
+  boundary (gogo keeps DNS names only), so certificate signatures stay quiet —
+  the gap is deliberate, not guessed.
+  - hooks: `core/events/stream.go` (19)
+  - tests and docs: `core/events/decorate_test.go`,
+    `aop/payloads/honeypot_test.go`, `exts/4zhoney/detect_test.go`,
+    `exts/4zhoney/extension_test.go`, `docs/scan.md`
+  - Tests: `go test ./exts/4zhoney ./core/events ./pkg/assembly -count=1`;
+    `(cd aop && go test ./payloads -count=1)`; `make check-fork STRICT=1`
+  - Rollback: delete the `honeyext.New()` line (and its import) in
+    `pkg/assembly/extensions.go`; the stream keeps an empty decorator list and
+    behaves exactly as upstream, and nodes stop reporting honeypot verdicts.
+
 ### Upstream files moved into fork-owned packages
 
 Whole upstream files relocated into a fork-owned package (4zdesign/19 P6). Their upstream

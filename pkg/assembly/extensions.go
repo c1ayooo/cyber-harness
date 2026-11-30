@@ -10,6 +10,7 @@ import (
 	"github.com/chainreactors/cyber/agent/prompt"
 	"github.com/chainreactors/cyber/core/extension"
 	auditskillsext "github.com/chainreactors/cyber/exts/4zauditskills"
+	honeyext "github.com/chainreactors/cyber/exts/4zhoney"
 	loopext "github.com/chainreactors/cyber/exts/agent"
 	arsenalext "github.com/chainreactors/cyber/exts/arsenal"
 	"github.com/chainreactors/cyber/exts/gateway"
@@ -77,6 +78,11 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 	// two executors. The tools run a shell from this host and read the ledger
 	// over the run's own identity, so a capture node pays nothing for a call it never gets.
 	extensions = append(extensions, webshellext.New(webshellext.Config{NodeID: cfg.DefaultNodeID}))
+
+	// Honeypot signatures ride scan artifacts and captured HTTP flows as a
+	// 4zrcin.HoneypotVerdict sidecar. Capture-only nodes keep the brick: their
+	// captured flows are the only observations they see.
+	extensions = append(extensions, honeyext.New())
 
 	// The engine block is the recipe boundary (4zrcin docs/rules.md): --capture-only
 	// skips it entirely, so the proxy and guardrail above are the capture
