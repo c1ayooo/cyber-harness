@@ -1611,8 +1611,9 @@ the 2026-11-09 rebase. Do not reintroduce them without new evidence.
     nested audit module's go.mod was re-tidied only because the engine's
     changed indirect dependency set moved; it needs no 4zops replace and does
     not import the assembly).
-  - tests: `go test ./core/tool ./agent/session ./pkg/assembly ./pkg/internal/architecture -count=1`;
-    `make check-fork STRICT=1`.
+  - tests: `go test ./core/tool ./agent/session ./exts/pty ./pkg/assembly ./pkg/internal/architecture -count=1`;
+    `make check-fork STRICT=1`. The PTY-source seam test is
+    `exts/pty/sshsource_test.go` (new file, still registered here).
   - Rollback: drop the `opsext` import, the assembly line, the `HiddenCommands`
     row, and the 4zops require/replace from the root go.mod; delete the
     `core/tool/operator.go` marker and its one call; the node's `!ops` command
