@@ -206,8 +206,8 @@ github.com/c1ayooo/files v0.0.0-20240716182835-7884ee1e77f0 h1:UA42+5djIXEo/NbrO
 github.com/c1ayooo/files v0.0.0-20240716182835-7884ee1e77f0/go.mod h1:NSxGNMRWryAyrDzZpVwmujI22wbGw6c52bQOd5zEvyU=
 github.com/c1ayooo/fingers v1.2.2-0.20260714063144-070758342f45 h1:ELhH5NtukBkhOB1qpbmzcDk0BpJyakM+eJYg4EKwTHk=
 github.com/c1ayooo/fingers v1.2.2-0.20260714063144-070758342f45/go.mod h1:ba7u/7/I9yV7TvuWj+VV9QYz9NmlLdh6UK9kxRRft+E=
-github.com/c1ayooo/gogo/v2 v2.15.1-0.20260728051744-a278b33d8744 h1:Vdm0wB7Y4eJdhTfqlCINF1goKuRJE0EUOMHXzNdaRJY=
-github.com/c1ayooo/gogo/v2 v2.15.1-0.20260728051744-a278b33d8744/go.mod h1:Em8DiV1Rh59FCd9zN4RQBi3RnUt9yPWD/oxPEPTyXIk=
+github.com/c1ayooo/gogo/v2 v2.15.1-0.20261130182032-cb43706a3cbc h1:7u0oCsVwXvAeziRcDOtYyU3/Ui65eiObfAyAxhviJVY=
+github.com/c1ayooo/gogo/v2 v2.15.1-0.20261130182032-cb43706a3cbc/go.mod h1:Em8DiV1Rh59FCd9zN4RQBi3RnUt9yPWD/oxPEPTyXIk=
 github.com/c1ayooo/ioa v0.1.2-0.20261114095210-c8126691b2f2 h1:SW5yoDgp3uU6pgfp/Kb61kmFbuoPHdWeB622HEG6mnQ=
 github.com/c1ayooo/ioa v0.1.2-0.20261114095210-c8126691b2f2/go.mod h1:IqHyULc67RKEmr9qsyPpJzgSGJRK8JeRXXXVthQu5Z8=
 github.com/c1ayooo/katana v1.6.2-0.20260914161750-0811dfe2d87c h1:VrjStSkrQ7TwVeQTVEhuoknmj6bOIfPWOJ8mO4fRkwQ=
@@ -230,8 +230,8 @@ github.com/c1ayooo/proxyclient v1.1.1-0.20260728110701-74504679dc47 h1:v7qoZOTRS
 github.com/c1ayooo/proxyclient v1.1.1-0.20260728110701-74504679dc47/go.mod h1:DPIRtV3QMlIvdoHAn55XFxSZCn5XW1uuLx2PaKeKcwE=
 github.com/c1ayooo/proxyclient/extra v0.0.0-20260527160727-36cf133952c3 h1:ki/Pjwtxlbzmym/L/XZb2KZak7KStj/7qht1HHuTuUA=
 github.com/c1ayooo/proxyclient/extra v0.0.0-20260527160727-36cf133952c3/go.mod h1:4BG8xIxTebn0VoOTEwQ2pmYIB3K2qwGINxnRHALBNZg=
-github.com/c1ayooo/spray v1.3.3-0.20260704194611-7ce7b850d447 h1:Kkl7pkzqC94aP59Cv/YN+71fS7rnaeeCuhQzrP6UHmk=
-github.com/c1ayooo/spray v1.3.3-0.20260704194611-7ce7b850d447/go.mod h1:QT+vmYNPBmiemn+MJ5oNDNFSM/w0LNxtM5VhpI7RNNA=
+github.com/c1ayooo/spray v1.3.3-0.20261130182038-ff0fd353cbdc h1:RqRoTVe1gKbdVnamTTyeQF5AMC8pmD1ghkkODpuETQw=
+github.com/c1ayooo/spray v1.3.3-0.20261130182038-ff0fd353cbdc/go.mod h1:QT+vmYNPBmiemn+MJ5oNDNFSM/w0LNxtM5VhpI7RNNA=
 github.com/c1ayooo/tui/console v0.0.0-20260712082522-2ba36ad7841f h1:LuhaT1mPlWZNT+gsok+DBlfCc++ATeO7TCYQ/+zHS+o=
 github.com/c1ayooo/tui/console v0.0.0-20260712082522-2ba36ad7841f/go.mod h1:lVNsVwhAj7AqSiw53pbktHmDRp0KoZI7n1VMVaAn+GI=
 github.com/c1ayooo/tui/readline v0.0.0-20261010062516-bb32632d1a4e h1:biTUFoAN0mKJfdsXiqGTnu9GYw80Fsy+gFh3k+lGINU=
@@ -248,8 +248,8 @@ github.com/c1ayooo/utils/proc v0.0.0-20261002195803-fc9e07c4b4fd h1:0dHur8VVRwye
 github.com/c1ayooo/utils/proc v0.0.0-20261002195803-fc9e07c4b4fd/go.mod h1:fwBG9qg5mG7LARtlh7Lhz3n1+90CGXW08kX3Vf7nyWA=
 github.com/c1ayooo/words v0.0.0-20260520145736-270600e60fb4 h1:HzSrPBPvvkIhSaTEMZCrh1f0gUk2jsdYTjmvhgN/bVg=
 github.com/c1ayooo/words v0.0.0-20260520145736-270600e60fb4/go.mod h1:zfz367PUmyaX6oAqV9SktVqyRXKlEh0sel9Wsq9dd2c=
-github.com/c1ayooo/zombie v1.3.1-0.20260809133033-0d0df6fa50f5 h1:N/2JyRBK42QP6L06EzfclBeNlOWyw2j00IXpXUTERpA=
-github.com/c1ayooo/zombie v1.3.1-0.20260809133033-0d0df6fa50f5/go.mod h1:Wujeh8zRhINbM/COIjgOaX7V1IYvFJoIgkEq7nh19Lg=
+github.com/c1ayooo/zombie v1.3.1-0.20261130182038-a1dacb870cbf h1:tiGUgGkuZXvcfg+x7jLHHe2CPzzeVINy2dad1QWsSbA=
+github.com/c1ayooo/zombie v1.3.1-0.20261130182038-a1dacb870cbf/go.mod h1:Wujeh8zRhINbM/COIjgOaX7V1IYvFJoIgkEq7nh19Lg=
 github.com/carapace-sh/carapace v1.16.3 h1:oM8SUvbavyEaE0Lnvurs6ty4ENB+9rWP4lo4prxXBJM=
 github.com/carapace-sh/carapace v1.16.3/go.mod h1:5MUSHyLN9GGb5/NY/j9VI68/TcZV4ApRCAHGg4WeU0s=
 github.com/carapace-sh/carapace-shlex v1.1.1 h1:ccmNeetAYZOk4IcV36youFDsXusT9uCNW2Njkw+QS+Q=

@@ -1560,6 +1560,13 @@ an upstream change on the new path.
     Tests: `go test ./tools/arsenal -run TestE2E_ -count=1 -v` (skips with
     the reason where GitHub is unusable, downloads where it is not).
     Rollback: restore the previous test file.
+- **the scanner libraries pin their 4z maintenance branches (2026-12-01, 4zrcin 37 #02)** — the engine and the shell both replace gogo/v2, spray and zombie with the c1ayooo mirrors. Tickets 03–06 add typed runtime interfaces to these libraries, so each mirror now carries a `4z/additions` branch: the upstream commit 4zrcin pinned, plus a `FORK.md` registry and an empty `pkg/additions.go` placeholder — no behavior change. The pins move from the mirror `master` commits to those branch heads:
+  - `github.com/chainreactors/gogo/v2` → `github.com/c1ayooo/gogo/v2 v2.15.1-0.20261130182032-cb43706a3cbc` (branch `4z/additions`, base `a278b33d8744`; registry at the repo root, placeholder `v2/pkg/additions.go`)
+  - `github.com/chainreactors/spray` → `github.com/c1ayooo/spray v1.3.3-0.20261130182038-ff0fd353cbdc` (branch `4z/additions`, base `7ce7b850d447`; registry `FORK.md`, placeholder `pkg/additions.go`)
+  - `github.com/chainreactors/zombie` → `github.com/c1ayooo/zombie v1.3.1-0.20261130182038-a1dacb870cbf` (branch `4z/additions`, base `0d0df6fa50f5`, the tip of upstream's `fix/v1.3-outputch-race` branch rather than `master`; registry `FORK.md`, placeholder `pkg/additions.go`)
+  - manifests: `go.mod`, `go.sum`
+  - Tests: each library's own full test command and its base-commit failures are recorded in its `FORK.md`; the engine's `go test ./...` and `make check-fork STRICT=1` pass on this pin.
+  - Rollback: restore the previous require/replace versions in `go.mod` and `go.sum`; the library branches are additive and can stay.
 
 ## Superseded patches
 
