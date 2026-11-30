@@ -13,6 +13,9 @@ import (
 	"strings"
 	"testing"
 
+	gatewayext "github.com/chainreactors/cyber/exts/gateway"
+	passiveconfig "github.com/chainreactors/cyber/exts/passive/config"
+	cfg "github.com/chainreactors/cyber/pkg/config"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -89,5 +92,100 @@ func TestHubStoreAppliesGuardrailModeOnlyEdit(t *testing.T) {
 		if !strings.Contains(string(data), want) {
 			t.Fatalf("committed document lost %q: %s", want, data)
 		}
+	}
+}
+
+// The recon section rides the shared document too: a source key saved in the
+// console reaches the node through UpdateConfig, and the node's next profile
+// build reads the new credential from the distributed snapshot. Without the
+// declaration the Hub codec rejects the section and the key stays behind a
+// process restart.
+func TestSharedCodecCarriesReconSectionAndTheNextProfileReadsIt(t *testing.T) {
+	codec := SharedConfigCodec()
+	document := map[string]any{
+		"recon": map[string]any{
+			"hunter_api_key": "hk-new", "tavily_key": "tv-new",
+			"proxy": "socks5://127.0.0.1:1080", "limit": 50,
+		},
+		"gateway": map[string]any{
+			"shodan": map[string]any{"key": "sh-new"},
+		},
+	}
+	value, err := codec.ParseDocument(document)
+	if err != nil {
+		t.Fatalf("shared codec rejected the recon section: %v", err)
+	}
+	recon := value.GetExtensions()["recon"].GetFields()
+	if recon["hunter_api_key"].GetStringValue() != "hk-new" || recon["tavily_key"].GetStringValue() != "tv-new" {
+		t.Fatalf("recon section did not survive the shared codec: %v", value.GetExtensions())
+	}
+	if value.GetExtensions()["gateway"].GetFields()["shodan"] == nil {
+		t.Fatalf("gateway section did not survive the shared codec: %v", value.GetExtensions())
+	}
+	roots := map[string]bool{}
+	for _, key := range SharedRootKeys() {
+		roots[key] = true
+	}
+	if !roots["recon"] {
+		t.Fatalf("SharedRootKeys missed the recon section: %v", roots)
+	}
+
+	// The node applies a distributed document through ResolveDistributedRuntime;
+	// the passive assembly reads that option at profile build. This is the
+	// "next passive call sees the saved key" contract.
+	sections := cfg.NewSections()
+	gatewaySection, err := gatewayext.Section()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sections.Add(gatewaySection, passiveconfig.Section()); err != nil {
+		t.Fatal(err)
+	}
+	sections.Seal()
+	next, err := cfg.ResolveDistributedRuntime(value, &cfg.Option{Sections: sections})
+	if err != nil {
+		t.Fatalf("resolve distributed recon: %v", err)
+	}
+	decoded, err := passiveconfig.Read(next)
+	if err != nil {
+		t.Fatalf("read recon from the resolved option: %v", err)
+	}
+	if decoded.HunterAPIKey != "hk-new" || decoded.TavilyKey != "tv-new" {
+		t.Fatalf("next profile build reads %+v, want the pushed keys", decoded)
+	}
+	if decoded.Proxy != "socks5://127.0.0.1:1080" || decoded.Limit == nil || *decoded.Limit != 50 {
+		t.Fatalf("next profile build lost proxy/limit: %+v", decoded)
+	}
+}
+
+// The shared push preserves a stored secret when the incoming value is empty
+// (a model-only save must not drop it). That is exactly why clearing a recon
+// key cannot ride the push: the control plane gates a clear behind a restart,
+// and this test pins the reason.
+func TestHubStorePreservesReconKeyOnEmptyPushedSection(t *testing.T) {
+	original := "recon:\n  hunter_api_key: old-key\n  proxy: socks5://127.0.0.1:1080\n"
+	path := filepath.Join(t.TempDir(), "cyber.yaml")
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := &FileConfigStore{Explicit: path, Codec: SharedConfigCodec()}
+	_, loaded, current, err := store.GetDistributeConfig(t.Context())
+	if err != nil || !loaded {
+		t.Fatalf("load stored recon: loaded=%v err=%v", loaded, err)
+	}
+	next := proto.CloneOf(current)
+	empty, err := structpb.NewStruct(map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.Extensions["recon"] = empty
+	prepared, err := store.PrepareDistributeConfig(t.Context(), next)
+	if err != nil {
+		t.Fatalf("prepare empty recon section: %v", err)
+	}
+	defer store.DiscardDistributeConfig(prepared)
+	recon := prepared.Config.GetExtensions()["recon"].GetFields()
+	if recon["hunter_api_key"].GetStringValue() != "old-key" {
+		t.Fatalf("an emptied section did not preserve the stored key: %v", recon)
 	}
 }

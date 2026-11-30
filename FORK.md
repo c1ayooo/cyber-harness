@@ -1561,6 +1561,21 @@ an upstream change on the new path.
     the reason where GitHub is unusable, downloads where it is not).
     Rollback: restore the previous test file.
 
+57. **Recon credentials ride the shared document** (2026-12-01, 4zrcin ticket 14)
+    `pkg/web/host/product_sections.go` (fork-owned file; no upstream hook).
+    The passive-recon section was node-only, so a saved source key reached the
+    node only through a process restart: the Hub codec refused `recon`, the
+    control plane's push never carried it, and the scan read its own runtime
+    file once at startup. `productSections` now declares
+    `passiveconfig.Section()`, so the Hub document accepts the section and
+    UpdateConfig distributes it; the node's existing graph reload rebuilds the
+    profile from the pushed snapshot, and the next passive call reads the new
+    key. `gateway` was already a shared codec section; the shell's push payload
+    now includes it too (shell-side change, not this repository).
+    Tests: `go test ./pkg/web/host -run TestSharedCodecCarriesReconSectionAndTheNextProfileReadsIt`.
+    Rollback: remove the one section from `productSections`; the shell then
+    classifies the save as restart-gated again.
+
 ## Superseded patches
 
 These commits were on `tianwu/fixes` and are intentionally **not** carried after
