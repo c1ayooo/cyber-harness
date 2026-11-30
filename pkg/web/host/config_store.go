@@ -28,7 +28,8 @@ type ConfigCodec struct {
 }
 
 // SharedConfigCodec exposes shared settings and forwards opaque gateway
-// configuration. Concrete service schemas belong to the execution nodes.
+// configuration, plus the two product sections the live switch distributes
+// (productSections). Concrete service schemas belong to the execution nodes.
 func SharedConfigCodec() ConfigCodec {
 	sections := cfg.NewSections()
 	services, err := gateway.Section()
@@ -36,6 +37,9 @@ func SharedConfigCodec() ConfigCodec {
 		panic(err)
 	}
 	if _, err := sections.Add(services); err != nil {
+		panic(err)
+	}
+	if _, err := sections.Add(productSections()...); err != nil {
 		panic(err)
 	}
 	sections.Seal()
