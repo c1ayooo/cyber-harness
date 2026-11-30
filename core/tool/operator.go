@@ -13,11 +13,9 @@ import "context"
 // and model tool calls never pass through the direct command channel.
 type operatorCommandKey struct{}
 
-// WithOperatorCommand marks ctx as an operator direct-command execution.
+// WithOperatorCommand marks ctx as an operator direct-command execution. A
+// nil context is a programming error, as with the standard context package.
 func WithOperatorCommand(ctx context.Context) context.Context {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	return context.WithValue(ctx, operatorCommandKey{}, true)
 }
 
