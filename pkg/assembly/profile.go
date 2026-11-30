@@ -25,6 +25,7 @@ import (
 	coretool "github.com/chainreactors/cyber/core/tool"
 	evidenceext "github.com/chainreactors/cyber/exts/4zevidence"
 	zsession "github.com/chainreactors/cyber/exts/4zsession"
+	subagentopsext "github.com/chainreactors/cyber/exts/4zsubagentops"
 	guardrailext "github.com/chainreactors/cyber/exts/guardrail"
 	inboxext "github.com/chainreactors/cyber/exts/inbox"
 	ioaclient "github.com/chainreactors/cyber/exts/ioa/client"
@@ -274,6 +275,9 @@ func buildCyberScanProfile(config config) (*cyberScanProfile, error) {
 		values = append(values, sessionext.New(agentConfig))
 		if !toolExcluded("subagent") {
 			values = append(values, subagentext.NewTools())
+			// The operator console's subagent ops face rides the same borrow:
+			// the namespace exists wherever the subagent tools do.
+			values = append(values, subagentopsext.NewProtocol())
 		}
 		values = append(values, sessionext.NewProtocol())
 		values = append(values, guardrailext.NewProtocol())
