@@ -168,4 +168,15 @@ func TestSprayCommandSeesInstanceFingerChanges(t *testing.T) {
 	if !hasSprayFramework(lines, sprayHotFingerA) {
 		t.Fatalf("--finger-file dropped the instance finger; output=%q", lines)
 	}
+
+	// 6. The custom file is per-call: the next call without the flag must not
+	// see it, while the instance finger stays. The live sdk container must not
+	// be written by a per-call flag.
+	lines = runSprayCommand(t, set, serverC.URL)
+	if hasSprayFramework(lines, sprayHotFingerC) {
+		t.Fatalf("--finger-file leaked into the next call; output=%q", lines)
+	}
+	if !hasSprayFramework(lines, sprayHotFingerA) {
+		t.Fatalf("the instance finger disappeared after the --finger-file call; output=%q", lines)
+	}
 }
