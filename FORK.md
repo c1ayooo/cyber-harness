@@ -1270,6 +1270,36 @@ an upstream change on the new path.
     shipped binary.
     Rollback: revert the doc edits; nothing behavioral.
 
+50. **`feat(scanner): the verify/sniper workers' usage reaches the run's stream`**
+    (2026-11-30, 4zrcin ticket 29 #07 engine side)
+    `exts/scanner/usage.go`, `exts/scanner/usage_test.go` — fork-owned
+    additions; the upstream hook replaces the worker closure with one call.
+    Root cause: a verify/sniper task runs through `Registry.Execute` →
+    `agent.RunTask` without a Runtime session, so the subagent's own events
+    carry a random session/turn id; the Hub drops every frame it cannot
+    resolve (`forwardAOPFrame`), and the worker closure threw the result's
+    `TotalUsage` away besides. Measured on an isolated instance: the fake
+    model logged the verify request with usage, the Hub stored zero rows for
+    the subagent session, and the run journal had no usage line for it. The
+    control plane's classification (`ScanIntelOf`, by emitter) was already
+    written against the guardrail `UsageReporter` contract and stayed inert.
+    Shape: the worker seam (fork-added `scanWorker`/`reportWorkerUsage`)
+    republishes the task's total usage as one canonical usage event under the
+    calling turn's session and turn ids, with the worker name as the emitter;
+    missing usage stays missing (no event without real counters, none on a
+    failed task, none without a canonical stream). Hub behavior is unchanged:
+    unregistered subagent sessions stay out of chat history (pinned by test),
+    and an event shaped as published routes through the existing task-turn
+    registration to the run session. Shell side needs no change.
+    Tests: `go test ./exts/scanner ./pkg/web/service` (usage identity,
+    emitter, counters; missing-usage/error/nil-stream stay silent; routing by
+    caller turn; unroutable subagent frames stay dropped). End-to-end on an
+    isolated instance with a local fake model: the run journal gains
+    `kind=scan_intel_usage` rows and `GET /api/usage/breakdown` fills its
+    `scan_intel` buckets (4zrcin shell build with the classification lane).
+    Rollback: restore the inline worker closure in `extension.go` and delete
+    `usage.go`; no stored state involved.
+
 ## Superseded patches
 
 These commits were on `tianwu/fixes` and are intentionally **not** carried after
