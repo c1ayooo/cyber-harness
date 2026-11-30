@@ -196,8 +196,8 @@ github.com/c1ayooo/4zgears v0.3.4-0.20261128085002-6d95d1bd74c1 h1:uQ9jpt5QD2Dqp
 github.com/c1ayooo/4zgears v0.3.4-0.20261128085002-6d95d1bd74c1/go.mod h1:SkcTgyo+bDEV44sLBX2+1G0UfmDdJaRCkqnyc5rEdmo=
 github.com/c1ayooo/4zgears/gogo v0.0.0-20260708104745-dcad8620f5e9 h1:ADlw71MFVRS+yBEj+9M1jsmuwwa1pohMmfqxUqxPrWI=
 github.com/c1ayooo/4zgears/gogo v0.0.0-20260708104745-dcad8620f5e9/go.mod h1:2s9c3JVh33o+RLK/ATVoHPtLsln7oq3EZRCu6IIwFok=
-github.com/c1ayooo/4zgears/spray v0.0.0-20261130210925-c9a45a5d779d h1:y/NcqOGk78SbyDiOM43TZQivD/GuibPjxLo1JSbc/FU=
-github.com/c1ayooo/4zgears/spray v0.0.0-20261130210925-c9a45a5d779d/go.mod h1:7uk95trzBEOhB0cq1KMOJb0bfsF7Pa+jl44iFTq7oTI=
+github.com/c1ayooo/4zgears/spray v0.0.0-20261130221140-45e34a18988f h1:5Xyejp2FS7mct3N/QcGPSSvF6XlBhiWArQPbcoDoZM4=
+github.com/c1ayooo/4zgears/spray v0.0.0-20261130221140-45e34a18988f/go.mod h1:bUBog6B7nCIbXaSwhhJlZa4haFe8BKC3SrYuKFdszrQ=
 github.com/c1ayooo/4zgears/zombie v0.0.0-20260708104745-dcad8620f5e9 h1:vyXGBjyAKxLFbp9AXAXhhOaVZuXo0V37omzzTPjHpfc=
 github.com/c1ayooo/4zgears/zombie v0.0.0-20260708104745-dcad8620f5e9/go.mod h1:Up0+yz0/VttlaIyjXQbAizFWGOD29/AjgnnpJ/wYMT8=
 github.com/c1ayooo/crtm v0.0.3-0.20260924103954-9432523918ae h1:5cCjRlHQ7c1izAGF/FHbLo7KhR8zhPu6u1mT+/xDQVg=
@@ -230,8 +230,8 @@ github.com/c1ayooo/proxyclient v1.1.1-0.20260728110701-74504679dc47 h1:v7qoZOTRS
 github.com/c1ayooo/proxyclient v1.1.1-0.20260728110701-74504679dc47/go.mod h1:DPIRtV3QMlIvdoHAn55XFxSZCn5XW1uuLx2PaKeKcwE=
 github.com/c1ayooo/proxyclient/extra v0.0.0-20260527160727-36cf133952c3 h1:ki/Pjwtxlbzmym/L/XZb2KZak7KStj/7qht1HHuTuUA=
 github.com/c1ayooo/proxyclient/extra v0.0.0-20260527160727-36cf133952c3/go.mod h1:4BG8xIxTebn0VoOTEwQ2pmYIB3K2qwGINxnRHALBNZg=
-github.com/c1ayooo/spray v1.3.3-0.20261130210818-58340f39ee0b h1:vUGY0rwGUa2/ebb919vLoXdfjBi2Vv6TSb8RZIdOdFM=
-github.com/c1ayooo/spray v1.3.3-0.20261130210818-58340f39ee0b/go.mod h1:QT+vmYNPBmiemn+MJ5oNDNFSM/w0LNxtM5VhpI7RNNA=
+github.com/c1ayooo/spray v1.3.3-0.20261130221056-fb0d49ec545d h1:cg5LnAUZ2JcCbQqkKXvLDqAigI7AQNa8nrC2JoFMWVI=
+github.com/c1ayooo/spray v1.3.3-0.20261130221056-fb0d49ec545d/go.mod h1:QT+vmYNPBmiemn+MJ5oNDNFSM/w0LNxtM5VhpI7RNNA=
 github.com/c1ayooo/tui/console v0.0.0-20260712082522-2ba36ad7841f h1:LuhaT1mPlWZNT+gsok+DBlfCc++ATeO7TCYQ/+zHS+o=
 github.com/c1ayooo/tui/console v0.0.0-20260712082522-2ba36ad7841f/go.mod h1:lVNsVwhAj7AqSiw53pbktHmDRp0KoZI7n1VMVaAn+GI=
 github.com/c1ayooo/tui/readline v0.0.0-20261010062516-bb32632d1a4e h1:biTUFoAN0mKJfdsXiqGTnu9GYw80Fsy+gFh3k+lGINU=

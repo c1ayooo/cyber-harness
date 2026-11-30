@@ -1578,6 +1578,11 @@ an upstream change on the new path.
   - tests: `go test ./tools/scan/engine -run TestSprayCommandSeesInstancePocChanges -count=1` (add / second add / delete / built-in override / `--poc-config` per-call + no-residue); `go test -race ./exts/4zrules/... ./tools/scan/engine/... ./tools/spray/... ./tools/neutron/...`; `make check-fork STRICT=1`
   - tests and docs: `exts/4zrules/rules_test.go` (the live-set reads take the brick lock, so the pre-existing `Get`/`RemovePocs` race is not reported under `-race`; no production behavior change)
   - Rollback: drop the `InstallPocSource` call and restore the previous `spray`/`sdk/spray` pins; the spray command loads POCs from the resource bytes again.
+- **the spray_proton and found_keys keys are engine-supplied (2026-12-01, 4zrcin 37 #08)** — the generator only emitted 15 keys, so `spray --keys` and the spray proton extraction fell back to the spray library's own embedded `spray_proton.bin`/`found_keys.bin` (an upstream snapshot: 156 found_keys instead of the rules repo's 158). The main generator now parses `spray/proton/**` and `found/keys/**` into two more keys, the `cyber` default needs list carries them, and `defaultConfigs` puts them in the spray config map; `resources.Set.SprayConfig` therefore returns the engine bytes for both, and the spray library's provider-first `LoadConfig` never reaches its embedded fallback. The instance layers for both kinds live in the spray fork (`pkg/additions_proton.go`, `pkg/additions_proton_test.go`); the end-to-end proof is the engine's `tools/scan/engine/hot_spray_resources_test.go`.
+  - hooks: `tools/resources/templates_gen.go` (3 added), `tools/resources/resources.go` (9 cumulative; 1 added here), `tools/resources/template.go` (12 generated lines)
+  - generated data: `tools/resources/data/spray_proton.bin`, `tools/resources/data/found_keys.bin`
+  - tests: `go test ./tools/resources`; `go test ./tools/scan/engine -run TestSpray(Rule|Common|Proton|FoundKeys|PerCall) -count=1`; `go test -race ./tools/scan/engine/... ./tools/spray/... ./tools/resources/...`
+  - Rollback: remove `spray_proton`/`found_keys` from the generator case/needs and the spray extras, delete the two `.bin` files and regenerate `template.go`; the spray library falls back to its embedded `.bin` again.
 
 ## Superseded patches
 
