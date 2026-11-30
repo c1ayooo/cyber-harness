@@ -60,6 +60,8 @@ func TestResolveRelativePathsOnlyRewritesZombieFileFlags(t *testing.T) {
 		"--gogo=more-gogo.json",
 		"-f", "out.json",
 		"--file=more-out.json",
+		"--userrule", "user.rule",
+		"--pwdrule=pwd.rule",
 	}, zombieFileFlags, dir)
 	want := []string{
 		"-l",
@@ -78,6 +80,8 @@ func TestResolveRelativePathsOnlyRewritesZombieFileFlags(t *testing.T) {
 		"--gogo=" + filepath.Join(dir, "more-gogo.json"),
 		"-f", filepath.Join(dir, "out.json"),
 		"--file=" + filepath.Join(dir, "more-out.json"),
+		"--userrule", filepath.Join(dir, "user.rule"),
+		"--pwdrule=" + filepath.Join(dir, "pwd.rule"),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("resolveRelativePaths() = %#v, want %#v", got, want)

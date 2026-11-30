@@ -13,6 +13,7 @@ import (
 	"time"
 
 	sdktypes "github.com/chainreactors/sdk/pkg/types"
+	zombiepkg "github.com/chainreactors/zombie/pkg"
 	"gopkg.in/yaml.v3"
 )
 
@@ -206,6 +207,13 @@ func (e *Extension) applyLocked(ctx context.Context, signature string, files map
 		// side of the same change.
 		if err := e.set.Gogo.ReapplyNeutron(); err != nil {
 			e.logger.Warnf("rules: gogo takes the changed POCs: %v", err)
+		}
+	}
+	if e.set.Zombie != nil && (changed.fingers || changed.pocs) {
+		// zombie reads its rule globals when it loads them: the pseudo-command
+		// reloads on every call, the SDK path (scan's zombie stage) does not.
+		if err := zombiepkg.Load(); err != nil {
+			e.logger.Warnf("rules: zombie takes the changed rules: %v", err)
 		}
 	}
 	e.writeStateLocked()

@@ -181,6 +181,15 @@ file whose directory is excluded; it is removed, and `.gitignore` is upstream ag
     `TestHotZombieTemplateIsListedByTheNextZombieCall`, plus
     `exts/4zrules` `TestZombieCallsAreHeldFromStartToCompletion`. Rollback:
     delete the `InstallLiveSources` call; zombie is back on the bytes.
+- **The zombie rule flags travel with the session work directory (2026-12-01, 4zrcin ticket 37-09)** — `--userrule`/`--pwdrule` are per-turn file arguments (a relative path is the session work directory's), while a preset rule name must survive that resolution
+  - hooks: `tools/zombie/zombie.go` (13)
+  - the two flags join `zombieFileFlags`, and `toolargs.PreserveFlagValues`
+    (fork-owned `tools/toolargs/preserve.go`) restores a value the library
+    knows as a rule name (`pkg.Rules`) after the per-turn path pass — the same
+    shape as the `-d <dictionary name>` fix. Tests:
+    `tools/toolargs/preserve_test.go`, `tools/zombie/rules_path_test.go`.
+    Rollback: delete the two map entries, the preserve call and the helper; a
+    relative rule path is read from the process directory again.
 - **fork rules appended to AGENTS.md (2026-11-28)**
   - tests and docs: `AGENTS.md`
   - the upstream 20 lines are untouched; a "4z fork" section is appended at
