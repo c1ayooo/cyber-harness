@@ -95,6 +95,8 @@ are registered without a budget (已决 24). Figures are added lines against
   - tests and docs: `cmd/harness/orderlab_test.go`
 - **#55 the interop fixture test skips without the frontend package**
   - tests and docs: `aop/wire_test.go`
+- **#56 the arsenal install suite skips when GitHub is not usable**
+  - tests and docs: `tools/arsenal/arsenal_tool_test.go`
 - **#15–#18 control-plane goal, recap off, external MCP, pluggable judges** — composition root
   - moved to `pkg/assembly` (4zdesign/19 P6): `cmd/cyber-scan/config.go`, `cmd/cyber-scan/profile.go`
   - tests and docs: `docs/configuration.md`, `docs/user/tools.md`
@@ -1495,6 +1497,22 @@ an upstream change on the new path.
     Tests: `cd aop && go test ./...`.
     Rollback: restore the previous test file.
 
+56. **The arsenal install suite skips when GitHub is not usable** (2026-11-30)
+    `tools/arsenal/arsenal_tool_test.go`.
+    The `TestE2E_*` install tests download release archives from GitHub over
+    HTTPS. On a network where that path is not usable each one waited out its
+    15–75 s client timeout — or the test deadline on a path that accepts the
+    TCP connection and then stalls — and failed on the network, not on the
+    code, three minutes per full run. `skipNetwork` now probes once per test
+    binary with a real HTTPS round trip (HEAD `https://github.com/` within
+    five seconds; a TCP connect is not enough, see above) and skips with the
+    probe's error. The guard that needs no network (`TestE2E_InfoShowsDocsHint`)
+    keeps running through `skipE2E`. `-short` and the linux/amd64 rule are
+    unchanged. No executable changes.
+    Tests: `go test ./tools/arsenal -run TestE2E_ -count=1 -v` (skips with
+    the reason where GitHub is unusable, downloads where it is not).
+    Rollback: restore the previous test file.
+
 ## Superseded patches
 
 These commits were on `tianwu/fixes` and are intentionally **not** carried after
@@ -1521,11 +1539,22 @@ configuration checks, the focused suites are:
 go test ./agent/provider ./pkg/config
 ```
 
-A full `go test ./...` also shows failures that predate the current work
-and depend on the machine, not on the code:
+A full `go test ./...` has no known failing test on a clean clone
+(2026-11-30, #52–#56). What a machine lacks now skips with its reason instead
+of failing:
 
-- `tools/arsenal`: the `TestE2E_*` suite downloads tools from GitHub
-  releases and fails without that network path.
+- `tools/arsenal`: the `TestE2E_*` install suite skips when
+  `https://github.com/` does not answer a HEAD within five seconds (#56);
+  `-short` skips it as before.
+- `cmd/harness`: the OrderLab fixture skips without a Python interpreter
+  (`python3` or `python`, #54); its build follows the machine's `GOPROXY`.
+- `aop`: the interop test skips without the `web/frontend/cyber-ui` checkout
+  (#55). Run that module as `cd aop && go test ./...`; the root module's
+  `go test ./...` does not reach it.
+
+Still an observation, not a registered failure: under a fully loaded machine
+`exts/inbox`'s `TestActiveBacklogLargerThanMailbox` can exceed its deadline;
+it passes alone and with its package.
 
 ## Build and deploy
 
