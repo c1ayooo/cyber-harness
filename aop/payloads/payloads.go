@@ -64,6 +64,10 @@ var (
 	EgressProxyURLs = ExtensionURLs("EgressProxy")
 )
 
+// HoneypotVerdictURLs is the honeypot sidecar's namespace list (its shape
+// lives in honeypot.go).
+var HoneypotVerdictURLs = ExtensionURLs("HoneypotVerdict")
+
 // extension builds one JSON-in-Any sidecar with the current-namespace URL.
 func extension(url string, v any) *anypb.Any {
 	raw, err := json.Marshal(v)
