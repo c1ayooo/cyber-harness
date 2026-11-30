@@ -87,6 +87,8 @@ are registered without a budget (已决 24). Figures are added lines against
   - tests and docs: `agent/session/prompt_test.go`
 - **#14 isolate configuration-precedence tests**
   - tests and docs: `pkg/config/loader_test.go`
+- **#52 isolate the remaining config tests**
+  - tests and docs: `pkg/config/loader_test.go`, `cmd/agent/main_test.go`
 - **#15–#18 control-plane goal, recap off, external MCP, pluggable judges** — composition root
   - moved to `pkg/assembly` (4zdesign/19 P6): `cmd/cyber-scan/config.go`, `cmd/cyber-scan/profile.go`
   - tests and docs: `docs/configuration.md`, `docs/user/tools.md`
@@ -1417,6 +1419,19 @@ an upstream change on the new path.
     variadic parameter, the call-site argument and the payload file; Loot
     events return to `verification_status` only.
 
+52. **Isolate the remaining config tests from the operator's home** (2026-11-30)
+    `pkg/config/loader_test.go`, `cmd/agent/main_test.go`.
+    #14 isolated the precedence tests, but two tests added since reach the
+    chain's last layer through the real home: `TestFullPriorityChain` built
+    its `Option` without a `Context`, and the agent's one-shot test parsed
+    options from the real environment. On a machine whose operator
+    `~/.cyber/cyber.yaml` carries product keys, both failed with "unknown
+    configuration field guardrail". The priority chain now runs from
+    `isolatedContext`; the one-shot runs with `HOME`/`USERPROFILE` pointed at
+    an empty directory. No executable changes.
+    Tests: `go test ./pkg/config ./cmd/agent -count=1`.
+    Rollback: restore the two test files.
+
 ## Superseded patches
 
 These commits were on `tianwu/fixes` and are intentionally **not** carried after
@@ -1455,13 +1470,6 @@ and depend on the machine, not on the code:
   `TestCookieJarToMissingScratchDirectory` fail on Linux since b5a7c19d —
   the absolute `/tmp` output path is written where it says instead of the
   session scratch directory. Open.
-- `pkg/config` and `cmd/agent`: on a machine whose operator `~/.cyber/cyber.yaml`
-  carries the fork's `guardrail`/`fence` keys, the upstream-schema reads in
-  `TestFullPriorityChain` and `TestAgentOneShotRunsAgainstOpenAICompatibleGateway`
-  fail with "unknown configuration field guardrail" (2026-11-29, verified
-  identical on a pristine `tianwu/fixes` worktree — machine state, not a code
-  regression). The scan assembly declares those keys; the standalone agent and
-  the config-loader tests read the same file with the upstream schema.
 
 ## Build and deploy
 
