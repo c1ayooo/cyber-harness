@@ -88,7 +88,7 @@ func (e *Extension) runLibraryCommand(ctx context.Context, ex *coretool.Executio
 		}
 		ev := hooks.ContextEvent{SessionID: cfg.SessionID, TurnID: cfg.TurnID, Messages: cfg.Messages}
 		messages := e.interaction(ev)
-		state, ok := contextState(append([]*aop.Message{provider.TextMessage("system", cfg.SystemPrompt)}, messages...), 32<<10)
+		state, ok := contextState(append([]*aop.Message{provider.TextMessage("system", cfg.SystemPrompt)}, messages...), e.projectionBytes())
 		if !ok || messages == nil {
 			return nil, errors.New("current evidence exceeds the compilation budget")
 		}

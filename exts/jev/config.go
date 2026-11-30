@@ -22,6 +22,7 @@ type Config struct {
 	Directory          string `config:"directory" json:"directory" description:"Claim/Reflex library and execution evidence directory; default .cyber/jev"`
 	DeclarationEffort  string `config:"declaration_effort" json:"declaration_effort,omitempty" description:"Provider reasoning effort for background Claim/Compile; default none"`
 	CompilationTimeout string `config:"compilation_timeout" json:"compilation_timeout,omitempty" description:"Optional total background compilation time; 0 (default) continues repair until accepted or canceled"`
+	ProjectionBytes    int    `config:"projection_bytes" json:"projection_bytes" description:"Private evidence projection budget in bytes; default 32768, at most 65536 (the JEV provider request limit)"`
 }
 
 func defaults(c Config) Config {
@@ -46,6 +47,9 @@ func defaults(c Config) Config {
 	if c.CompilationTimeout == "" {
 		c.CompilationTimeout = "0"
 	}
+	if c.ProjectionBytes == 0 {
+		c.ProjectionBytes = defaultProjectionBytes
+	}
 	return c
 }
 
@@ -65,6 +69,9 @@ func (c Config) validate() error {
 	}
 	if d, err := time.ParseDuration(c.CompilationTimeout); err != nil || d < 0 {
 		return fmt.Errorf("jev compilation_timeout must be zero or a positive duration")
+	}
+	if c.ProjectionBytes < 1 || c.ProjectionBytes > maxProjectionBytes {
+		return fmt.Errorf("jev projection_bytes must be between 1 and %d (the JEV provider request limit)", maxProjectionBytes)
 	}
 	return nil
 }

@@ -128,6 +128,7 @@ jev:
   mode: auto
   learning: auto
   compilation_timeout: 0
+  projection_bytes: 32768  # 私有证据投影上限；默认 32768，最大 65536
 ```
 
 `jev.learning` 可选 `auto`（学习及持续编译）或 `frozen`（只复用已有合格 Reflex）。
@@ -135,6 +136,9 @@ jev:
 的推送按设置入口在线应用，不重建 profile、不中断在跑回合；凭据及其余键的改动
 仍需重启生效。接管关闭时扩展仍装配（装配需要凭据），打开前不接管、不学习。
 `jev.compilation_timeout` 默认 `0`，后台编译不设总时间限制；可显式设置正 duration。
+`jev.projection_bytes` 是私有证据投影的字节上限（默认 32768）：系统提示与任务书
+这类不可省略的约束超过它时，判定与学习会静默跳过，部署方要把任务书大小算进去再
+显式提高；上限 65536 是 provider 的请求限制，更大的值在加载时被拒。
 每次 JEV 请求仍受 `timeout` 限制。编译失败返回具体诊断继续修复；取消或服务不可用
 保留候选，真实证据不足等待新的任务证据。验证流程与复用边界见
 [JEV / Reflex 机制](architecture.md#jev-与-reflex)。

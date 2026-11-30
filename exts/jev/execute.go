@@ -76,7 +76,7 @@ func (e *Extension) beforeModel(ctx context.Context, ev hooks.ContextEvent) ([]*
 	if private == nil {
 		return nil, nil
 	}
-	raw, ok := contextState(append([]*aop.Message{provider.TextMessage("system", cfg.SystemPrompt)}, private...), 32<<10)
+	raw, ok := contextState(append([]*aop.Message{provider.TextMessage("system", cfg.SystemPrompt)}, private...), e.projectionBytes())
 	if !ok {
 		return nil, nil
 	}
@@ -286,7 +286,7 @@ func (e *Extension) beforeModel(ctx context.Context, ev hooks.ContextEvent) ([]*
 		data, _ := json.Marshal(messages)
 		e.updateTask(run, task, func(r *taskRecord) {
 			r.Bytes += len(data)
-			if r.Bytes > 32<<10 {
+			if r.Bytes > e.projectionBytes() {
 				r.Evidence = nil
 				r.Overflow = true
 			} else if !r.Overflow {
@@ -297,7 +297,7 @@ func (e *Extension) beforeModel(ctx context.Context, ev hooks.ContextEvent) ([]*
 		// Subsequent semantic checks must see the handle/result just returned by
 		// this task. Keeping the entry projection here incorrectly rejects the
 		// next read because its prerequisite did not exist at task entry.
-		nextRaw, ok := contextState(append([]*aop.Message{provider.TextMessage("system", cfg.SystemPrompt)}, private...), 32<<10)
+		nextRaw, ok := contextState(append([]*aop.Message{provider.TextMessage("system", cfg.SystemPrompt)}, private...), e.projectionBytes())
 		if !ok {
 			return nil, handoffError{"current native evidence unavailable; preserve prior effects"}
 		}
@@ -337,7 +337,7 @@ func (e *Extension) beforeModel(ctx context.Context, ev hooks.ContextEvent) ([]*
 			record.Arguments = arguments
 			e.updateTask(run, task, func(r *taskRecord) { r.Arguments = arguments; r.ArgumentsReflex = id })
 			// Refresh actual results; restarting never loses the effect journal.
-			nextRaw, _ := contextState(append([]*aop.Message{provider.TextMessage("system", cfg.SystemPrompt)}, private...), 32<<10)
+			nextRaw, _ := contextState(append([]*aop.Message{provider.TextMessage("system", cfg.SystemPrompt)}, private...), e.projectionBytes())
 			input, _ = observeInput(nextRaw, caps)
 			input["system"] = cfg.SystemPrompt
 			raw = nextRaw

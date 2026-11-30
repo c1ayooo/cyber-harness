@@ -60,7 +60,7 @@ func (e *Extension) enqueue(cfg agent.Config, ev hooks.ContextEvent) {
 		skipped("private native evidence exceeds the observation budget")
 		return
 	}
-	state, ok := contextState(append([]*aop.Message{provider.TextMessage("system", cfg.SystemPrompt)}, messages...), 32<<10)
+	state, ok := contextState(append([]*aop.Message{provider.TextMessage("system", cfg.SystemPrompt)}, messages...), e.projectionBytes())
 	if !ok {
 		skipped("system/user constraints or evidence exceed the context projection budget")
 		return
