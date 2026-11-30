@@ -25,12 +25,12 @@ type Config struct {
 	// config rather than being looked up: a missing judge here means the
 	// composition chose a judgeless relay, and it loads as one (the NoEgress
 	// precedent). ScopeJudge is the request judge (seam G2); RequestExemption
-	// names the hosts forwarded unjudged and uncaptured — in the fork, the
-	// fence's control-plane exemption, nil exempting nothing; SessionRoutes
-	// resolves the per-session egress binding — the fence's own route table,
-	// nil keeping every session on the node default chain.
+	// names the request URLs forwarded unjudged and uncaptured — in the fork,
+	// the fence's control-plane exemption, matched by endpoint (host:port),
+	// nil exempting nothing; SessionRoutes resolves the per-session egress
+	// binding — the fence's own route table, nil keeping sessions on the node default chain.
 	ScopeJudge       proxytool.ScopeJudge
-	RequestExemption func(host string) bool
+	RequestExemption func(requestURL string) bool
 	SessionRoutes    func(sessionID string) egress.Dial
 }
 

@@ -16,32 +16,93 @@ import (
 // tools/proxy before; the tables below pin the semantics that did not move.
 
 func TestControlPlaneExemptionIsPlatformPlumbing(t *testing.T) {
-	// The test target lives on 127.0.0.1; naming that host as the control
-	// plane exempts the whole loopback family — the executor's API base and
-	// the scan share one node, spelled 127.0.0.1, localhost and ::1.
-	exempt := ControlPlaneExemption("http://127.0.0.1:8080")
-	if !exempt("127.0.0.1") || !exempt("localhost") || !exempt("[::1]") || !exempt(" 127.0.0.1 ") {
-		t.Fatalf("loopback family not exempt")
+	// The exemption covers exactly the platform's own endpoint — the server
+	// URL's host:port, spelled as configured. Every other endpoint is a
+	// target: judged and captured, on loopback too, in every other spelling —
+	// the name-form equivalence is the matching that leaked the exemption to
+	// loopback targets before 2026-11-30 (then: the whole loopback family
+	// counted as the platform whenever the server URL was loopback, so a
+	// loopback target's plaintext HTTP never reached the judge or the capture
+	// while the same address over HTTPS was judged at the CONNECT stage).
+	tables := []struct {
+		name   string
+		server string
+		exempt []string
+		judged []string
+	}{
+		{
+			name:   "loopback literal platform",
+			server: "http://127.0.0.1:8080",
+			exempt: []string{
+				"http://127.0.0.1:8080/api/intents/in_x/run",
+				"http://127.0.0.1:8080",
+				"HTTP://127.0.0.1:8080/x",
+			},
+			judged: []string{
+				"http://127.0.0.1:9999/admin", // another loopback port: a target
+				"http://127.0.0.1/admin",      // port 80: not the platform's
+				"http://127.0.0.2:8080/admin", // another loopback literal: a target
+				"http://[::1]:8080/admin",     // the platform serves on 127.0.0.1
+				"http://localhost:8080/admin", // a name-form: not known to be the platform
+				"https://example.com:8080/x",  // a foreign host at the same port
+				"http://127.0.0.1:8080.evil.test/",
+			},
+		},
+		{
+			name:   "localhost platform",
+			server: "http://localhost:8080",
+			exempt: []string{
+				"http://localhost:8080/api/facts",
+				"http://LOCALHOST:8080/x",
+			},
+			judged: []string{
+				"http://127.0.0.1:8080/admin", // a literal: not known to be the platform
+				"http://[::1]:8080/admin",
+				"http://127.0.0.2:8080/admin",
+				"http://localhost:9999/admin",
+			},
+		},
+		{
+			name:   "foreign host with scheme default port",
+			server: " HTTPS://Ctrl.Example ",
+			exempt: []string{
+				"https://ctrl.example/api/facts",
+				"https://ctrl.example:443/x",
+			},
+			judged: []string{
+				"http://ctrl.example/x",       // port 80: a different endpoint
+				"https://ctrl.example:8443/x", // an explicit different port
+				"https://sub.ctrl.example/x",
+			},
+		},
 	}
-	if exempt("in-range.test") || exempt("example.com") {
-		t.Fatalf("unrelated host exempt")
+	for _, table := range tables {
+		t.Run(table.name, func(t *testing.T) {
+			exempt := ControlPlaneExemption(table.server)
+			for _, u := range table.exempt {
+				if !exempt(u) {
+					t.Fatalf("platform endpoint judged: %s", u)
+				}
+			}
+			for _, u := range table.judged {
+				if exempt(u) {
+					t.Fatalf("target endpoint exempt: %s", u)
+				}
+			}
+		})
 	}
-	// A different node's control plane does not leak: empty exempts nothing,
-	// and a named non-loopback host matches only itself. A URL without a host
-	// (or one that does not parse) exempts nothing either.
-	none := ControlPlaneExemption("")
-	if none("127.0.0.1") {
-		t.Fatalf("empty control plane exempted a host")
+	// A server URL without a host (or one that does not parse) exempts
+	// nothing, and an empty or hostless request URL is never exempt.
+	for _, server := range []string{"", "   ", "file:///opt/data", "://broken"} {
+		if exempt := ControlPlaneExemption(server); exempt("http://127.0.0.1:80/x") || exempt("") {
+			t.Fatalf("server %q exempted something", server)
+		}
 	}
-	named := ControlPlaneExemption("https://ctrl.example/")
-	if !named("ctrl.example") || named("other.example") || named("localhost") {
-		t.Fatalf("named control plane matched the wrong hosts")
-	}
-	if hostless := ControlPlaneExemption("file:///opt/data"); hostless("file") || hostless("") {
-		t.Fatalf("a URL without a host exempted something")
-	}
-	if mixed := ControlPlaneExemption(" HTTPS://Ctrl.Example:443 "); !mixed("ctrl.example") {
-		t.Fatalf("URL case and padding changed the control plane")
+	none := ControlPlaneExemption("http://127.0.0.1:8080")
+	for _, u := range []string{"", "not a url", "/path/only"} {
+		if none(u) {
+			t.Fatalf("request URL %q exempt", u)
+		}
 	}
 }
 

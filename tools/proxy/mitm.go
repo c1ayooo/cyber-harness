@@ -183,8 +183,9 @@ func correlationTokenOf(f *mitmproxy.Flow) string {
 func (a *captureAddon) Requestheaders(f *mitmproxy.Flow) {
 	// The exemption hook and the scope judge (seam G2, scope_judge.go) run
 	// before capture: a refused request still produces a capture record, and
-	// a held request blocks the forwarding goroutine here.
-	if f != nil && f.Request != nil && f.Request.URL != nil && a.hub.exempted(f.Request.URL.Hostname()) {
+	// a held request blocks the forwarding goroutine here. The hook reads the
+	// request URL, so its policy compares endpoints (host:port).
+	if f != nil && f.Request != nil && f.Request.URL != nil && a.hub.exempted(f.Request.URL.String()) {
 		return
 	}
 	verdict, judged := a.judgeRequest(f)

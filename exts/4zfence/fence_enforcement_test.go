@@ -32,16 +32,17 @@ import (
 	"github.com/chainreactors/cyber/tools/proxy"
 )
 
-// rtListener is a plain TCP echo on a NON-loopback address (the fence
-// exempts loopback), recording every connection it accepts.
+// rtListener is a plain TCP echo on a NON-loopback address (off the control
+// plane's endpoint, and clear of the loopback endpoints the fence judges like
+// any target), recording every connection it accepts.
 type rtListener struct {
 	addr string
 	mu   sync.Mutex
 	n    int
 }
 
-// rtListen is a real HTTP server on a NON-loopback address (the fence
-// exempts loopback), counting the requests it answers.
+// rtListen is a real HTTP server on a NON-loopback address (off the control
+// plane's endpoint), counting the requests it answers.
 func rtListen(t *testing.T) *rtListener {
 	t.Helper()
 	ip := rtNonLoopbackIP(t)
@@ -101,6 +102,16 @@ func rtNonLoopbackIP(t *testing.T) string {
 // borrows the started hub back as the egress capability; constructing the hub
 // directly belongs to exts/proxy (architecture gate).
 func rtJudgeHub(t *testing.T, rules string) *proxy.Hub {
+	hub, _ := rtJudgeHubWith(t, rules, nil)
+	return hub
+}
+
+// rtJudgeHubWith is rtJudgeHub plus the request-exemption hook, wired the way
+// the assembly wires it (pkg/assembly Judge.Proxy: RequestExemption =
+// ControlPlaneExemption(serverURL)). A nil hook exempts nothing. The registry
+// comes back so a test can subscribe to the capture surface before the first
+// request.
+func rtJudgeHubWith(t *testing.T, rules string, exempt func(string) bool) (*proxy.Hub, *hooks.Registry) {
 	t.Helper()
 	installStores(t)
 	stream := events.New()
@@ -111,6 +122,7 @@ func rtJudgeHub(t *testing.T, rules string) *proxy.Hub {
 		t.Fatalf("rules: %v", err)
 	}
 	var endpoint egress.Endpoint
+	registry := hooks.New()
 	borrow := extension.Func{LoadFunc: func(scope *extension.Scope) error {
 		var err error
 		endpoint, err = extension.Use[egress.Endpoint](scope)
@@ -118,13 +130,14 @@ func rtJudgeHub(t *testing.T, rules string) *proxy.Hub {
 	}}
 	set, err := extension.New(
 		namespaces.New(),
-		extension.Provided[*hooks.Registry](hooks.New()),
+		extension.Provided[*hooks.Registry](registry),
 		coretool.NewCommandRegistry(),
 		proxyext.New(proxyext.Config{
-			WorkDir:    t.TempDir(),
-			Capture:    true,
-			Storage:    cfg.TrafficOptions{BodyStorage: "disk"},
-			ScopeJudge: NewScopeJudge(e),
+			WorkDir:          t.TempDir(),
+			Capture:          true,
+			Storage:          cfg.TrafficOptions{BodyStorage: "disk"},
+			ScopeJudge:       NewScopeJudge(e),
+			RequestExemption: exempt,
 		}),
 		borrow,
 	)
@@ -139,7 +152,7 @@ func rtJudgeHub(t *testing.T, rules string) *proxy.Hub {
 	// type is only borrowed here to pin the relay-mode capture state.
 	hub := endpoint.(*proxy.Hub)
 	hub.SetCapture(true, false)
-	return hub
+	return hub, registry
 }
 
 func rtAttributed(t *testing.T, hub *proxy.Hub) *url.URL {

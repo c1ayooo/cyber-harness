@@ -115,12 +115,13 @@ func TakeVerdict(flowID string) (ScopeVerdict, bool) {
 }
 
 // SetRequestExemption installs the exemption predicate the proxy consults
-// before judging or capturing a request: a host it names is the requester's
-// own plumbing — forwarded unjudged and uncaptured. Safe before Start; read
-// per request. The composition decides the policy (in the fork, the fence's
-// control-plane exemption); an unset hook exempts nothing, which is the
-// upstream behavior.
-func (h *Hub) SetRequestExemption(exempt func(host string) bool) {
+// before judging or capturing a request: a request URL it names is the
+// requester's own plumbing — forwarded unjudged and uncaptured. The hook
+// reads the request URL, so its policy can compare endpoints (host:port).
+// Safe before Start; read per request. The composition decides the policy (in
+// the fork, the fence's control-plane exemption); an unset hook exempts
+// nothing, which is the upstream behavior.
+func (h *Hub) SetRequestExemption(exempt func(requestURL string) bool) {
 	if h == nil {
 		return
 	}
@@ -129,9 +130,9 @@ func (h *Hub) SetRequestExemption(exempt func(host string) bool) {
 	h.exempt = exempt
 }
 
-// exempted reports whether the request host is exempt from judging and capture.
-func (h *Hub) exempted(host string) bool {
-	if h == nil || host == "" {
+// exempted reports whether the request URL is exempt from judging and capture.
+func (h *Hub) exempted(requestURL string) bool {
+	if h == nil || requestURL == "" {
 		return false
 	}
 	h.exemptMu.Lock()
@@ -140,7 +141,7 @@ func (h *Hub) exempted(host string) bool {
 	if hook == nil {
 		return false
 	}
-	return hook(host)
+	return hook(requestURL)
 }
 
 // SetScopeJudge installs the optional test-range judge: nil keeps the proxy a

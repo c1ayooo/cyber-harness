@@ -284,10 +284,17 @@ func (j *bareJudge) JudgeScopeRequest(req ScopeRequest) ScopeDecision { return j
 func (j *bareJudge) JudgeScopeConnect(req ScopeRequest) ScopeDecision { return ScopeDecision{} }
 
 // The exemption hook names the requester's own plumbing (fork patch 36): a
-// bookkeeping call to an exempt host is forwarded unjudged and uncaptured,
-// even when the judge would hold it. Before the skip, every such call was
-// held for review — the operator approved one call per step.
+// bookkeeping call to an exempt endpoint is forwarded unjudged and uncaptured,
+// even when the judge would hold it. The hook reads the request URL, so its
+// policy compares endpoints (host:port) — the platform's own endpoint skips
+// judging and capture, another loopback endpoint is judged and captured like
+// any target (the seam regression behind the 2026-11-30 fix; the policy's
+// story lives in exts/4zfence/exemption.go and FORK.md).
 func TestScopeJudgeExemptionIsPlatformPlumbing(t *testing.T) {
+	ctrl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ctrl.Close()
 	target := startTestTarget(64)
 	defer target.Close()
 
@@ -297,16 +304,21 @@ func TestScopeJudgeExemptionIsPlatformPlumbing(t *testing.T) {
 			verdict: &ScopeVerdict{Action: ActionReview, DefaultMissed: true},
 			refusal: refusalFor("127.0.0.1")},
 	}})
-	// The judge would refuse everything; the exemption forwards the control
-	// plane anyway.
-	hub.SetRequestExemption(func(host string) bool {
-		return host == "127.0.0.1" || host == "localhost" || host == "[::1]" // the loopback family, as the fence's policy spells it
+	// The judge would refuse every loopback request; the exemption forwards
+	// the control plane's own endpoint anyway, compared as host:port.
+	control, err := url.Parse(ctrl.URL)
+	if err != nil {
+		t.Fatalf("parse control plane url: %v", err)
+	}
+	hub.SetRequestExemption(func(requestURL string) bool {
+		parsed, err := url.Parse(requestURL)
+		return err == nil && parsed.Host == control.Host
 	})
 	client := attributedClient(t, hub, "sess-loop", "tool-1")
 	if tr, ok := client.Transport.(*http.Transport); ok {
 		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	}
-	resp, err := client.Get(localhost(target.URL) + "/api/intents/in_x/run")
+	resp, err := client.Get(ctrl.URL + "/api/intents/in_x/run")
 	if err != nil {
 		t.Fatalf("control-plane call through hub: %v", err)
 	}
@@ -319,14 +331,33 @@ func TestScopeJudgeExemptionIsPlatformPlumbing(t *testing.T) {
 	for _, flow := range hub.store.Query(Filter{}) {
 		t.Fatalf("control-plane call captured: %+v", flow)
 	}
-	// Without the hook nothing is exempt: the same judge refuses.
+	// Another loopback endpoint — same host, another port — is a target: the
+	// judge refuses it and the refusal is captured.
+	resp2, err := client.Get(target.URL + "/admin")
+	if err != nil {
+		t.Fatalf("target call through hub: %v", err)
+	}
+	body2, _ := io.ReadAll(resp2.Body)
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusForbidden || !containsString(string(body2), "scope_rules_refused") {
+		t.Fatalf("loopback target must be judged: %d %s", resp2.StatusCode, body2)
+	}
+	flows := waitForFlows(t, hub.store, 1)
+	if len(flows) == 0 || flows[0].GetResponse().GetStatusCode() != http.StatusForbidden {
+		t.Fatalf("loopback target flow = %+v", flows)
+	}
+	if verdict, ok := TakeVerdict(flows[0].GetId()); !ok || verdict.Action != ActionReview || !verdict.DefaultMissed {
+		t.Fatalf("loopback target verdict = %+v ok=%v", verdict, ok)
+	}
+	// Without the hook nothing is exempt: the same judge refuses the control
+	// plane's endpoint too.
 	other := startHub(t, true)
 	other.SetScopeJudge(&cannedJudge{byHost: map[string]hostDecision{
-		"localhost": {action: ActionReview, holdOK: false,
+		"127.0.0.1": {action: ActionReview, holdOK: false,
 			verdict: &ScopeVerdict{Action: ActionReview, Reason: "范围外", DefaultMissed: true},
-			refusal: refusalFor("localhost")},
+			refusal: refusalFor("127.0.0.1")},
 	}})
-	resp3, err := attributedClient(t, other, "sess-strict", "tool-3").Get(localhost(target.URL) + "/x")
+	resp3, err := attributedClient(t, other, "sess-strict", "tool-3").Get(ctrl.URL + "/x")
 	if err != nil {
 		t.Fatalf("out-of-range call: %v", err)
 	}

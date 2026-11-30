@@ -68,7 +68,7 @@ type Hub struct {
 
 	scopeJudge    ScopeJudge
 	exemptMu      sync.Mutex
-	exempt        func(host string) bool
+	exempt        func(requestURL string) bool
 	sessionRoutes func(sessionID string) egress.Dial
 }
 

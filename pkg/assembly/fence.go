@@ -63,7 +63,9 @@ func (j Judge) NeedsJEV() bool { return j.needsJEV }
 
 // Proxy dresses the traffic proxy with the judge (seam G2): the proxy's scope
 // judge is the fence's, the node's own control plane — whatever server URL it
-// serves — is exempt from judging and capture (fork patch 36), and the
+// serves — is exempt from judging and capture, matched by endpoint
+// (host:port; fork patch 36, narrowed 2026-11-30 so other loopback endpoints
+// are judged like any target), and the
 // per-session egress routes are the fence's own table (E4 round 2). The seam
 // values are read at composition time, before any Load, so each is a lazy
 // view the fence resolves against its stores when a request or call arrives.

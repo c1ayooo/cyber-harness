@@ -286,6 +286,54 @@ file whose directory is excluded; it is removed, and `.gitignore` is upstream ag
   - Rollback: drop the field/default/validation, the accessor and the six
     call-site reads (restore the `32<<10` literals); the budget is fixed again
     and a task book at or above 32 KiB disengages JEV silently as before.
+- **the control-plane exemption is endpoint-shaped (2026-11-30, 4zrcin 监工
+  派发)** — patch 36's request exemption compared bare hostnames and, when the
+  server URL was loopback, counted the whole loopback family as the platform
+  (`127.0.0.0/8`, `localhost`, `::1`, any port). The request hook consulted it
+  before judging and capturing, so with a loopback control plane every
+  loopback endpoint's plaintext HTTP was forwarded unjudged and uncaptured —
+  no scope-rule verdict, no traffic-verdict sidecar, nothing in the flow
+  store — while the same address over HTTPS was judged at the CONNECT stage
+  (tunnels never consult the exemption). A loopback HTTP target thereby
+  bypassed the fence entirely. The exemption now covers exactly the platform's
+  own endpoint, judged by endpoint (host:port): the server URL's host and
+  effective port (explicit, or the scheme default 80/443), spelled as
+  configured — no name-form equivalence (the 127/8 family match is deleted;
+  a differently-spelled host is a target, and the executor's own bookkeeping
+  calls carry the configured spelling, so exact equality is enough).
+  Deliberately unchanged: the CONNECT stage does not consult the exemption, so
+  a loopback authority is judged like any other, and a deny row naming the
+  control plane still cannot take effect on the request path. The proxy hands
+  the hook the request URL instead of the bare hostname; the policy lives
+  where it lived — the proxy carries the generic hook, the fence decides.
+  Boundary notes: the platform's other endpoints (the session proxy's own
+  listener, the control plane's rem relay face, the IOA face when it sits on
+  another port) are NOT exempt — an executor request to them is judged under
+  the project rules and refused on a miss, which is the intended reading of
+  "platform plumbing = the endpoints the node is configured to serve its own
+  bookkeeping on" (the agent server URL). A legitimate loopback service a
+  tool starts for itself is therefore judged like any target now and queues a
+  pending asset on a miss under the allowlist fence — add a rule row or an
+  instance allow-domain if the operator means to permit it.
+  - hooks: `tools/proxy/mitm.go` (16 — the request hook hands over the
+    request URL), `tools/proxy/hub.go` (17 — parameter spelling only),
+    `exts/proxy/extension.go` (20 — the Config field's type spelling and
+    comment; the file stays at its budget)
+  - fork-owned files: `exts/4zfence/exemption.go` (the endpoint match:
+    `endpointOf`; the 127/8 family check is deleted),
+    `pkg/assembly/fence.go` (comment), fork-added `tools/proxy/scope_judge.go`
+    (hook docs)
+  - tests and docs: `exts/4zfence/scope_policy_internal_test.go` (the endpoint
+    table replaces the loopback-family pin), `exts/4zfence/fence_enforcement_test.go`
+    (`rtJudgeHubWith` carries the exemption the way the assembly wires it),
+    `exts/4zfence/loopback_exemption_test.go` (new: judged+captured loopback
+    plaintext, the platform endpoint staying exempt, the loopback CONNECT
+    still judged), `tools/proxy/scope_judge_test.go` (the seam test's canned
+    hook compares host:port)
+  - Tests: `go test ./exts/4zfence ./tools/proxy ./exts/proxy ./exts/guardrail ./pkg/assembly ./exts/observe ./agent/session -count=1`; `make check-fork STRICT=1`
+  - Rollback: restore the hostname comparison in `mitm.go` and the
+    loopback-family match in `exemption.go`; the whole loopback family is
+    exempt again and loopback plaintext HTTP returns past the fence.
 
 ### Upstream files moved into fork-owned packages
 
