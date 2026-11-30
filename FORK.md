@@ -1274,6 +1274,10 @@ an upstream change on the new path.
     (2026-11-30, 4zrcin ticket 29 #07 engine side)
     `exts/scanner/usage.go`, `exts/scanner/usage_test.go` — fork-owned
     additions; the upstream hook replaces the worker closure with one call.
+    - hooks: `exts/scanner/extension.go` (1 — the inline worker closure moves
+      to the fork-added `usage.go` and the call replaces it, so the file's
+      cumulative added total drops 15 → 10; the earlier "Rule hot reload"
+      entry covers the same path)
     Root cause: a verify/sniper task runs through `Registry.Execute` →
     `agent.RunTask` without a Runtime session, so the subagent's own events
     carry a random session/turn id; the Hub drops every frame it cannot
