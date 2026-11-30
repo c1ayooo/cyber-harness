@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	opsext "github.com/c1ayooo/4zops/extension"
 	webshellext "github.com/c1ayooo/4zwebshell/extension"
 	"github.com/chainreactors/cyber/agent"
 	"github.com/chainreactors/cyber/agent/prompt"
@@ -46,7 +47,7 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 		Policy:     judge.Ahead,
 		Directory:  workDir,
 		SkillPaths: config.CLISkillPaths,
-		Terminal:   terminalext.Config{Environment: childEnv},
+		Terminal:   terminalext.Config{Environment: childEnv, HiddenCommands: []string{"ops"}},
 		Provider:   config.Provider,
 		Logger:     config.Logger,
 		Egress:     proxy,
@@ -77,6 +78,10 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 	// two executors. The tools run a shell from this host and read the ledger
 	// over the run's own identity, so a capture node pays nothing for a call it never gets.
 	extensions = append(extensions, webshellext.New(webshellext.Config{NodeID: cfg.DefaultNodeID}))
+	// The ops node executor (4zrcin ticket 35-05): one command on the same
+	// operator command channel as the webshell control path. Hidden from model
+	// discovery; absent assembly leaves the command unknown.
+	extensions = append(extensions, opsext.New(opsext.Config{}))
 
 	// The engine block is the recipe boundary (4zrcin docs/rules.md): --capture-only
 	// skips it entirely, so the proxy and guardrail above are the capture
