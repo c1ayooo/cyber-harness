@@ -31,11 +31,18 @@ Defaults:
 
 Media transport uses the existing AOP media and file namespaces. Screenshot
 previews are returned as bounded inline `Content.media` data. Completed videos
-are returned as `Content.media` with a task-relative `Resource.uri`; consumers
-read the underlying MP4 through chunked `aop.file` requests. When a tool
+are returned as `Content.media` with a task-relative `Resource.uri`. When a tool
 invocation supplies a work directory, the default output is
 `<workdir>/.cyber/record/`, so remote runners can expose the URI without
 leaking or depending on a machine-global data path.
+
+**Read-back below is upstream-only in this fork.** The chunked `aop.file`
+read path this document describes is not installed here: the node's file
+channel answers Read/Write/List/Mkdir with `file operation is unavailable`
+(only `Upload` is wired), so no consumer can pull the recorded MP4 back over
+AOP, and the WebUI media endpoints that rely on it have nothing to serve.
+The record tool builds (with its CGO/SDK tags) but playback requires the
+upstream file channel.
 
 Limitations:
 
@@ -115,12 +122,13 @@ original-image download, completed MP4 playback/download, recording status,
 and capture errors. History replay uses the same typed AOP results. The WebUI
 does not add capture controls.
 
-URI resources are served through
-`GET /api/sessions/{sessionID}/media/{eventID}/{outputIndex}`. The server resolves
+Upstream serves the URI resources through
+`GET /api/sessions/{sessionID}/media/{eventID}/{outputIndex}`: the server resolves
 the persisted result and its assigned node, then reads the resource using
-bounded `aop.file` requests. HTTP Range supports video seeking; `?download=1`
-downloads the original file. Remote files require the assigned node to remain
-connected.
+bounded `aop.file` requests (HTTP Range supports video seeking; `?download=1`
+downloads the original file; remote files require the assigned node to remain
+connected). This fork does not install that path — see the note above — so the
+endpoint has no readable source here.
 
 Frontend setup, record/media browser checks and related Go transport checks are
 documented in the [Web frontend test guide](../web/frontend/e2e/README.md).

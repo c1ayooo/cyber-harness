@@ -193,7 +193,7 @@ resources:
 
 .PHONY: embed-arsenal arsenal-spec
 embed-arsenal arsenal-spec:
-	GOOS=$(shell $(GO) env GOHOSTOS) GOARCH=$(shell $(GO) env GOHOSTARCH) $(GO) run github.com/chainreactors/crtm/cmd/crtm-bundle -config "$(ARSENAL_CONFIG)" -target "$(ARSENAL_GOOS)/$(ARSENAL_GOARCH)" -output cmd/cyber-scan -package main $(if $(filter arsenal-spec,$@),-metadata-only)
+	GOOS=$(shell $(GO) env GOHOSTOS) GOARCH=$(shell $(GO) env GOHOSTARCH) $(GO) run github.com/chainreactors/crtm/cmd/crtm-bundle -config "$(ARSENAL_CONFIG)" -target "$(ARSENAL_GOOS)/$(ARSENAL_GOARCH)" -output pkg/assembly -package assembly $(if $(filter arsenal-spec,$@),-metadata-only)
 
 .PHONY: audit embed-audit audit-arsenal-spec
 embed-audit audit-arsenal-spec:

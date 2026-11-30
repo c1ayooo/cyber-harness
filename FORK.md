@@ -153,7 +153,7 @@ file whose directory is excluded; it is removed, and `.gitignore` is upstream ag
   - tests and docs: `.github/workflows/ci.yml`, `.github/workflows/scanner-regression.yml`, `pkg/internal/architecture/architecture_test.go`
 - **4ztemplates: the rules source is the fork's maintenance branch (2026-11-28)**
   - manifests: `.gitmodules`, `tools/templates`
-  - generated data: `tools/proton/resources/data/found_filter_dir.bin`, `tools/proton/resources/data/found_keys.bin`, `tools/proton/resources/data/found_spray.bin` (written by `make resources`, 4zdesign/19 §5.3)
+  - generated data: `tools/proton/resources/data/found_filter_dir.bin`, `tools/proton/resources/data/found_keys.bin`, `tools/proton/resources/data/found_spray.bin` (written by `make resources`, 4zdesign/19 §5.3); the 2026-11-29 rules bump (1423d61f) regenerated `tools/resources/data/neutron.bin` and `tools/resources/data/http.bin` the same way
 - **Rule hot reload borrows the live engine set (2026-11-28, 4zrcin docs/rules.md)**
   - hooks: `exts/scanner/extension.go`
 - **fork rules appended to AGENTS.md (2026-11-28)**
@@ -435,7 +435,10 @@ an upstream change on the new path.
 
 17. **Declare external MCP servers as operator configuration** (2026-11-18)
     `exts/mcp/config.go`, `exts/mcp/config_test.go`,
-    `cmd/cyber-scan/{config.go,extensions.go,ioa_composition.go,config_test.go,mcp_test.go}`.
+    `cmd/cyber-scan/{config.go,extensions.go,ioa_composition.go,config_test.go,mcp_test.go}`;
+    docs: `docs/mcp.md` (2026-11-30: its “not yet in the scan CLI configuration
+    declaration” note corrected — this patch declared and assembled the
+    section).
     Root cause: `exts/mcp` could expose MCP servers as native bash commands, but
     the reference distribution had no `mcp` configuration section and never
     composed the extension, so an operator had no way to enable it. MCP servers
@@ -1138,6 +1141,80 @@ an upstream change on the new path.
     `make check-fork` verdict unchanged.
     Rollback: revert — `reviewRow` collapses back into the three SubmitReview
     call sites and `HitContextPolicy` deletes; no stored state involved.
+
+46. **`feat(proxy): ingress lease auth — the hub is not the host's pipe`**
+    (2026-11-29, registered 2026-11-30; commit 060bfb24, follow-up d97d6d35)
+    `tools/proxy/ingress.go`, `tools/proxy/ingress_connect_test.go` — both
+    fork-owned additions.
+    Root cause: the proxy hub forwarded any unauthenticated local caller
+    unjudged, counting it as "the host's own plumbing" — with an explicit
+    block row just as passably as without one, so a released tool call left a
+    standing hole around the fence. `Hub.LeaseAuth` admits only requests
+    whose Proxy-Authorization names a live correlation lease (the per-call
+    credentials the egress path hands the tool); everyone else gets HTTP 407.
+    Installed at the composition root via `SetProxyAuth(hub.LeaseAuth)`, so
+    the fence judges everything that leaves through the hub. The follow-up
+    applies the CONNECT refusal with capture off as well (FA-02).
+    Tests: `go test ./tools/proxy` (unauthenticated 407, stale lease 407, live
+    lease forwards; CONNECT refused without capture).
+    Rollback: revert — unauthenticated local callers forward unjudged again.
+
+47. **`feat(fence): the project command fence judges commands on targets and
+    content`** (registered 2026-11-30; commit 475a4d48)
+    `exts/4zfence/scoperules/commandscope.go`,
+    `exts/4zfence/scoperules/commandscope_test.go`,
+    `exts/4zfence/scoperules/scoperules.go`, `exts/4zfence/admission.go`,
+    `exts/4zfence/commandfence_test.go` — all fork-owned files.
+    Root cause: the project fence's command rows need a command-side judge of
+    their own — a command's targets (host forms, addresses, CIDR boundaries,
+    file positions) and its content decide whether a row applies, so an
+    executor's bash call is judged against the project's explicit rows with
+    `rule=<id>` verdicts before the plain policy stage. This entry records
+    that judge as its own building block; earlier entries only described the
+    HTTP side of the scope rules (#21, #33, #34).
+    Tests: `go test ./exts/4zfence/...` (commandfence and commandscope cases:
+    target extraction, dotted names, CIDR boundaries, file positions).
+    Rollback: revert — command rows stop matching; HTTP scope rules unchanged.
+
+48. **`feat(proxy): per-session egress routing for project proxies
+    (4zrcin.EgressProxy)`** (registered 2026-11-30; commits 04ff5010,
+    70d00838, 8d3cc223, b6134b6c)
+    `aop/payloads/egressproxy.go`, `core/egress/{dial.go,egress.go}`,
+    `exts/4zfence/egressroutes/`, `exts/4zfence/egressproxy_test.go` —
+    fork-owned additions; the upstream hook `agent/session/protocol.go`
+    (parsing the `4zrcin.EgressProxy` anypb sidecar each turn) is registered
+    under #21 / the E3 round.
+    Root cause: the control plane sends each project's manifest proxy as a
+    per-turn `4zrcin.EgressProxy` extension; the node binds the session's
+    outbound calls to that proxy via the fence extension's own route table
+    (`egressroutes.Store`), so different projects on one node do not share an
+    egress and a disabled draft reaches the session as `Enabled=false`.
+    Precedence at the proxy hub stays `单次调用 > 项目代理 > 节点默认 > 直连`.
+    Tests: `go test ./core/egress ./exts/4zfence/... ./agent/session ./tools/proxy`.
+    Rollback: revert — the sidecar is ignored by old binaries; sessions fall
+    back to the node default.
+
+49. **docs: corrections to match the fork, and the registry itself**
+    (2026-11-30, 4zrcin spec 28 ticket 09)
+    `docs/mcp.md` (see #17), `docs/user/web.md` (the “default observe
+    tools,commands,processes,files,http” claim corrected: kinds come only
+    from `--observe`, OTel-enabled nodes without an explicit list get
+    `tools,commands,processes`, `files` is never a default),
+    `docs/arsenal-bundles.md` and the `Makefile` `embed-arsenal` target (the
+    generated bundle spec now lands in `pkg/assembly` — `-output pkg/assembly
+    -package assembly` — where `EmbeddedBundle` lives; `cmd/cyber-scan` keeps
+    only `main.go`), `docs/record.md` (the chunked `aop.file` read-back is
+    marked upstream-only: this fork's node answers file reads with `file
+    operation is unavailable`, only `Upload` is wired). The 2026-11-29 rules
+    bump's regenerated `tools/resources/data/{neutron,http}.bin` are
+    registered as generated data under the 4ztemplates entry above —
+    `make check-fork STRICT=1` failed on them before this entry.
+    The 4zrcin gate now carries the matching guard (`cmd/zrcin-gate`
+    `guardEmbeddedHubStatic`): a release build refuses an engine checkout
+    whose `web/static` is not clean, so `make frontend`/`make full` in the
+    engine checkout can never leak an admission-free session page into a
+    shipped binary.
+    Rollback: revert the doc edits; nothing behavioral.
 
 ## Superseded patches
 
