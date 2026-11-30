@@ -91,6 +91,8 @@ are registered without a budget (已决 24). Figures are added lines against
   - tests and docs: `pkg/config/loader_test.go`, `cmd/agent/main_test.go`
 - **#53 the scratch-directory tests hold on every platform**
   - tests and docs: `tools/curl/client_test.go`
+- **#54 the OrderLab tests run where `python` is `python3`**
+  - tests and docs: `cmd/harness/orderlab_test.go`
 - **#15–#18 control-plane goal, recap off, external MCP, pluggable judges** — composition root
   - moved to `pkg/assembly` (4zdesign/19 P6): `cmd/cyber-scan/config.go`, `cmd/cyber-scan/profile.go`
   - tests and docs: `docs/configuration.md`, `docs/user/tools.md`
@@ -1459,6 +1461,24 @@ an upstream change on the new path.
     Tests: `go test ./tools/curl -count=1`.
     Rollback: restore the previous test file.
 
+54. **The OrderLab tests run where `python` is `python3`** (2026-11-30)
+    `cmd/harness/orderlab_test.go`.
+    The harness tests start the OrderLab fixture with a literal `python` and
+    send `python dev.py status` through the agent's command channel, so a
+    machine exposing only `python3` fails both tests before any assertion
+    runs. The lab now resolves the interpreter once (`python3`, then
+    `python`; neither skips the lab with the reason), starts `dev.py` with
+    that path and names it in the command sent through the agent. Two more
+    machine dependencies surfaced once it started: the fixture builds its own
+    go.mod, so the lab forwards `GOPROXY`/`GOSUMDB` beside the cache paths
+    (the isolated environment otherwise falls back to proxy.golang.org
+    whatever the machine's proxy is); and `dev.py`'s single JSON answer is
+    read from stdout, with the Go build's "downloading" lines on stderr kept
+    for the error text (the merged output failed the parse on the first run
+    against a cold module cache). No executable changes.
+    Tests: `go test ./cmd/harness -run 'TestUserOrderLabFixtureContract|TestUserIOALongTaskRuntimeSmoke' -count=1`.
+    Rollback: restore the previous test file.
+
 ## Superseded patches
 
 These commits were on `tianwu/fixes` and are intentionally **not** carried after
@@ -1488,9 +1508,6 @@ go test ./agent/provider ./pkg/config
 A full `go test ./...` also shows failures that predate the current work
 and depend on the machine, not on the code:
 
-- `cmd/harness`: `TestUserOrderLabFixtureContract` and
-  `TestUserIOALongTaskRuntimeSmoke` shell out to `python`; a machine with
-  only `python3` fails both.
 - `tools/arsenal`: the `TestE2E_*` suite downloads tools from GitHub
   releases and fails without that network path.
 
