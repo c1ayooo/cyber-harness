@@ -1654,24 +1654,28 @@ the 2026-11-09 rebase. Do not reintroduce them without new evidence.
   `tools/terminal/interpreter_test.go`; verify with
   `go test ./tools/terminal`. The regression history is recorded in the fork commits.
 
-- **the ops node executor (2026-12-01, 4zrcin ticket 35-05)** — the product
-  depends on the new 4zops module for the node-side probe executor. The
-  library is the protocol layer; the engine imports only
+- **the ops node executor (2026-12-01, 4zrcin ticket 35-05/06)** — the product
+  depends on the new 4zops module for the node-side request/response executor.
+  The library is the protocol layer; the engine imports only
   `github.com/c1ayooo/4zops/extension`, which adds one hidden native command
-  (`ops`) to the operator command channel. No upstream file changes.
-  - hooks: none — one import and one assembly line in the fork-owned
-    `pkg/assembly/extensions.go`, plus the `HiddenCommands: []string{"ops"}`
-    row in the same file's terminal config; the command stays hidden from model
-    discovery.
+  (`ops`) to the operator command channel.
+  - hooks: one — `agent/session/protocol.go` marks the AOP direct-command
+    channel with the fork-owned `coretool.WithOperatorCommand` context marker;
+    the new `core/tool/operator.go` defines that marker. The ops command
+    requires the marker, so a model bash session cannot drive it; no session
+    title or other caller-supplied string is part of the decision. The fork-owned
+    `pkg/assembly/extensions.go` holds the one import, the assembly line and
+    the `HiddenCommands: []string{"ops"}` row.
   - manifests: `go.mod`, `go.sum`, `cmd/audit/go.mod`, `cmd/audit/go.sum` (the
     nested audit module's go.mod was re-tidied only because the engine's
     changed indirect dependency set moved; it needs no 4zops replace and does
     not import the assembly).
-  - tests: `go test ./pkg/assembly ./pkg/internal/architecture -count=1`;
+  - tests: `go test ./core/tool ./agent/session ./pkg/assembly ./pkg/internal/architecture -count=1`;
     `make check-fork STRICT=1`.
   - Rollback: drop the `opsext` import, the assembly line, the `HiddenCommands`
-    row, and the 4zops require/replace from the root go.mod; the node's `!ops`
-    command is unknown and the shell's probe reports `node_unsupported`.
+    row, and the 4zops require/replace from the root go.mod; delete the
+    `core/tool/operator.go` marker and its one call; the node's `!ops` command
+    is unknown and the shell reports `node_unsupported`.
 
 ## Tests
 
