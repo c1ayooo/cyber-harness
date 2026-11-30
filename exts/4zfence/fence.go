@@ -197,16 +197,26 @@ func (e *Extension) SessionRoutes() func(sessionID string) egress.Dial {
 // nowhere would run the session unfenced.
 var ErrNotLoaded = errors.New("fence extension is not loaded: no session tables to register with")
 
-// Declare registers the fence's configuration section (the judge knobs;
-// 4zdesign/19 已决 15). The section's struct and validation are fenceconfig's —
-// the shell's settings writer shares them through the engine module.
-func Declare(resources *resource.Registry) error {
-	_, err := resource.Add[cfg.Section](resources, cfg.Section{
+// Section is the fence section's declaration (the judge knobs; 4zdesign/19
+// 已决 15). Declare registers it for the node's registry; the Hub's shared
+// codec registers the same value so the judge's mode rides the distributed
+// configuration (the guardrail mode live switch). The section's struct and
+// validation are fenceconfig's — the shell's settings writer shares them
+// through the engine module.
+func Section() cfg.Section {
+	return cfg.Section{
 		Key:      fenceconfig.ConfigKey,
 		New:      func() any { return &fenceconfig.Config{} },
 		Secrets:  []string{"llm.api_key"},
 		Validate: func(v any) error { return v.(*fenceconfig.Config).Validate() },
-	})
+	}
+}
+
+// Declare registers the fence's configuration section (the judge knobs;
+// 4zdesign/19 已决 15). The section's struct and validation are fenceconfig's —
+// the shell's settings writer shares them through the engine module.
+func Declare(resources *resource.Registry) error {
+	_, err := resource.Add[cfg.Section](resources, Section())
 	return err
 }
 

@@ -24,6 +24,7 @@ import (
 	"github.com/chainreactors/cyber/core/proc"
 	coretool "github.com/chainreactors/cyber/core/tool"
 	evidenceext "github.com/chainreactors/cyber/exts/4zevidence"
+	fenceext "github.com/chainreactors/cyber/exts/4zfence"
 	zsession "github.com/chainreactors/cyber/exts/4zsession"
 	guardrailext "github.com/chainreactors/cyber/exts/guardrail"
 	inboxext "github.com/chainreactors/cyber/exts/inbox"
@@ -59,6 +60,7 @@ type config struct {
 type cyberScanProfile struct {
 	router             *inboxext.Router
 	guardrail          *guardrailext.Runtime
+	fence              *fenceext.Extension
 	extensions         *extension.Set
 	providers          *provider.State
 	providerController provider.Controller
@@ -125,6 +127,7 @@ func buildCyberScanProfile(config config) (*cyberScanProfile, error) {
 	// Screening is selected explicitly and independently of acceleration.
 	guardrailValue := *guardrailConfig
 	judge := Fence(resolved, guardrailValue)
+	p.fence = judge.Fence
 	proxyExtension := judge.Proxy(proxyext.Config{
 		WorkDir: workDir, Proxy: config.Base.Scanner.Resources.Proxy,
 		Capture: capture, Storage: config.Base.TrafficStorage,
@@ -477,9 +480,17 @@ func (p *cyberScanProfile) Active() bool {
 }
 
 // SetGuardrailMode preserves all running sessions and pending invocations.
+// The live switch reaches both halves a composition judges with: the fence's
+// judge first (the sole admission judge — this is what changes behavior), then
+// the guardrail runtime whose approval lifecycle the safe-mode holds ride.
 func (p *cyberScanProfile) SetGuardrailMode(mode string) error {
 	if !p.Active() || p.guardrail == nil {
 		return fmt.Errorf("guardrail runtime is unavailable")
+	}
+	if p.fence != nil {
+		if err := p.fence.SetMode(mode); err != nil {
+			return err
+		}
 	}
 	return p.guardrail.SetMode(guardrailext.Mode(mode))
 }

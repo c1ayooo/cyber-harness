@@ -47,7 +47,7 @@ func (c Config) timeout() (time.Duration, error) {
 }
 
 func Declare(resources *resource.Registry) error {
-	_, err := resource.Add[cfg.Section](resources, cfg.Section{Key: ConfigKey, New: func() any { return &Config{Rules: (Rules{}).defaults(), Mode: ModeAuto, ReviewTimeout: "5m"} }, Validate: func(v any) error { _, err := v.(*Config).timeout(); return err }})
+	_, err := resource.Add[cfg.Section](resources, Section())
 	return err
 }
 

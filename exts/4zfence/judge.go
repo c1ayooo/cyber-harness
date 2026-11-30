@@ -30,12 +30,37 @@ import (
 )
 
 // judgeOptions are the fence section's admission settings. They are installed
-// before the extension admits anything and read-only afterwards.
+// before the extension admits anything; the mode alone is reinstalled at
+// runtime by the live switch (SetMode), the rest stay read-only.
 type judgeOptions struct {
 	mode          string
 	scope         map[string]struct{}
 	allowPrefixes []string
 	shadow        bool
+}
+
+// judgeOptionsNow snapshots the knobs one admission reads. SetMode writes the
+// mode from the control plane's live switch, so a read that copied the struct
+// while the switch wrote it could run one call on a torn judgment.
+func (e *Extension) judgeOptionsNow() judgeOptions {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.options
+}
+
+// SetMode reinstalls the judge's interaction mode at runtime: auto enforces
+// verdicts, safe holds every risky judgment on the approval lifecycle. Only
+// the mode is hot — scope, prefixes and shadow stay load-time-fixed. Future
+// invocations see the new mode at once; reviews already held keep their
+// lifecycle (the approval queue's own switch never releases them).
+func (e *Extension) SetMode(mode string) error {
+	if mode != string(guardrailext.ModeSafe) && mode != string(guardrailext.ModeAuto) {
+		return fmt.Errorf("invalid fence mode %q", mode)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.options.mode = mode
+	return nil
 }
 
 func newJudgeOptions(cfg fenceconfig.Config) judgeOptions {

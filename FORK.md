@@ -141,6 +141,12 @@ are registered without a budget (已决 24). Figures are added lines against
   - manifests: `cmd/audit/go.mod`, `cmd/audit/go.sum`, `go.mod`, `go.sum`
 - **build convergence (4zdesign/19 §7, P4)** — the engine/scan targets the shell forwards to, make resources, make check-fork
   - manifests: `Makefile`
+- **the guardrail mode live switch reaches the 4z judge (2026-11-30, 4zrcin 28 号工单 07)** — upstream's UpdateConfig mode-only path flips only the guardrail runtime, which the 4z assembly keeps as the approval queue; the fence judge's mode was load-time-fixed and the Hub's shared codec refused the guardrail/fence sections outright, so a pushed mode never reached a node. Three pieces, all in fork-owned files or registered hooks: the shared codec declares the two sections (the node file's judge knobs follow the distributed document — the one documented exception to "product sections stay node-only"); the fence extension carries `SetMode`, the one hot admission knob (mode only; scope/prefixes/shadow stay load-time-fixed), which the scan profile's `SetGuardrailMode` flips alongside the runtime; the composition seeds the judge's mode from the guardrail section when the fence section names none, so a switched mode survives the next profile build. Upstream files touched:
+  - hooks: `pkg/web/host/config_store.go` (4), `exts/guardrail/extension.go` (1)
+  - fork-added files in upstream packages: `pkg/web/host/product_sections.go` (the section list), `exts/guardrail/section.go` (the declaration, shared with Declare)
+  - tests and docs: `pkg/web/host/product_sections_test.go`, `exts/4zfence/judge_mode_test.go`, `pkg/assembly/fence_mode_test.go`
+  - Tests: `go test ./pkg/web/host ./exts/4zfence ./pkg/assembly -count=1`; `make check-fork STRICT=1`
+  - Rollback: drop the productSections hook, the SetMode path and the judgeMode seed; the pushed sections are refused again and the judge reverts to load-time mode.
 
 `scripts/check-fork.sh` itself lives in a directory upstream ignores
 (`.gitignore` has `/scripts/`), so it is tracked by force-add and updated with

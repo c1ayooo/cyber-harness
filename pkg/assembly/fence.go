@@ -23,6 +23,18 @@ type Judge struct {
 	needsJEV      bool
 }
 
+// judgeMode resolves the judge's interaction mode: the fence section's own
+// mode wins (the more specific spelling an operator hand-wrote), and the
+// guardrail section's mode seeds the default — it is the field the control
+// plane's live switch writes, so a switched mode survives the next profile
+// build instead of silently reverting.
+func judgeMode(fence fenceconfig.Config, guardrail guardrailext.Config) string {
+	if fence.Mode != "" {
+		return fence.Mode
+	}
+	return string(guardrail.Mode)
+}
+
 // Fence reads the judge off the resolved configuration: the fence section
 // carries the judge knobs (4zdesign/19 已决 15), and its provider overrides the
 // guardrail section's when it names a judge — so a deployment that filled only
@@ -37,6 +49,7 @@ func Fence(resolved *cfg.Resolved, guardrail guardrailext.Config) Judge {
 		}
 		provider = fence.Provider
 	}
+	fence.Mode = judgeMode(fence, guardrail)
 	judge := Policy(fence, guardrail.Rules)
 	judge.needsJEV = provider == "jev" || provider == "hybrid"
 	return judge

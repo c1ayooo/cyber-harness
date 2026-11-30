@@ -142,7 +142,7 @@ func (e *Extension) admit(ctx context.Context, ev toolhooks.CallEvent) (toolhook
 	// The policy judge (4zdesign/19 E3-3) runs last: a red line denies, and a
 	// review row has already met the judge by way of reviewRow, before the
 	// plain policy stage sees the invocation.
-	return e.judge(ctx, ev, e.options)
+	return e.judge(ctx, ev, e.judgeOptionsNow())
 }
 
 // builtinRow enforces one built-in hit: a deny row refuses with the
@@ -168,7 +168,8 @@ func (e *Extension) builtinRow(ctx context.Context, ev toolhooks.CallEvent, row 
 // literals as plain text — without the target= token — so a cleared call
 // queues no asset.
 func (e *Extension) judgeClearsDefaultMiss(ctx context.Context, ev toolhooks.CallEvent, reason string) bool {
-	if e.policy == nil || e.options.shadow || !e.options.inScope(ev.Call.GetName()) {
+	options := e.judgeOptionsNow()
+	if e.policy == nil || options.shadow || !options.inScope(ev.Call.GetName()) {
 		return false
 	}
 	verdict := e.judgeRow(ctx, ev, reason)
@@ -195,9 +196,10 @@ func (e *Extension) reviewRow(ctx context.Context, ev toolhooks.CallEvent, reaso
 	if rt == nil {
 		return denied(reason + "（fence admission is not bound to a guardrail runtime）"), nil
 	}
-	if e.policy != nil && e.options.inScope(ev.Call.GetName()) {
+	options := e.judgeOptionsNow()
+	if e.policy != nil && options.inScope(ev.Call.GetName()) {
 		verdict := e.judgeRow(ctx, ev, reason)
-		if e.options.shadow {
+		if options.shadow {
 			// Shadow judges and records but never enforces a red line: the
 			// trial verdict is only the record, the row's own hold below
 			// decides.
