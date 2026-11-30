@@ -40,9 +40,10 @@ Before installing anything, run `arsenal list` to see what's available and what'
 arsenal list
 ```
 
-Output shows `*` and version for installed tools:
+Output shows `#` for a tool restored from the application's embedded bundle and `*` for
+a runtime install, with the version:
 ```
-* v2.14.1  gogo               [chainreactors     ] Host, port, service and banner discovery
+# v2.14.1  gogo               [chainreactors     ] Host, port, service and banner discovery
 * v1.2.3   dnsx               [projectdiscovery  ] Fast DNS toolkit
            nuclei             [projectdiscovery  ] Fast vulnerability scanner with 9000+ templates
            httpx              [projectdiscovery  ] Fast HTTP toolkit with tech detection

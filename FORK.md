@@ -1561,6 +1561,34 @@ an upstream change on the new path.
     the reason where GitHub is unusable, downloads where it is not).
     Rollback: restore the previous test file.
 
+57. **The node carries an operator-selected tool bundle** (2026-12-01, 4zrcin 28 #11)
+    `pkg/assembly` already embeds a bundle selected by `bundle.yaml`, but the
+    `scan` target the shell forwards to ignored `ARSENAL_EMBED`, so an embedded
+    node was only reachable through `make standard`. `scan` now runs the same
+    `embed-arsenal` prerequisite and adds the `arsenal_embed` tag, and the
+    output suffix follows the Go target so a Windows cross build writes
+    `cyber-scan.exe`. A fork-owned `pkg/assembly/toolkit_manifest.go` validates
+    an operator manifest against the engine catalog before anything is
+    downloaded (unknown names, empty selections, and tools without an artifact
+    for the target fail with names); the shell's build calls it before the
+    engine's embed step.
+    `arsenal list` marks a binary restored from the bundle with `#` instead of
+    `*`, reading the provenance the manager already records in its install
+    manifest; a missing or unreadable manifest keeps the plain marker. The
+    `.gitignore` learns the `pkg/assembly` asset paths the P6 move left behind.
+    - hooks: `tools/arsenal/arsenal_tool.go` (3)
+    - manifests: `Makefile`, `.gitignore`
+    - fork-added files: `tools/arsenal/source.go`,
+      `pkg/assembly/toolkit_manifest.go`, `pkg/assembly/embedded_tools_test.go`
+    - tests and docs: `tools/arsenal/source_test.go`,
+      `pkg/assembly/toolkit_manifest_test.go`, `docs/arsenal-bundles.md`,
+      `exts/skills/assets/runtime/arsenal.md`
+    - Tests: `go test ./tools/arsenal ./pkg/assembly -count=1`;
+      embedded offline: `go test -tags arsenal_embed ./pkg/assembly -run
+      TestEmbeddedToolsRunOffline`; `make check-fork STRICT=1`
+    - Rollback: drop the scan prerequisite/tag, the toolkit manifest file and
+      the source marker; `arsenal list` returns to `*` for every installed tool.
+
 ## Superseded patches
 
 These commits were on `tianwu/fixes` and are intentionally **not** carried after

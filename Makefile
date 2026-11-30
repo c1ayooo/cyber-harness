@@ -22,11 +22,14 @@ else
 WINDOWS :=
 endif
 
+# The output suffix follows the Go target, not the host: a cross build for
+# windows/amd64 writes .exe even when make itself runs on Linux. The NPM
+# selection below stays host-based.
+TARGET_OS := $(shell $(GO) env GOOS)
+EXE := $(if $(filter windows,$(TARGET_OS)),.exe,)
 ifeq ($(WINDOWS),1)
-EXE := .exe
 NPM ?= npm.cmd
 else
-EXE :=
 NPM ?= npm
 endif
 
@@ -265,8 +268,8 @@ engine:
 	$(GO) build -tags "$(TAGS)" -o "$(BIN_DIR)/cyber-harness$(EXE)" ./cmd/cyber-harness
 	@echo "Built harness edition: $(BIN_DIR)/cyber-harness$(EXE)"
 
-scan:
-	$(GO) build -tags "$(filter-out full,$(TAGS))" -o "$(BIN_DIR)/cyber-scan$(EXE)" ./cmd/cyber-scan
+scan: $(EMBED_PREREQ) prepare
+	$(GO) build -tags "$(filter-out full,$(TAGS))$(if $(filter 1,$(ARSENAL_EMBED)), arsenal_embed,)" -o "$(BIN_DIR)/cyber-scan$(EXE)" ./cmd/cyber-scan
 	@echo "Built scan edition: $(BIN_DIR)/cyber-scan$(EXE)"
 
 clean:
