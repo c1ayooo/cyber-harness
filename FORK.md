@@ -262,6 +262,30 @@ file whose directory is excluded; it is removed, and `.gitignore` is upstream ag
     (restore the load-time `mode == "off"` early return); the jev section is
     refused again by the shared codec, switch-only pushes rebuild the
     profile, and the extension reverts to load-time-fixed switches.
+- **the JEV projection budget is a deployment setting (2026-11-30, 4zrcin ticket 34-16)** —
+  JEV judges one private evidence projection of the interaction: a synthetic
+  system message carrying the deployment's system prompt plus the turn's
+  messages. System and unnamed-user messages are constraints that are never
+  evicted, and the budget was a fixed `32<<10`. A platform whose dispatch
+  brief alone pushes the constraint floor past 32 KiB (4zrcin's: system prompt
+  21,731 B + brief 12,209 B → 35,992 B projection) therefore had `beforeModel`
+  return silently on every turn and the learning gate skip with the same
+  reason — the takeover switch was wired to a gate that could never open.
+  One knob, `jev.projection_bytes`, carries the budget through the existing
+  `jev` section: the entry gate, the in-takeover re-projections, the
+  evidence-cache bound and the learning gate read the same value, so a turn
+  admitted under the budget is never re-projected under another. The default
+  stays upstream's 32 KiB; the ceiling is the JEV provider's own 64 KiB
+  request limit, refused at load instead of failing on every turn. The logic
+  lives in the fork-owned new file `exts/jev/projection.go`; the section
+  field, default and validation are hooks in `exts/jev/config.go`.
+  - hooks: `exts/jev/config.go` (7), `exts/jev/execute.go` (4), `exts/jev/declare.go` (3), `exts/jev/library_command.go` (3)
+  - fork-added files in upstream packages: `exts/jev/projection.go` (the budget constants and the one accessor)
+  - tests and docs: `exts/jev/projection_test.go`, `docs/jev.md`, `docs/configuration.md`
+  - Tests: `go test ./exts/jev -count=1`; `make check-fork STRICT=1`
+  - Rollback: drop the field/default/validation, the accessor and the six
+    call-site reads (restore the `32<<10` literals); the budget is fixed again
+    and a task book at or above 32 KiB disengages JEV silently as before.
 
 ### Upstream files moved into fork-owned packages
 
