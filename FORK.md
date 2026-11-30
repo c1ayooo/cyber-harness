@@ -93,6 +93,8 @@ are registered without a budget (已决 24). Figures are added lines against
   - tests and docs: `tools/curl/client_test.go`
 - **#54 the OrderLab tests run where `python` is `python3`**
   - tests and docs: `cmd/harness/orderlab_test.go`
+- **#55 the interop fixture test skips without the frontend package**
+  - tests and docs: `aop/wire_test.go`
 - **#15–#18 control-plane goal, recap off, external MCP, pluggable judges** — composition root
   - moved to `pkg/assembly` (4zdesign/19 P6): `cmd/cyber-scan/config.go`, `cmd/cyber-scan/profile.go`
   - tests and docs: `docs/configuration.md`, `docs/user/tools.md`
@@ -1477,6 +1479,20 @@ an upstream change on the new path.
     for the error text (the merged output failed the parse on the first run
     against a cold module cache). No executable changes.
     Tests: `go test ./cmd/harness -run 'TestUserOrderLabFixtureContract|TestUserIOALongTaskRuntimeSmoke' -count=1`.
+    Rollback: restore the previous test file.
+
+55. **The interop fixture test skips without the frontend package** (2026-11-30)
+    `aop/wire_test.go` (the `aop` module; run it as `cd aop && go test ./...`,
+    the root module's `go test ./...` does not reach it).
+    `TestInteropFixtureMatchesProtoBinaryAndProtoJSON` compares the Go wire
+    forms with `web/frontend/cyber-ui/packages/aop/fixtures/interop.json`.
+    That fixture is the frontend package's own output, and the package is not
+    part of this repository (no tracked file under it, none in history), so on
+    a clean clone the test failed with "no such file or directory" — on the
+    baseline and on the mainline alike — and took the module's result red with
+    it. An absent fixture is now a skip that names where it comes from; any
+    other read error stays fatal. No executable changes.
+    Tests: `cd aop && go test ./...`.
     Rollback: restore the previous test file.
 
 ## Superseded patches
