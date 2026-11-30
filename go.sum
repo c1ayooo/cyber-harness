@@ -194,8 +194,8 @@ github.com/buger/jsonparser v1.1.2/go.mod h1:6RYKKt7H4d4+iWqouImQ9R2FZql3VbhNgx2
 github.com/bwesterb/go-ristretto v1.2.0/go.mod h1:fUIoIZaG73pV5biE2Blr2xEzDoMj7NFEuV9ekS419A0=
 github.com/c1ayooo/4zgears v0.3.4-0.20261128085002-6d95d1bd74c1 h1:uQ9jpt5QD2Dqp6KSKNwfJwN77t9Xw8IARDhIE87mgyk=
 github.com/c1ayooo/4zgears v0.3.4-0.20261128085002-6d95d1bd74c1/go.mod h1:SkcTgyo+bDEV44sLBX2+1G0UfmDdJaRCkqnyc5rEdmo=
-github.com/c1ayooo/4zgears/gogo v0.0.0-20261130182743-36822c210365 h1:q4kGrCgmJ1xgtyaPxd84BaR0V7BRC8Ik77+k06UBTE0=
-github.com/c1ayooo/4zgears/gogo v0.0.0-20261130182743-36822c210365/go.mod h1:2s9c3JVh33o+RLK/ATVoHPtLsln7oq3EZRCu6IIwFok=
+github.com/c1ayooo/4zgears/gogo v0.0.0-20261130204907-77a704118609 h1:Jac/7CvYeMCl87yV5FIgDCiPSyx6U77AeU1M8O7HWCI=
+github.com/c1ayooo/4zgears/gogo v0.0.0-20261130204907-77a704118609/go.mod h1:2s9c3JVh33o+RLK/ATVoHPtLsln7oq3EZRCu6IIwFok=
 github.com/c1ayooo/4zgears/spray v0.0.0-20260708104745-dcad8620f5e9 h1:ImUIdWNZ6fbyUpMPPbHvuiIbRW41aMHsB65+Lbkn7IA=
 github.com/c1ayooo/4zgears/spray v0.0.0-20260708104745-dcad8620f5e9/go.mod h1:rb6iY0hDiAvyPc3YuzlrcNV8vyMqWnz9SJUOi6LJbpY=
 github.com/c1ayooo/4zgears/zombie v0.0.0-20260708104745-dcad8620f5e9 h1:vyXGBjyAKxLFbp9AXAXhhOaVZuXo0V37omzzTPjHpfc=

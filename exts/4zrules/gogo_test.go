@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -67,6 +68,90 @@ func gogoFingers(t *testing.T, set *engine.Set, server *httptest.Server) ([]stri
 		}
 	}
 	return names, count
+}
+
+// pocForExploit is a POC that asks the target for one path, tagged http so
+// the gogo exploit scan selects it for every HTTP target.
+func pocForExploit(id, path string) string {
+	return "id: " + id + "\ninfo:\n  name: " + id + "\n  severity: info\n  tags: http\nhttp:\n  - method: GET\n    path:\n      - \"{{BaseURL}}" + path + "\"\n    matchers:\n      - type: status\n        status:\n          - 200\n"
+}
+
+// pocPaths is the fake target of an exploit run: it answers every request and
+// remembers the paths, so a test can tell "the scan ran and tried this POC"
+// from "the scan reported nothing".
+type pocPaths struct {
+	mu    sync.Mutex
+	paths []string
+}
+
+func (p *pocPaths) ServeHTTP(w http.ResponseWriter, request *http.Request) {
+	p.mu.Lock()
+	p.paths = append(p.paths, request.URL.Path)
+	p.mu.Unlock()
+	w.Header().Set("Content-Type", "text/html")
+	_, _ = w.Write([]byte("<html><body>gogo-exploit-target</body></html>"))
+}
+
+func (p *pocPaths) hit(path string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Contains(p.paths, path)
+}
+
+func (p *pocPaths) seen() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.paths...)
+}
+
+// gogoExploit runs one gogo exploit pass (the mode `gogo -e` and the gogo
+// stage of `scan` use) against the server and returns the result count.
+func gogoExploit(t *testing.T, set *engine.Set, server *httptest.Server) int {
+	t.Helper()
+	host, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	results, err := engine.GogoScanStream(ctx, set.Gogo, engine.GogoOptions{Target: host, Ports: port, Threads: 1, Timeout: 10, Exploit: "auto"})
+	if err != nil {
+		t.Fatalf("GogoScanStream: %v", err)
+	}
+	count := 0
+	for result := range results {
+		if result != nil {
+			count++
+		}
+	}
+	return count
+}
+
+// Drafting a POC file into the directory is the whole operator action: the
+// second file reaches the next gogo exploit run, not just the first. gogo
+// keeps its own template map and chain executor, built once when the engine
+// was created, so the brick has to hand it what the neutron engine holds now.
+func TestASecondPocFileReachesTheNextGogoExploit(t *testing.T) {
+	dir := t.TempDir()
+	// The gogo engine is built while the directory is empty, which is when a
+	// node starts: from then on only the files change.
+	set, brick, _ := started(t, dir)
+	withGogo(t, set)
+	recorder := &pocPaths{}
+	server := httptest.NewServer(recorder)
+	t.Cleanup(server.Close)
+
+	write(t, dir, "pocs/one.yaml", pocForExploit("brick-gogo-poc-one", "/brick-gogo-poc-one"))
+	check(brick)
+	if count := gogoExploit(t, set, server); count == 0 || !recorder.hit("/brick-gogo-poc-one") {
+		t.Fatalf("the exploit run after the first file reported %d results and requests %v; want /brick-gogo-poc-one", count, recorder.seen())
+	}
+
+	write(t, dir, "pocs/two.yaml", pocForExploit("brick-gogo-poc-two", "/brick-gogo-poc-two"))
+	check(brick)
+	if count := gogoExploit(t, set, server); count == 0 || !recorder.hit("/brick-gogo-poc-two") {
+		t.Fatalf("the exploit run after the second file reported %d results and requests %v; want /brick-gogo-poc-two", count, recorder.seen())
+	}
 }
 
 // Dropping a fingerprint file into the directory is the whole operator
