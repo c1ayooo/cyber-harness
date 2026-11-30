@@ -87,6 +87,16 @@ are registered without a budget (已决 24). Figures are added lines against
   - tests and docs: `agent/session/prompt_test.go`
 - **#14 isolate configuration-precedence tests**
   - tests and docs: `pkg/config/loader_test.go`
+- **#52 isolate the remaining config tests**
+  - tests and docs: `pkg/config/loader_test.go`, `cmd/agent/main_test.go`
+- **#53 the scratch-directory tests hold on every platform**
+  - tests and docs: `tools/curl/client_test.go`
+- **#54 the OrderLab tests run where `python` is `python3`**
+  - tests and docs: `cmd/harness/orderlab_test.go`
+- **#55 the interop fixture test skips without the frontend package**
+  - tests and docs: `aop/wire_test.go`
+- **#56 the arsenal install suite skips when GitHub is not usable**
+  - tests and docs: `tools/arsenal/arsenal_tool_test.go`
 - **#15–#18 control-plane goal, recap off, external MCP, pluggable judges** — composition root
   - moved to `pkg/assembly` (4zdesign/19 P6): `cmd/cyber-scan/config.go`, `cmd/cyber-scan/profile.go`
   - tests and docs: `docs/configuration.md`, `docs/user/tools.md`
@@ -1345,6 +1355,16 @@ an upstream change on the new path.
     must forward through `LeaseAuth`; red on the bare-username form (the
     userinfo-shape assertion fires first; with it relaxed the probe fails at
     the gate with `proxy CONNECT failed: 407`).
+    Second follow-up (2026-11-30, the urllib half): an empty password is not
+    "the one credential form every client transmits" — Python's stdlib urllib
+    guards the header with `if user and password`, so every urllib call a
+    model's script made through the agent's shell still got 407 (found by
+    `cmd/harness`'s OrderLab smoke test once its `python` lookup was fixed,
+    #54). `egressURL` now issues the token with a fixed non-empty filler
+    (`tools/proxy/lease_credential.go`, fork-owned): not a secret, stripped
+    before forwarding, and the gate still reads the username only. The shape
+    assertion in `egress_lease_test.go` requires both halves non-empty; the
+    OrderLab smoke test is the urllib proof end to end.
     Rollback: revert — unauthenticated local callers forward unjudged again.
 
 47. **`feat(fence): the project command fence judges commands on targets and
@@ -1465,6 +1485,82 @@ an upstream change on the new path.
     variadic parameter, the call-site argument and the payload file; Loot
     events return to `verification_status` only.
 
+52. **Isolate the remaining config tests from the operator's home** (2026-11-30)
+    `pkg/config/loader_test.go`, `cmd/agent/main_test.go`.
+    #14 isolated the precedence tests, but two tests added since reach the
+    chain's last layer through the real home: `TestFullPriorityChain` built
+    its `Option` without a `Context`, and the agent's one-shot test parsed
+    options from the real environment. On a machine whose operator
+    `~/.cyber/cyber.yaml` carries product keys, both failed with "unknown
+    configuration field guardrail". The priority chain now runs from
+    `isolatedContext`; the one-shot runs with `HOME`/`USERPROFILE` pointed at
+    an empty directory. No executable changes.
+    Tests: `go test ./pkg/config ./cmd/agent -count=1`.
+    Rollback: restore the two test files.
+
+53. **The scratch-directory tests hold on every platform** (2026-11-30)
+    `tools/curl/client_test.go`.
+    b5a7c19d (#3) made curl create a missing parent directory before writing
+    an output file or a cookie jar, and proved it with `-o /tmp/f.json`
+    resolved under the working directory. That expectation is true only on
+    Windows, where a POSIX path is rooted but not absolute. On Linux the
+    argument is the machine's real `/tmp`: the tests failed there and left
+    `/tmp/f.json` and `/tmp/jar.txt` behind on every run, while the behavior
+    they were written for was intact (`createFile` and `writeCookieJar` both
+    run `MkdirAll`). The tests now cover a relative path and an absolute path
+    on every platform, and keep the POSIX-rooted case as a Windows-only
+    subtest. No executable changes.
+    Tests: `go test ./tools/curl -count=1`.
+    Rollback: restore the previous test file.
+
+54. **The OrderLab tests run where `python` is `python3`** (2026-11-30)
+    `cmd/harness/orderlab_test.go`.
+    The harness tests start the OrderLab fixture with a literal `python` and
+    send `python dev.py status` through the agent's command channel, so a
+    machine exposing only `python3` fails both tests before any assertion
+    runs. The lab now resolves the interpreter once (`python3`, then
+    `python`; neither skips the lab with the reason), starts `dev.py` with
+    that path and names it in the command sent through the agent. Two more
+    machine dependencies surfaced once it started: the fixture builds its own
+    go.mod, so the lab forwards `GOPROXY`/`GOSUMDB` beside the cache paths
+    (the isolated environment otherwise falls back to proxy.golang.org
+    whatever the machine's proxy is); and `dev.py`'s single JSON answer is
+    read from stdout, with the Go build's "downloading" lines on stderr kept
+    for the error text (the merged output failed the parse on the first run
+    against a cold module cache). No executable changes.
+    Tests: `go test ./cmd/harness -run 'TestUserOrderLabFixtureContract|TestUserIOALongTaskRuntimeSmoke' -count=1`.
+    Rollback: restore the previous test file.
+
+55. **The interop fixture test skips without the frontend package** (2026-11-30)
+    `aop/wire_test.go` (the `aop` module; run it as `cd aop && go test ./...`,
+    the root module's `go test ./...` does not reach it).
+    `TestInteropFixtureMatchesProtoBinaryAndProtoJSON` compares the Go wire
+    forms with `web/frontend/cyber-ui/packages/aop/fixtures/interop.json`.
+    That fixture is the frontend package's own output, and the package is not
+    part of this repository (no tracked file under it, none in history), so on
+    a clean clone the test failed with "no such file or directory" — on the
+    baseline and on the mainline alike — and took the module's result red with
+    it. An absent fixture is now a skip that names where it comes from; any
+    other read error stays fatal. No executable changes.
+    Tests: `cd aop && go test ./...`.
+    Rollback: restore the previous test file.
+
+56. **The arsenal install suite skips when GitHub is not usable** (2026-11-30)
+    `tools/arsenal/arsenal_tool_test.go`.
+    The `TestE2E_*` install tests download release archives from GitHub over
+    HTTPS. On a network where that path is not usable each one waited out its
+    15–75 s client timeout — or the test deadline on a path that accepts the
+    TCP connection and then stalls — and failed on the network, not on the
+    code, three minutes per full run. `skipNetwork` now probes once per test
+    binary with a real HTTPS round trip (HEAD `https://github.com/` within
+    five seconds; a TCP connect is not enough, see above) and skips with the
+    probe's error. The guard that needs no network (`TestE2E_InfoShowsDocsHint`)
+    keeps running through `skipE2E`. `-short` and the linux/amd64 rule are
+    unchanged. No executable changes.
+    Tests: `go test ./tools/arsenal -run TestE2E_ -count=1 -v` (skips with
+    the reason where GitHub is unusable, downloads where it is not).
+    Rollback: restore the previous test file.
+
 ## Superseded patches
 
 These commits were on `tianwu/fixes` and are intentionally **not** carried after
@@ -1491,25 +1587,22 @@ configuration checks, the focused suites are:
 go test ./agent/provider ./pkg/config
 ```
 
-A full `go test ./...` also shows failures that predate the current work
-and depend on the machine, not on the code:
+A full `go test ./...` has no known failing test on a clean clone
+(2026-11-30, #52–#56). What a machine lacks now skips with its reason instead
+of failing:
 
-- `cmd/harness`: `TestUserOrderLabFixtureContract` and
-  `TestUserIOALongTaskRuntimeSmoke` shell out to `python`; a machine with
-  only `python3` fails both.
-- `tools/arsenal`: the `TestE2E_*` suite downloads tools from GitHub
-  releases and fails without that network path.
-- `tools/curl`: `TestOutputToMissingScratchDirectory` and
-  `TestCookieJarToMissingScratchDirectory` fail on Linux since b5a7c19d —
-  the absolute `/tmp` output path is written where it says instead of the
-  session scratch directory. Open.
-- `pkg/config` and `cmd/agent`: on a machine whose operator `~/.cyber/cyber.yaml`
-  carries the fork's `guardrail`/`fence` keys, the upstream-schema reads in
-  `TestFullPriorityChain` and `TestAgentOneShotRunsAgainstOpenAICompatibleGateway`
-  fail with "unknown configuration field guardrail" (2026-11-29, verified
-  identical on a pristine `tianwu/fixes` worktree — machine state, not a code
-  regression). The scan assembly declares those keys; the standalone agent and
-  the config-loader tests read the same file with the upstream schema.
+- `tools/arsenal`: the `TestE2E_*` install suite skips when
+  `https://github.com/` does not answer a HEAD within five seconds (#56);
+  `-short` skips it as before.
+- `cmd/harness`: the OrderLab fixture skips without a Python interpreter
+  (`python3` or `python`, #54); its build follows the machine's `GOPROXY`.
+- `aop`: the interop test skips without the `web/frontend/cyber-ui` checkout
+  (#55). Run that module as `cd aop && go test ./...`; the root module's
+  `go test ./...` does not reach it.
+
+Still an observation, not a registered failure: under a fully loaded machine
+`exts/inbox`'s `TestActiveBacklogLargerThanMailbox` can exceed its deadline;
+it passes alone and with its package.
 
 ## Build and deploy
 

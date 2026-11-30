@@ -164,9 +164,10 @@ func egressURL(base, token string) string {
 	if err != nil {
 		return base
 	}
-	// Explicit empty password, not a bare username: only the password form is
-	// transmitted by every client (see egress_lease_test.go); the gate reads
-	// the username only.
-	u.User = url.UserPassword(token, "")
+	// A complete user:password pair, not a bare username: proxyclient and
+	// Python's urllib transmit Proxy-Authorization only for it (see
+	// egress_lease_test.go and lease_credential.go); the gate reads the
+	// username only.
+	u.User = url.UserPassword(token, leasePassword)
 	return u.String()
 }

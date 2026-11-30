@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -251,7 +253,9 @@ func TestUsageOnNoArgs(t *testing.T) {
 
 // --- E2E tests (real network) ---
 
-func skipNetwork(t *testing.T) {
+// skipE2E keeps the end-to-end group out of short runs and off platforms the
+// release archives are not built for.
+func skipE2E(t *testing.T) {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("skip network test in short mode")
@@ -260,6 +264,37 @@ func skipNetwork(t *testing.T) {
 		t.Skip("e2e only on linux/amd64")
 	}
 }
+
+// skipNetwork is skipE2E plus the one dependency the download tests have: the
+// suite installs release archives from GitHub over HTTPS. When that path is
+// not usable, every such test used to wait out its 15–75 s client timeout or
+// the test deadline and then fail on the network, not on the code. A skip
+// that carries the probe's error says the same thing in five seconds; the
+// tests that download nothing (info hints) keep running through skipE2E.
+func skipNetwork(t *testing.T) {
+	t.Helper()
+	skipE2E(t)
+	if err := githubReachable(); err != nil {
+		t.Skipf("github.com is not usable from here, the install suite cannot download: %v", err)
+	}
+}
+
+// githubReachable answers one HTTPS round trip, not a TCP connect: on a path
+// that accepts the connection and then stalls, a dial succeeds while every
+// download hangs. Probed once per test binary.
+var githubReachable = sync.OnceValue(func() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodHead, "https://github.com/", nil)
+	if err != nil {
+		return err
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return err
+	}
+	return response.Body.Close()
+})
 
 func TestE2E_InstallCR(t *testing.T) {
 	skipNetwork(t)
@@ -317,7 +352,7 @@ func TestE2E_InstallPDShowsHintDocs(t *testing.T) {
 }
 
 func TestE2E_InfoShowsDocsHint(t *testing.T) {
-	skipNetwork(t)
+	skipE2E(t)
 	cmd := newTestCmd(t)
 
 	out := run(t, cmd, "info", "nuclei")

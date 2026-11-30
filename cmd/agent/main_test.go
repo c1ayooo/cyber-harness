@@ -98,6 +98,13 @@ func TestAgentOneShotRunsAgainstOpenAICompatibleGateway(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				var stdout, stderr strings.Builder
 				dir := t.TempDir()
+				// The option loader falls back to ~/.cyber/cyber.yaml. Pointed
+				// at the real home it overlays the operator's file and fails
+				// wherever that file declares a section the agent's registry
+				// does not, so the one-shot runs from an empty home.
+				home := t.TempDir()
+				t.Setenv("HOME", home)
+				t.Setenv("USERPROFILE", home)
 				args := []string{"--provider", "openai", "--base-url", server.URL, "--api-key", "test", "--model", "fixture",
 					"--prompt", "hello", "--workdir", dir, "--timeout", "10", "--quiet", "--no-color", "-o", format}
 				path := filepath.Join(dir, "result.out")

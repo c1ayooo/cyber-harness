@@ -345,8 +345,11 @@ func TestInitDefaultConfig(t *testing.T) {
 }
 
 func TestFullPriorityChain(t *testing.T) {
-	dir := t.TempDir()
-	writeTestConfig(t, dir, `
+	// The chain ends at the user file. Without an isolated home it overlays
+	// the operator's real ~/.cyber/cyber.yaml and fails wherever that file
+	// declares a section this package's registry does not (#14).
+	c := isolatedContext(t)
+	writeTestConfig(t, c.Directory, `
 llm:
   provider: config-provider
   model: config-model
@@ -355,9 +358,7 @@ llm:
 
 	t.Cleanup(SetProviderDefaults(LLMOptions{Provider: "build-provider", BaseURL: DefaultBaseURL, APIKey: DefaultAPIKey, Model: "build-model"}))
 
-	t.Chdir(dir)
-
-	option := Option{}
+	option := Option{Context: c}
 	option.Provider = "cli-provider"
 
 	if _, err := LoadAndApplyConfig(&option); err != nil {

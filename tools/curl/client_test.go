@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -314,40 +315,103 @@ func TestOutputToFile(t *testing.T) {
 	}
 }
 
-// A POSIX absolute path is not absolute on Windows: /tmp/x lands under the
-// working directory. The case directory does not always have that scratch
-// subdirectory, so writing must create it instead of failing the whole command
-// (observed on 2026-11-20: curl -o /tmp/f.json -> curl: (23)).
+// Writing an output file must create a missing parent directory instead of
+// failing the whole command (observed on 2026-11-20: curl -o /tmp/f.json ->
+// curl: (23)). A relative path lands under the working directory and an
+// absolute one is written where it says, on every platform. Only on Windows
+// is a POSIX path such as /tmp/f.json rooted but not absolute, so only there
+// does it land under the working directory: that is the third case. Off
+// Windows the same argument names the machine's real /tmp, which a test must
+// not write.
 func TestOutputToMissingScratchDirectory(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("scratch")) }))
 	defer srv.Close()
 
-	dir := t.TempDir()
-	if _, err := os.Stat(filepath.Join(dir, "tmp")); !os.IsNotExist(err) {
-		t.Fatalf("fixture precondition: scratch dir already exists")
-	}
-	if _, _, err := run(t, []string{"-o", "/tmp/f.json", srv.URL}, "", dir); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "tmp", "f.json"))
-	if err != nil || string(data) != "scratch" {
-		t.Fatalf("scratch content = %q err %v", data, err)
-	}
+	t.Run("relative", func(t *testing.T) {
+		dir := t.TempDir()
+		if _, err := os.Stat(filepath.Join(dir, "tmp")); !os.IsNotExist(err) {
+			t.Fatalf("fixture precondition: scratch dir already exists")
+		}
+		if _, _, err := run(t, []string{"-o", "tmp/f.json", srv.URL}, "", dir); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "tmp", "f.json"))
+		if err != nil || string(data) != "scratch" {
+			t.Fatalf("scratch content = %q err %v", data, err)
+		}
+	})
+
+	t.Run("absolute", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "scratch", "nested", "f.json")
+		if _, _, err := run(t, []string{"-o", path, srv.URL}, "", dir); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != "scratch" {
+			t.Fatalf("absolute content = %q err %v", data, err)
+		}
+	})
+
+	t.Run("posix-rooted", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			t.Skip("/tmp/f.json is absolute off Windows and is written where it says")
+		}
+		dir := t.TempDir()
+		if _, err := os.Stat(filepath.Join(dir, "tmp")); !os.IsNotExist(err) {
+			t.Fatalf("fixture precondition: scratch dir already exists")
+		}
+		if _, _, err := run(t, []string{"-o", "/tmp/f.json", srv.URL}, "", dir); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "tmp", "f.json"))
+		if err != nil || string(data) != "scratch" {
+			t.Fatalf("scratch content = %q err %v", data, err)
+		}
+	})
 }
 
+// The cookie jar takes the same three paths as the output file; see
+// TestOutputToMissingScratchDirectory for why.
 func TestCookieJarToMissingScratchDirectory(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: "srv", Value: "1"})
 	}))
 	defer srv.Close()
 
-	dir := t.TempDir()
-	if _, _, err := run(t, []string{"-c", "/tmp/jar.txt", srv.URL}, "", dir); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "tmp", "jar.txt")); err != nil {
-		t.Fatalf("cookie jar not written: %v", err)
-	}
+	t.Run("relative", func(t *testing.T) {
+		dir := t.TempDir()
+		if _, _, err := run(t, []string{"-c", "tmp/jar.txt", srv.URL}, "", dir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "tmp", "jar.txt")); err != nil {
+			t.Fatalf("cookie jar not written: %v", err)
+		}
+	})
+
+	t.Run("absolute", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "scratch", "nested", "jar.txt")
+		if _, _, err := run(t, []string{"-c", path, srv.URL}, "", dir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("cookie jar not written: %v", err)
+		}
+	})
+
+	t.Run("posix-rooted", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			t.Skip("/tmp/jar.txt is absolute off Windows and is written where it says")
+		}
+		dir := t.TempDir()
+		if _, _, err := run(t, []string{"-c", "/tmp/jar.txt", srv.URL}, "", dir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "tmp", "jar.txt")); err != nil {
+			t.Fatalf("cookie jar not written: %v", err)
+		}
+	})
 }
 
 func TestCookieRoundTrip(t *testing.T) {
