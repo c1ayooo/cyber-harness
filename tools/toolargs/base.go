@@ -126,6 +126,7 @@ func (b *Base) EmitLootCtx(
 	ctx context.Context,
 	resultID, tool, kind, target, priority, description, verificationStatus string,
 	tags []string,
+	extras ...*anypb.Any,
 ) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -162,6 +163,11 @@ func (b *Base) EmitLootCtx(
 		if err := aop.SetTypedExtension(event, ref); err != nil {
 			b.Logger.Warnf("encode %s loot correlation: %s", tool, err)
 			return err
+		}
+	}
+	for _, extra := range extras {
+		if extra != nil {
+			event.Extensions = append(event.Extensions, extra)
 		}
 	}
 	b.Events.Publish(event)

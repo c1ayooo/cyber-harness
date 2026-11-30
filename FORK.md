@@ -1270,6 +1270,67 @@ an upstream change on the new path.
     shipped binary.
     Rollback: revert the doc edits; nothing behavioral.
 
+50. **`feat(scanner): the verify/sniper workers' usage reaches the run's stream`**
+    (2026-11-30, 4zrcin ticket 29 #07 engine side)
+    `exts/scanner/usage.go`, `exts/scanner/usage_test.go` — fork-owned
+    additions; the upstream hook replaces the worker closure with one call.
+    - hooks: `exts/scanner/extension.go` (1 — the inline worker closure moves
+      to the fork-added `usage.go` and the call replaces it, so the file's
+      cumulative added total drops 15 → 10; the earlier "Rule hot reload"
+      entry covers the same path)
+    Root cause: a verify/sniper task runs through `Registry.Execute` →
+    `agent.RunTask` without a Runtime session, so the subagent's own events
+    carry a random session/turn id; the Hub drops every frame it cannot
+    resolve (`forwardAOPFrame`), and the worker closure threw the result's
+    `TotalUsage` away besides. Measured on an isolated instance: the fake
+    model logged the verify request with usage, the Hub stored zero rows for
+    the subagent session, and the run journal had no usage line for it. The
+    control plane's classification (`ScanIntelOf`, by emitter) was already
+    written against the guardrail `UsageReporter` contract and stayed inert.
+    Shape: the worker seam (fork-added `scanWorker`/`reportWorkerUsage`)
+    republishes the task's total usage as one canonical usage event under the
+    calling turn's session and turn ids, with the worker name as the emitter;
+    missing usage stays missing (no event without real counters, none on a
+    failed task, none without a canonical stream). Hub behavior is unchanged:
+    unregistered subagent sessions stay out of chat history (pinned by test),
+    and an event shaped as published routes through the existing task-turn
+    registration to the run session. Shell side needs no change.
+    Tests: `go test ./exts/scanner ./pkg/web/service` (usage identity,
+    emitter, counters; missing-usage/error/nil-stream stay silent; routing by
+    caller turn; unroutable subagent frames stay dropped). End-to-end on an
+    isolated instance with a local fake model: the run journal gains
+    `kind=scan_intel_usage` rows and `GET /api/usage/breakdown` fills its
+    `scan_intel` buckets (4zrcin shell build with the classification lane).
+    Rollback: restore the inline worker closure in `extension.go` and delete
+    `usage.go`; no stored state involved.
+
+51. **`feat(scan): the sniper's research status rides the Loot event`**
+    (2026-11-30, same ticket, second engine-side gap)
+    `aop/payloads/research.go`, `aop/payloads/research_test.go`,
+    `tools/scan/research.go`, `tools/scan/research_status_test.go` — fork-owned
+    additions; the upstream hooks are the `EmitLootCtx` sidecar parameter and
+    its one call-site argument.
+    - hooks: `tools/toolargs/base.go` (6), `tools/scan/command.go` (2 — the
+      #6 flag hook plus the call-site argument)
+    Root cause: `runSniperPass` stores `research_status` in `loot.Data`, but
+    `emitLoots` forwards only `verification_status` and the upstream Loot
+    message has no field for the research outcome — the control plane
+    structurally cannot count fingerprint-intel queries and records the count
+    as unknown with a reason.
+    Shape: the fork payload `4zrcin.ResearchStatus` (JSON-in-Any, stdlib +
+    anypb like every payload) is attached to the fingerprint loot's event as
+    an extension sidecar; `EmitLootCtx` gains variadic extras appended to the
+    event's extension list (correlation ref first, extras after); a loot
+    without a research status carries none. Consumers that do not know the
+    sidecar ignore it — old control planes see byte-identical Loot rows.
+    Counting the sniper attempts on the control-plane side is a shell change,
+    tracked in the ticket report for the supervisor.
+    Tests: `go test ./aop/payloads ./tools/scan ./tools/toolargs` (round trip
+    in both namespaces, foreign/malformed sidecars refused; the fingerprint
+    loot carries status=info, the vuln loot none). Rollback: drop the
+    variadic parameter, the call-site argument and the payload file; Loot
+    events return to `verification_status` only.
+
 ## Superseded patches
 
 These commits were on `tianwu/fixes` and are intentionally **not** carried after

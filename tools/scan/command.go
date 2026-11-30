@@ -285,6 +285,7 @@ func (c *Command) emitLoots(ctx context.Context, coll *collector) (err error) {
 			loot.Description,
 			verificationStatus,
 			loot.Tags,
+			researchStatusExtension(loot),
 		))
 	}
 	return err

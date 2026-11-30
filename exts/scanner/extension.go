@@ -30,7 +30,6 @@ import (
 	"github.com/chainreactors/cyber/tools/files"
 	"github.com/chainreactors/cyber/tools/resources"
 	"github.com/chainreactors/cyber/tools/scan/engine"
-	"github.com/chainreactors/utils/parsers"
 )
 
 // Config contains only scanner inputs selected by the Profile.
@@ -194,20 +193,7 @@ func (e *Extension) Load(scope *extension.Scope) error {
 		}
 		options = append(options,
 			scan.WithVerification(e.config.Verify, func(ctx context.Context) bool { return currentConfig(ctx).Provider != nil }),
-			scan.WithWorker(func(ctx context.Context, name string, loot parsers.Loot) (string, error) {
-				config := currentConfig(ctx)
-				if config.Provider == nil {
-					return "", fmt.Errorf("scanner subagent %q requires a model provider", name)
-				}
-				result, err := executor.Execute(ctx, config, subagent.Request{Name: name, Input: subagent.Input{Payload: loot}})
-				if err != nil {
-					return "", err
-				}
-				if result == nil {
-					return "", nil
-				}
-				return result.Output, nil
-			}),
+			scan.WithWorker(scanWorker(executor, currentConfig, stream)),
 		)
 	} else {
 		options = append(options, scan.WithExecutionOnly(), scan.WithVerification(e.config.Verify, nil))
