@@ -41,7 +41,8 @@ func (h *Hub) LeaseAuth(r *http.Request) error {
 }
 
 // leaseTokenOf reads the username the client sent in Proxy-Authorization
-// (Basic, username = the route token; Egress issues it without a password).
+// (Basic, username = the route token; Egress issues it with an empty
+// password, the credential form every client transmits).
 func leaseTokenOf(r *http.Request) string {
 	header := strings.TrimSpace(r.Header.Get("Proxy-Authorization"))
 	const prefix = "Basic "

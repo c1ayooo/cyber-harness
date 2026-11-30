@@ -164,6 +164,9 @@ func egressURL(base, token string) string {
 	if err != nil {
 		return base
 	}
-	u.User = url.User(token)
+	// Explicit empty password, not a bare username: only the password form is
+	// transmitted by every client (see egress_lease_test.go); the gate reads
+	// the username only.
+	u.User = url.UserPassword(token, "")
 	return u.String()
 }

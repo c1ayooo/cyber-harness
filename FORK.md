@@ -104,10 +104,10 @@ are registered without a budget (已决 24). Figures are added lines against
 - **#25 the capture recipe announces itself in the hello**
   - moved to `pkg/assembly` (4zdesign/19 P6): `cmd/cyber-scan/agent_transport.go`
 - **#21–#37 scope rules, proxy seam, instance fence** — the proxy side of seam G2
-  - hooks: `tools/proxy/config.go` (7), `tools/proxy/hub.go` (6), `tools/proxy/hub_traffic.go` (9), `tools/proxy/mitm.go` (15)
+  - hooks: `tools/proxy/config.go` (11), `tools/proxy/hub.go` (17), `tools/proxy/hub_traffic.go` (9), `tools/proxy/mitm.go` (15)
   - tests and docs: `tools/proxy/mitm_test.go`
 - **E3 round (2026-11-27, 4zdesign/19 appendix E)** — seams G1 and G4, the evidence switch, the judge block, SubmitReview (G3), the verdict sidecar hook, the Policy slot in the base composition
-  - hooks: `agent/session/dependencies.go` (3), `agent/session/protocol.go` (4), `agent/session/runtime.go` (17), `agent/session/session.go` (20), `exts/guardrail/runtime.go` (9), `exts/observe/extension.go` (3), `exts/proxy/extension.go` (15), `pkg/config/options.go` (12), `pkg/harness/base.go` (11)
+  - hooks: `agent/session/dependencies.go` (3), `agent/session/protocol.go` (4), `agent/session/runtime.go` (17), `agent/session/session.go` (20), `exts/guardrail/runtime.go` (9), `exts/observe/extension.go` (3), `exts/proxy/extension.go` (20), `pkg/config/options.go` (12), `pkg/harness/base.go` (11)
   - tests and docs: `docs/configuration.md`, `exts/observe/extension_test.go`
   - the options.go figure includes the P6 capture-mode flag (12; was 11 through the E3 round)
 - **fence section migration (已决 15/19/20)**
@@ -1157,6 +1157,20 @@ an upstream change on the new path.
     applies the CONNECT refusal with capture off as well (FA-02).
     Tests: `go test ./tools/proxy` (unauthenticated 407, stale lease 407, live
     lease forwards; CONNECT refused without capture).
+    Follow-up (2026-11-30, branch `fix/egress-lease-credential`): the gate
+    locked out the scan pipeline itself. `egressURL` (`tools/proxy/config.go`,
+    hook +4) issued the lease as a bare username; the proxyclient library
+    behind spray/zombie/gogo/neutron sends no `Proxy-Authorization` for a
+    user-only userinfo (its `setBasicAuth` requires a password), so every
+    scan probe hit this gate with empty credentials and got 407 — the V3
+    fake-target run dropped from 2 fingerprints (pre-gate `bc2a5608`) to 0,
+    while curl, which transmits username-only basic auth, kept passing.
+    `egressURL` now issues username with an explicit empty password, the one
+    credential form every client transmits; the gate, the token and the lease
+    lifetime are unchanged. Regression:
+    `tools/proxy/egress_lease_test.go` (fork-owned addition) pins the seam —
+    a URL straight from `Hub.Egress` through the proxyclient client chain
+    must forward through `LeaseAuth`; red (407) on the bare-username form.
     Rollback: revert — unauthenticated local callers forward unjudged again.
 
 47. **`feat(fence): the project command fence judges commands on targets and
