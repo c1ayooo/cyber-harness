@@ -351,6 +351,26 @@ file whose directory is excluded; it is removed, and `.gitignore` is upstream ag
     loopback-family match in `exemption.go`; the whole loopback family is
     exempt again and loopback plaintext HTTP returns past the fence.
 
+- **node rule sync rides an explicit-node sidecar (2026-12-01, 4zrcin ticket 15)** —
+  a remote full-engine node receives the control plane's instance rule library
+  over a new `4zrcin.RulesSync` sidecar, shaped like `4zrcin.NodeRouting`: the
+  envelope and the rules sync message carry no destination, so the control
+  plane wraps both and the Hub unwraps before forwarding. The node side is the
+  fork-owned extension `exts/4zrulesync` (new proto
+  `proto/types/4zrulessync.proto`, generated into that package); it borrows the
+  brick's `Sync` surface, writes the pushed snapshot atomically, prunes the
+  files a full mirror no longer names (`.node/` excepted), and answers with the
+  on-disk digest and the brick's state report. The payload helpers live in the
+  fork-owned `aop/payloads/rulessync.go`; the Hub forwarder in the fork-owned
+  `pkg/web/service/rulessync.go`.
+  - hooks: `pkg/web/service/application_dispatch.go` (3), `pkg/web/service/agents_mux.go` (3), `cmd/gen/main.go` (1)
+  - assembly: `pkg/assembly/engines_full.go` gains `rulessync.New()` (fork-owned file)
+  - tests: `exts/4zrulesync/extension_test.go`, `pkg/web/service/rulessync_test.go`
+  - Tests: `go test ./exts/4zrulesync ./pkg/web/service -run 'RulesSync|Push|Query|OldNode' -count=1`; `make check-fork STRICT=1`
+  - Rollback: delete the two hook calls and the assembly line; old nodes answer
+    `UNSUPPORTED_NAMESPACE` and the control plane records "node does not support
+    rule sync", with the protocol files left unused.
+
 ### Upstream files moved into fork-owned packages
 
 Whole upstream files relocated into a fork-owned package (4zdesign/19 P6). Their upstream

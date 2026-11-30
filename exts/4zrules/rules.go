@@ -99,6 +99,9 @@ func (e *Extension) Load(scope *extension.Scope) error {
 	if err := extension.Provide[Runtime](scope, e); err != nil {
 		return err
 	}
+	if err := extension.Provide[Sync](scope, e); err != nil {
+		return err
+	}
 	if e.config.Dir == "" {
 		return nil
 	}

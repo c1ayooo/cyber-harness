@@ -70,6 +70,20 @@ type Runtime interface {
 
 var _ Runtime = (*Extension)(nil)
 
+// Sync is the surface the node-side rules sync borrows: the command surface
+// plus the directory it owns and a refresh before it replies. It is separate
+// from Runtime so the model command keeps asking only for what it uses.
+type Sync interface {
+	Runtime
+	// Directory is the instance rule directory the brick watches.
+	Directory() string
+	// Refresh applies a changed directory when the engines are idle and
+	// returns the report the node writes to state.json.
+	Refresh(ctx context.Context) State
+}
+
+var _ Sync = (*Extension)(nil)
+
 // KindSpecs returns the kinds this brick applies, in a stable order. It is the
 // one list the command reads; a later kind lands here when the brick learns it.
 func kindCandidates() []Kind {
@@ -201,6 +215,18 @@ func (e *Extension) Get(kind, name string, builtin bool) (string, error) {
 func (e *Extension) Status() State {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.stateLocked()
+}
+
+// Directory is the instance rule directory the brick watches.
+func (e *Extension) Directory() string { return e.config.Dir }
+
+// Refresh applies a changed directory when the engines are idle and returns
+// the node's report.
+func (e *Extension) Refresh(ctx context.Context) State {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.refreshLocked(ctx)
 	return e.stateLocked()
 }
 

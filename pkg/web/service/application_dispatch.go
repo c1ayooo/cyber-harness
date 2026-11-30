@@ -407,6 +407,9 @@ func (s *Service) serveApplication(connection *aopconn.Connection, registerNames
 		if routeNodeTraffic(s, ctx, envelope, &workers, send, fail) {
 			return nil
 		}
+		if routeNodeRulesSync(s, ctx, envelope, &workers, send, fail) {
+			return nil
+		}
 		handled, err := mux.Dispatch(envelope, sendEnvelope)
 		if err != nil {
 			fail(envelope.GetId(), "INVALID_PAYLOAD", err)
