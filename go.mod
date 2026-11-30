@@ -23,9 +23,9 @@ require (
 	github.com/chainreactors/proxyclient/extra v0.0.0-20260527160727-36cf133952c3
 	github.com/chainreactors/sdk v0.3.4-0.20260708104745-dcad8620f5e9
 	github.com/chainreactors/sdk/gogo v0.0.0-20260708104745-dcad8620f5e9
-	github.com/chainreactors/sdk/spray v0.0.0-20260708104745-dcad8620f5e9
+	github.com/chainreactors/sdk/spray v0.0.0-20261130200335-0493d2516967
 	github.com/chainreactors/sdk/zombie v0.0.0-20260708104745-dcad8620f5e9
-	github.com/chainreactors/spray v1.3.3-0.20261130182038-ff0fd353cbdc
+	github.com/chainreactors/spray v1.3.3-0.20261130200244-b0f5610e80c0
 	github.com/chainreactors/tui/console v0.0.0-20260712082522-2ba36ad7841f
 	github.com/chainreactors/tui/readline v0.0.0-20261010062516-bb32632d1a4e
 	github.com/chainreactors/utils v0.0.0-20260711153742-f3d210a5fa9d
@@ -395,9 +395,9 @@ replace (
 	github.com/chainreactors/proxyclient/extra => github.com/c1ayooo/proxyclient/extra v0.0.0-20260527160727-36cf133952c3
 	github.com/chainreactors/sdk => github.com/c1ayooo/4zgears v0.3.4-0.20261128085002-6d95d1bd74c1
 	github.com/chainreactors/sdk/gogo => github.com/c1ayooo/4zgears/gogo v0.0.0-20260708104745-dcad8620f5e9
-	github.com/chainreactors/sdk/spray => github.com/c1ayooo/4zgears/spray v0.0.0-20260708104745-dcad8620f5e9
+	github.com/chainreactors/sdk/spray => github.com/c1ayooo/4zgears/spray v0.0.0-20261130200335-0493d2516967
 	github.com/chainreactors/sdk/zombie => github.com/c1ayooo/4zgears/zombie v0.0.0-20260708104745-dcad8620f5e9
-	github.com/chainreactors/spray => github.com/c1ayooo/spray v1.3.3-0.20261130182038-ff0fd353cbdc
+	github.com/chainreactors/spray => github.com/c1ayooo/spray v1.3.3-0.20261130200244-b0f5610e80c0
 	github.com/chainreactors/tui/console => github.com/c1ayooo/tui/console v0.0.0-20260712082522-2ba36ad7841f
 	github.com/chainreactors/tui/readline => github.com/c1ayooo/tui/readline v0.0.0-20261010062516-bb32632d1a4e
 	github.com/chainreactors/utils => github.com/c1ayooo/utils v0.0.0-20260711153742-f3d210a5fa9d
