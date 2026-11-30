@@ -89,6 +89,8 @@ are registered without a budget (已决 24). Figures are added lines against
   - tests and docs: `pkg/config/loader_test.go`
 - **#52 isolate the remaining config tests**
   - tests and docs: `pkg/config/loader_test.go`, `cmd/agent/main_test.go`
+- **#53 the scratch-directory tests hold on every platform**
+  - tests and docs: `tools/curl/client_test.go`
 - **#15–#18 control-plane goal, recap off, external MCP, pluggable judges** — composition root
   - moved to `pkg/assembly` (4zdesign/19 P6): `cmd/cyber-scan/config.go`, `cmd/cyber-scan/profile.go`
   - tests and docs: `docs/configuration.md`, `docs/user/tools.md`
@@ -1432,6 +1434,21 @@ an upstream change on the new path.
     Tests: `go test ./pkg/config ./cmd/agent -count=1`.
     Rollback: restore the two test files.
 
+53. **The scratch-directory tests hold on every platform** (2026-11-30)
+    `tools/curl/client_test.go`.
+    b5a7c19d (#3) made curl create a missing parent directory before writing
+    an output file or a cookie jar, and proved it with `-o /tmp/f.json`
+    resolved under the working directory. That expectation is true only on
+    Windows, where a POSIX path is rooted but not absolute. On Linux the
+    argument is the machine's real `/tmp`: the tests failed there and left
+    `/tmp/f.json` and `/tmp/jar.txt` behind on every run, while the behavior
+    they were written for was intact (`createFile` and `writeCookieJar` both
+    run `MkdirAll`). The tests now cover a relative path and an absolute path
+    on every platform, and keep the POSIX-rooted case as a Windows-only
+    subtest. No executable changes.
+    Tests: `go test ./tools/curl -count=1`.
+    Rollback: restore the previous test file.
+
 ## Superseded patches
 
 These commits were on `tianwu/fixes` and are intentionally **not** carried after
@@ -1466,10 +1483,6 @@ and depend on the machine, not on the code:
   only `python3` fails both.
 - `tools/arsenal`: the `TestE2E_*` suite downloads tools from GitHub
   releases and fails without that network path.
-- `tools/curl`: `TestOutputToMissingScratchDirectory` and
-  `TestCookieJarToMissingScratchDirectory` fail on Linux since b5a7c19d —
-  the absolute `/tmp` output path is written where it says instead of the
-  session scratch directory. Open.
 
 ## Build and deploy
 
