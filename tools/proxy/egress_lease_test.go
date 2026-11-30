@@ -13,19 +13,14 @@ import (
 	"github.com/chainreactors/proxyclient"
 )
 
-// Regression for the wiring verification V3 (2026-11-30, red on af3912d5):
-// the lease URL Hub.Egress issues must be a credential form the scan
-// pipeline's client library actually transmits. Egress put the route token in
-// the userinfo username position with no password; the proxyclient library
-// behind spray/zombie/gogo/neutron sets Proxy-Authorization only when the
-// userinfo carries a password (its setBasicAuth skips user-only URLs), so
-// every scan probe hit LeaseAuth with empty credentials and got 407 — the
-// fake-target run dropped from 2 fingerprints (pre-gate build bc2a5608) to 0,
-// while curl, which also transmits username-only basic auth, kept passing.
-// This pins the seam end to end: a URL straight from Hub.Egress, driven
-// through proxyclient's own client chain (the same NewClient the scanners
-// feed http.Transport.DialContext with), must pass the production ingress
-// policy (LeaseAuth, installed by exts/proxy Load).
+// Regression for the wiring verification V3 (2026-11-30, FORK.md #46
+// follow-up): the lease URL Hub.Egress issues must be a credential form the
+// scan pipeline's client library actually transmits — proxyclient's
+// setBasicAuth sends no Proxy-Authorization for a username-only userinfo, so
+// every scan probe hit LeaseAuth with 407 while curl kept passing. Pins the
+// seam end to end: a URL straight from Hub.Egress, driven through
+// proxyclient's client chain, must pass the production ingress policy
+// (LeaseAuth, installed by exts/proxy Load).
 func TestEgressLeaseURLPassesLeaseAuthThroughProxyClient(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "probe reached target")

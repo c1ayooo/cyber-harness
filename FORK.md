@@ -1170,7 +1170,9 @@ an upstream change on the new path.
     lifetime are unchanged. Regression:
     `tools/proxy/egress_lease_test.go` (fork-owned addition) pins the seam —
     a URL straight from `Hub.Egress` through the proxyclient client chain
-    must forward through `LeaseAuth`; red (407) on the bare-username form.
+    must forward through `LeaseAuth`; red on the bare-username form (the
+    userinfo-shape assertion fires first; with it relaxed the probe fails at
+    the gate with `proxy CONNECT failed: 407`).
     Rollback: revert — unauthenticated local callers forward unjudged again.
 
 47. **`feat(fence): the project command fence judges commands on targets and
