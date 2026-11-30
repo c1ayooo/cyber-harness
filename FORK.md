@@ -193,7 +193,7 @@ file whose directory is excluded; it is removed, and `.gitignore` is upstream ag
   The model-facing `subagent` tool stays the single owner of live state; the
   fork-added `agent/subagent/sessionexec/4zops.go` projects it with
   parent-session scoping and start times.
-  - hooks: `agent/subagent/sessionexec/tool.go` (3), `agent/subagent/sessionexec/execution.go` (3), `cmd/gen/main.go` (1), `pkg/web/service/application_dispatch.go` (3), `pkg/web/service/agents_mux.go` (14)
+  - hooks: `agent/subagent/sessionexec/tool.go` (3), `agent/subagent/sessionexec/execution.go` (3), `cmd/gen/main.go` (1), `pkg/web/service/application_dispatch.go` (3), `pkg/web/service/agents_mux.go` (14); the last two files also carry the traffic forwarder's hooks (the entry above), so their totals are 6 and 17
   - tests and docs: `agent/subagent/sessionexec/4zops_test.go`, `agent/subagent/sessionexec/error_feedback_test.go` (the bare `Tool` literal gains the started map — the new field's zero value must not panic in `track`), `exts/4zsubagentops/extension_test.go`, `pkg/web/service/4zsubagentops_test.go`
   - the started map in `tool.go`/`execution.go` is the only upstream state
     change: two map writes so the console can show a start time. Tests:
