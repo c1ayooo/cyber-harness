@@ -170,8 +170,17 @@ file whose directory is excluded; it is removed, and `.gitignore` is upstream ag
 - **4ztemplates: the rules source is the fork's maintenance branch (2026-11-28)**
   - manifests: `.gitmodules`, `tools/templates`
   - generated data: `tools/proton/resources/data/found_filter_dir.bin`, `tools/proton/resources/data/found_keys.bin`, `tools/proton/resources/data/found_spray.bin` (written by `make resources`, 4zdesign/19 §5.3); the 2026-11-29 rules bump (1423d61f) regenerated `tools/resources/data/neutron.bin` and `tools/resources/data/http.bin` the same way
-- **Rule hot reload borrows the live engine set (2026-11-28, 4zrcin docs/rules.md)**
-  - hooks: `exts/scanner/extension.go`
+- **Rule hot reload borrows the live engine set (2026-11-28, 4zrcin docs/rules.md)** — and, since 2026-12-01 (4zrcin ticket 37-06), hands the live rule sets to the zombie engine
+  - hooks: `exts/scanner/extension.go`, `tools/scan/engine/set.go` (6)
+  - the zombie engine rebuilds its fingerprint engine and `info.zombie`
+    templates from the resource bytes on every call; the set.go hook installs
+    the live sources from the running sdk engines right after the engine is
+    built (the sources live in `exts/4zrules`'s libraries: zombie `pkg/live.go`
+    and 4zgears `zombie/additions.go`, both fork-owned). Tests:
+    `tools/scan/engine` `TestHotFingerIsUsedByTheNextZombieServiceCheck` and
+    `TestHotZombieTemplateIsListedByTheNextZombieCall`, plus
+    `exts/4zrules` `TestZombieCallsAreHeldFromStartToCompletion`. Rollback:
+    delete the `InstallLiveSources` call; zombie is back on the bytes.
 - **fork rules appended to AGENTS.md (2026-11-28)**
   - tests and docs: `AGENTS.md`
   - the upstream 20 lines are untouched; a "4z fork" section is appended at

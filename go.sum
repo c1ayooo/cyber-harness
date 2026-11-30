@@ -198,8 +198,8 @@ github.com/c1ayooo/4zgears/gogo v0.0.0-20261130204907-77a704118609 h1:Jac/7CvYeM
 github.com/c1ayooo/4zgears/gogo v0.0.0-20261130204907-77a704118609/go.mod h1:2s9c3JVh33o+RLK/ATVoHPtLsln7oq3EZRCu6IIwFok=
 github.com/c1ayooo/4zgears/spray v0.0.0-20260708104745-dcad8620f5e9 h1:ImUIdWNZ6fbyUpMPPbHvuiIbRW41aMHsB65+Lbkn7IA=
 github.com/c1ayooo/4zgears/spray v0.0.0-20260708104745-dcad8620f5e9/go.mod h1:rb6iY0hDiAvyPc3YuzlrcNV8vyMqWnz9SJUOi6LJbpY=
-github.com/c1ayooo/4zgears/zombie v0.0.0-20260708104745-dcad8620f5e9 h1:vyXGBjyAKxLFbp9AXAXhhOaVZuXo0V37omzzTPjHpfc=
-github.com/c1ayooo/4zgears/zombie v0.0.0-20260708104745-dcad8620f5e9/go.mod h1:Up0+yz0/VttlaIyjXQbAizFWGOD29/AjgnnpJ/wYMT8=
+github.com/c1ayooo/4zgears/zombie v0.0.0-20261130215126-b8e1eec974fb h1:V2EpiOlyITXnZOHroJFNuMHG0ICnPQchnm+hwY3jgik=
+github.com/c1ayooo/4zgears/zombie v0.0.0-20261130215126-b8e1eec974fb/go.mod h1:HTpBkZjZo/bwzbCc2tqepUlrNHE3G6Tehb5F7Gw/wbQ=
 github.com/c1ayooo/crtm v0.0.3-0.20260924103954-9432523918ae h1:5cCjRlHQ7c1izAGF/FHbLo7KhR8zhPu6u1mT+/xDQVg=
 github.com/c1ayooo/crtm v0.0.3-0.20260924103954-9432523918ae/go.mod h1:+T3JvsT0teBxi4+ValZTYWCDIwM8inbx57+nQfMFkbA=
 github.com/c1ayooo/files v0.0.0-20240716182835-7884ee1e77f0 h1:UA42+5djIXEo/NbrO+atWmw9bx4pDXuGUqgfpBqSWXg=
@@ -248,8 +248,8 @@ github.com/c1ayooo/utils/proc v0.0.0-20261002195803-fc9e07c4b4fd h1:0dHur8VVRwye
 github.com/c1ayooo/utils/proc v0.0.0-20261002195803-fc9e07c4b4fd/go.mod h1:fwBG9qg5mG7LARtlh7Lhz3n1+90CGXW08kX3Vf7nyWA=
 github.com/c1ayooo/words v0.0.0-20260520145736-270600e60fb4 h1:HzSrPBPvvkIhSaTEMZCrh1f0gUk2jsdYTjmvhgN/bVg=
 github.com/c1ayooo/words v0.0.0-20260520145736-270600e60fb4/go.mod h1:zfz367PUmyaX6oAqV9SktVqyRXKlEh0sel9Wsq9dd2c=
-github.com/c1ayooo/zombie v1.3.1-0.20261130182038-a1dacb870cbf h1:tiGUgGkuZXvcfg+x7jLHHe2CPzzeVINy2dad1QWsSbA=
-github.com/c1ayooo/zombie v1.3.1-0.20261130182038-a1dacb870cbf/go.mod h1:Wujeh8zRhINbM/COIjgOaX7V1IYvFJoIgkEq7nh19Lg=
+github.com/c1ayooo/zombie v1.3.1-0.20261130215011-343ff25c6085 h1:6ahqoTNThUMUrgIwp7CtwfXtupg9/JFLpyvnDtwmV2Q=
+github.com/c1ayooo/zombie v1.3.1-0.20261130215011-343ff25c6085/go.mod h1:Wujeh8zRhINbM/COIjgOaX7V1IYvFJoIgkEq7nh19Lg=
 github.com/carapace-sh/carapace v1.16.3 h1:oM8SUvbavyEaE0Lnvurs6ty4ENB+9rWP4lo4prxXBJM=
 github.com/carapace-sh/carapace v1.16.3/go.mod h1:5MUSHyLN9GGb5/NY/j9VI68/TcZV4ApRCAHGg4WeU0s=
 github.com/carapace-sh/carapace-shlex v1.1.1 h1:ccmNeetAYZOk4IcV36youFDsXusT9uCNW2Njkw+QS+Q=

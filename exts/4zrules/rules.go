@@ -39,7 +39,7 @@ const (
 
 // scanTools are the tools that read the live engines. A call of one of them
 // keeps the engines busy for as long as it runs.
-var scanTools = map[string]bool{"gogo": true, "neutron": true, "spray": true, "scan": true}
+var scanTools = map[string]bool{"gogo": true, "neutron": true, "spray": true, "scan": true, "zombie": true}
 
 // Extension is the rule hot-reload brick.
 type Extension struct {

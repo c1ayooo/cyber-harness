@@ -153,6 +153,12 @@ func InitWithOptions(ctx context.Context, opts resources.Options, logger telemet
 		logger.Warnf("%s", telemetry.StartupLine("fail", "zombie", err.Error()))
 	} else {
 		set.Zombie = zombieEngine
+		// The library rebuilds its fingerprint engine and info.zombie
+		// templates from the resource bytes on every call; give it the
+		// running ones so a rule added later reaches the next call.
+		if err := zombieEngine.InstallLiveSources(set.Fingers, set.Neutron); err != nil {
+			logger.Warnf("%s", telemetry.StartupLine("skip", "zombie-live", err.Error()))
+		}
 		logger.Infof("%s", telemetry.StartupOK("zombie", ""))
 	}
 

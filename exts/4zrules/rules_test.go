@@ -647,3 +647,27 @@ func TestAnAddedFingerprintAndPOCAreSelectedByTheScanPipeline(t *testing.T) {
 		t.Fatalf("the pipeline selected %d templates; the unbound POC must stay out", len(selected))
 	}
 }
+
+// A zombie call re-reads the rule globals every time it runs, so it has to hold
+// the engines like the other scan calls: otherwise the watcher applies a
+// change under a running brute. proton is not here — it builds its own scanner
+// from resource bytes and reads none of the engines this brick mutates.
+func TestZombieCallsAreHeldFromStartToCompletion(t *testing.T) {
+	registry := hooks.New()
+	brick := New(rulesconfig.Config{Dir: t.TempDir()})
+	load(t,
+		extension.Provided[telemetry.Logger](telemetry.NopLogger()),
+		extension.Provided[*engine.Set](&engine.Set{}),
+		extension.Provided[*hooks.Registry](registry),
+		brick,
+	)
+	call := &aop.ToolCall{Id: "z1", Name: "zombie"}
+	hooks.Notify(context.Background(), registry, toolhooks.Started, toolhooks.CallEvent{Call: call})
+	if got := held(brick); got != 1 {
+		t.Fatalf("zombie calls holding the engines = %d, want 1", got)
+	}
+	hooks.Notify(context.Background(), registry, toolhooks.Completed, toolhooks.Completion{Call: call})
+	if got := held(brick); got != 0 {
+		t.Fatalf("zombie calls holding the engines after completion = %d, want 0", got)
+	}
+}
