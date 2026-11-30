@@ -31,9 +31,14 @@ tools: [rg, ast-grep, osv-scanner]
 ```sh
 make ARSENAL_EMBED=1
 make standard ARSENAL_EMBED=1
+make scan ARSENAL_EMBED=1
 make audit ARSENAL_EMBED=1
 make ARSENAL_EMBED=1 ARSENAL_CONFIG=path/to/tools.yaml
 ```
+
+`scan` 是外壳转发给节点构建的目标；`ARSENAL_EMBED=1` 时它先跑 `embed-arsenal`
+再编译，并把 `arsenal_embed` 加进标签串。`ARSENAL_GOOS`/`ARSENAL_GOARCH` 选资源
+平台（默认当前 `go env`），交叉构建时同时设 `GOOS`/`GOARCH`。
 
 cyber-scan 默认只包含 ripgrep；audit 使用 `AUDIT_ARSENAL_CONFIG` 覆盖选择清单。`ARSENAL_EMBED` 与扫描模板的 `EMBED` 开关独立，也可同时设置。普通构建只生成工具元数据，不下载二进制。最小 `agent` 发行版没有 arsenal 扩展。
 
@@ -64,6 +69,10 @@ Makefile 会自动为生成器使用宿主平台、为资源使用编译目标�
 ## 运行与更新
 
 初始化时，缺失工具从内嵌包释放。已由同一内嵌包管理的工具，在文件摘要未被修改的情况下跟随新应用携带的版本，包括回退到旧应用版本。重复初始化不重写相同文件。
+
+`arsenal list` 的状态列区分来源：`#` 表示当前二进制由内嵌包释放（安装清单的
+`managed_by` 非空），`*` 表示运行时安装；两者都计入 `n/m installed`。未安装的
+工具没有来源标记。来源读取的是 manager 自己写的安装清单，命令不另存状态。
 
 用户通过 `arsenal update` 或指定版本主动替换工具后，该安装转为用户管理。手动修改文件也会停止自动跟随；旧安装记录没有来源字段时同样保留。新包不再携带某工具时，不会自动删除磁盘上的安装。
 

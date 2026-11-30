@@ -261,6 +261,7 @@ func formatEntryList(entries []registry.ToolEntry, mgr *crtm.Manager) string {
 	}
 	var sb strings.Builder
 	var nInstalled int
+	embedded := bundleManaged(mgr)
 	for _, e := range entries {
 		ver := mgr.InstalledVersion(e.Name)
 		var status string
@@ -268,10 +269,10 @@ func formatEntryList(entries []registry.ToolEntry, mgr *crtm.Manager) string {
 		case "":
 			status = "  "
 		case "installed":
-			status = "* "
+			status = installMarker(embedded[e.Name]) + " "
 			nInstalled++
 		default:
-			status = "* v" + ver
+			status = installMarker(embedded[e.Name]) + " v" + ver
 			nInstalled++
 		}
 		desc := e.Description
