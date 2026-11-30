@@ -9,6 +9,7 @@ import (
 	"github.com/chainreactors/cyber/agent"
 	"github.com/chainreactors/cyber/agent/prompt"
 	"github.com/chainreactors/cyber/core/extension"
+	auditskillsext "github.com/chainreactors/cyber/exts/4zauditskills"
 	loopext "github.com/chainreactors/cyber/exts/agent"
 	arsenalext "github.com/chainreactors/cyber/exts/arsenal"
 	"github.com/chainreactors/cyber/exts/gateway"
@@ -63,6 +64,10 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 	extensions = append(extensions, gateway.New(config.Gateway, bindings...))
 	// The loop installation publishes agent.Loop before its consumers.
 	extensions = append(extensions, okfext.New(prompt.MainSystem, scan.ScannerSystemTarget), loopext.New(loop))
+	// The audit skill documents ride every ordinary node, capture included:
+	// discoverable in the skill list and readable under cyber://skills/audit/,
+	// with no prompt sections of their own.
+	extensions = append(extensions, auditskillsext.New())
 	if !toolExcluded("subagent") || !config.SkipEngines {
 		extensions = append(extensions, subagentext.New())
 	}

@@ -200,6 +200,36 @@ file whose directory is excluded; it is removed, and `.gitignore` is upstream ag
     `go test ./agent/subagent/sessionexec ./exts/4zsubagentops ./pkg/web/service -run 'TestInstances|TestStopForSession|TestList|TestKill|TestUnknown|TestSubagentOps' -count=1`.
     Rollback: remove the assembly line, then the namespace registers nowhere
     and the console face reports the node unavailable.
+- **the audit skills ride ordinary nodes (2026-11-30, 4zrcin ticket 34 #02)** —
+  cyber-audit's three skill documents — workflow, tool usage, report contract —
+  become built-in skills of every scan node, capture recipes included:
+  discoverable in the skill list as `audit-workflow` / `audit-tools` /
+  `audit-report`, readable by name through the skill store, and readable under
+  `cyber://skills/audit/` through the read tool (the originals cross-reference
+  each other with those absolute paths, so the prefix is not free to choose).
+  The served documents are byte-identical copies of the nested audit module's
+  originals in `cmd/audit/pkg/exts/audit/skills/`, pinned by a verbatim test
+  that reads both sides from the same checkout — one changed byte turns it
+  red, so the nested module stays the single source. The audit extension's own
+  prompt contributions are deliberately NOT ported: its identity replacement
+  would overwrite the scanner's identity section, and its same-id commands
+  section would fail the scanner's `After` with "already exists", dropping the
+  whole contribution. The two originals whose frontmatter is only
+  `type: reference` (the third has none) cannot pass the skill parser's
+  description requirement, so the extension supplies name/description as
+  skill metadata in code instead of editing the documents; it contributes no
+  prompt sections.
+  - hooks: none — the logic lives in the fork-owned new package
+    `exts/4zauditskills` plus one assembly line in `pkg/assembly/extensions.go`
+  - tests and docs: `exts/4zauditskills/verbatim_test.go` (byte-identity pin),
+    `exts/4zauditskills/extension_test.go` (discoverable + readable through a
+    real base composition, prompt document unchanged with and without the
+    extension), `pkg/assembly/audit_skills_test.go` (installed exactly once,
+    full and capture recipes)
+  - Tests: `go test ./exts/4zauditskills ./pkg/assembly ./pkg/internal/architecture -count=1`; `make check-fork STRICT=1`
+  - Rollback: drop the `auditskillsext.New()` line in
+    `pkg/assembly/extensions.go`; nodes return to a skill set without the
+    audit documents.
 
 ### Upstream files moved into fork-owned packages
 
