@@ -13,7 +13,7 @@ require (
 	github.com/carapace-sh/carapace v1.16.3
 	github.com/chainreactors/crtm v0.0.3-0.20260924103954-9432523918ae
 	github.com/chainreactors/fingers v1.2.2-0.20260714063144-070758342f45
-	github.com/chainreactors/gogo/v2 v2.15.1-0.20260728051744-a278b33d8744
+	github.com/chainreactors/gogo/v2 v2.15.1-0.20261130182032-cb43706a3cbc
 	github.com/chainreactors/ioa v0.1.2-0.20261114095210-c8126691b2f2
 	github.com/chainreactors/libcstx/go v0.4.2-0.20260915062605-a4bd085cbb12
 	github.com/chainreactors/logs v0.0.0-20260624034259-9aaea4aa52cc
@@ -25,14 +25,14 @@ require (
 	github.com/chainreactors/sdk/gogo v0.0.0-20260708104745-dcad8620f5e9
 	github.com/chainreactors/sdk/spray v0.0.0-20260708104745-dcad8620f5e9
 	github.com/chainreactors/sdk/zombie v0.0.0-20260708104745-dcad8620f5e9
-	github.com/chainreactors/spray v1.3.3-0.20260704194611-7ce7b850d447
+	github.com/chainreactors/spray v1.3.3-0.20261130182038-ff0fd353cbdc
 	github.com/chainreactors/tui/console v0.0.0-20260712082522-2ba36ad7841f
 	github.com/chainreactors/tui/readline v0.0.0-20261010062516-bb32632d1a4e
 	github.com/chainreactors/utils v0.0.0-20260711153742-f3d210a5fa9d
 	github.com/chainreactors/utils/mitmproxy v0.0.0-20261002195803-fc9e07c4b4fd
 	github.com/chainreactors/utils/parsers v0.0.3
 	github.com/chainreactors/utils/proc v0.0.0-20261002195803-fc9e07c4b4fd
-	github.com/chainreactors/zombie v1.3.1-0.20260809133033-0d0df6fa50f5
+	github.com/chainreactors/zombie v1.3.1-0.20261130182038-a1dacb870cbf
 	github.com/charmbracelet/bubbles v1.0.0
 	github.com/charmbracelet/glamour v1.0.0
 	github.com/dop251/goja v0.0.0-20260930195847-0f92c903ca4a
@@ -168,9 +168,9 @@ require (
 	github.com/bradfitz/gomemcache v0.0.0-20260422231931-4d751bb6e37c // indirect
 	github.com/buger/jsonparser v1.1.2 // indirect
 	github.com/c1ayooo/4zwebshell v0.0.0
-	github.com/chainreactors/cyber/aop v0.0.0
 	github.com/carapace-sh/carapace-shlex v1.1.1 // indirect
 	github.com/censys/censys-sdk-go v0.19.1 // indirect
+	github.com/chainreactors/cyber/aop v0.0.0
 	github.com/chainreactors/files v0.0.0-20240716182835-7884ee1e77f0 // indirect
 	github.com/chainreactors/neutron/operators/full v0.1.1-0.20260704194031-f57d0a560e32 // indirect
 	github.com/chainreactors/parsers v0.0.0-20260608085142-3d2c51baa8fe // indirect
@@ -383,7 +383,7 @@ replace (
 	github.com/chainreactors/files => github.com/c1ayooo/files v0.0.0-20240716182835-7884ee1e77f0
 	github.com/chainreactors/fingers => github.com/c1ayooo/fingers v1.2.2-0.20260714063144-070758342f45
 
-	github.com/chainreactors/gogo/v2 => github.com/c1ayooo/gogo/v2 v2.15.1-0.20260728051744-a278b33d8744
+	github.com/chainreactors/gogo/v2 => github.com/c1ayooo/gogo/v2 v2.15.1-0.20261130182032-cb43706a3cbc
 	github.com/chainreactors/ioa => github.com/c1ayooo/ioa v0.1.2-0.20261114095210-c8126691b2f2
 	github.com/chainreactors/libcstx/go => github.com/c1ayooo/libcstx/go v0.4.2-0.20260915062605-a4bd085cbb12
 	github.com/chainreactors/logs => github.com/c1ayooo/logs v0.0.0-20260624034259-9aaea4aa52cc
@@ -397,7 +397,7 @@ replace (
 	github.com/chainreactors/sdk/gogo => github.com/c1ayooo/4zgears/gogo v0.0.0-20260708104745-dcad8620f5e9
 	github.com/chainreactors/sdk/spray => github.com/c1ayooo/4zgears/spray v0.0.0-20260708104745-dcad8620f5e9
 	github.com/chainreactors/sdk/zombie => github.com/c1ayooo/4zgears/zombie v0.0.0-20260708104745-dcad8620f5e9
-	github.com/chainreactors/spray => github.com/c1ayooo/spray v1.3.3-0.20260704194611-7ce7b850d447
+	github.com/chainreactors/spray => github.com/c1ayooo/spray v1.3.3-0.20261130182038-ff0fd353cbdc
 	github.com/chainreactors/tui/console => github.com/c1ayooo/tui/console v0.0.0-20260712082522-2ba36ad7841f
 	github.com/chainreactors/tui/readline => github.com/c1ayooo/tui/readline v0.0.0-20261010062516-bb32632d1a4e
 	github.com/chainreactors/utils => github.com/c1ayooo/utils v0.0.0-20260711153742-f3d210a5fa9d
@@ -406,7 +406,7 @@ replace (
 	github.com/chainreactors/utils/parsers => github.com/c1ayooo/utils/parsers v0.0.3
 	github.com/chainreactors/utils/proc => github.com/c1ayooo/utils/proc v0.0.0-20261002195803-fc9e07c4b4fd
 	github.com/chainreactors/words => github.com/c1ayooo/words v0.0.0-20260520145736-270600e60fb4
-	github.com/chainreactors/zombie => github.com/c1ayooo/zombie v1.3.1-0.20260809133033-0d0df6fa50f5
+	github.com/chainreactors/zombie => github.com/c1ayooo/zombie v1.3.1-0.20261130182038-a1dacb870cbf
 )
 
 replace github.com/c1ayooo/4zwebshell => ../4zwebshell
