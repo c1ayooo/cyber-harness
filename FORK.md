@@ -182,6 +182,24 @@ file whose directory is excluded; it is removed, and `.gitignore` is upstream ag
     shapes over the in-memory agent fake), `aop/payloads/payloads_test.go`
     (`TestNodeRouting`). Rollback: delete the hook lines and the two new
     files; the upstream messages are untouched.
+- **#47 the subagent ops namespace (2026-11-30, 4zrcin ticket 29 #10)** — the
+  operator console lists a run's live native subagents and terminates one.
+  A new AOP namespace `cyber.z4subagentops` (fork-added
+  `proto/types/4zsubagentops.proto` → `exts/4zsubagentops`, first
+  fork-added .proto): the node side borrows the sessionexec tool's live
+  registry (`exts/4zsubagentops`, installed in `pkg/assembly` next to
+  `subagentext.NewTools()`), the hub side forwards per session like the
+  guardrail namespace (`pkg/web/service/4zsubagentops.go`, fork-added file).
+  The model-facing `subagent` tool stays the single owner of live state; the
+  fork-added `agent/subagent/sessionexec/4zops.go` projects it with
+  parent-session scoping and start times.
+  - hooks: `agent/subagent/sessionexec/tool.go` (3), `agent/subagent/sessionexec/execution.go` (3), `cmd/gen/main.go` (1), `pkg/web/service/application_dispatch.go` (3), `pkg/web/service/agents_mux.go` (14)
+  - tests and docs: `agent/subagent/sessionexec/4zops_test.go`, `agent/subagent/sessionexec/error_feedback_test.go` (the bare `Tool` literal gains the started map — the new field's zero value must not panic in `track`), `exts/4zsubagentops/extension_test.go`, `pkg/web/service/4zsubagentops_test.go`
+  - the started map in `tool.go`/`execution.go` is the only upstream state
+    change: two map writes so the console can show a start time. Tests:
+    `go test ./agent/subagent/sessionexec ./exts/4zsubagentops ./pkg/web/service -run 'TestInstances|TestStopForSession|TestList|TestKill|TestUnknown|TestSubagentOps' -count=1`.
+    Rollback: remove the assembly line, then the namespace registers nowhere
+    and the console face reports the node unavailable.
 
 ### Upstream files moved into fork-owned packages
 

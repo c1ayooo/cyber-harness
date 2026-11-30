@@ -28,6 +28,7 @@ type Tool struct {
 	cancel    context.CancelFunc
 	mu        sync.Mutex
 	runs      map[string]*subagent.Run
+	started   map[string]time.Time // 4z fork: when each live subagent was opened; the ops face reports it.
 	wg        sync.WaitGroup
 	closeOnce sync.Once
 	done      chan struct{}
@@ -35,7 +36,7 @@ type Tool struct {
 
 func New(runtime *session.Runtime, executor subagent.Executor, lifetime context.Context) *Tool {
 	ctx, cancel := context.WithCancel(lifetime)
-	return &Tool{runtime: runtime, executor: executor, lifetime: ctx, cancel: cancel, runs: make(map[string]*subagent.Run), done: make(chan struct{})}
+	return &Tool{runtime: runtime, executor: executor, lifetime: ctx, cancel: cancel, runs: make(map[string]*subagent.Run), started: make(map[string]time.Time), done: make(chan struct{})}
 }
 
 func (t *Tool) Name() string { return "subagent" }

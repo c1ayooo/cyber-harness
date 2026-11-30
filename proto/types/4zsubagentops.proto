@@ -1,0 +1,55 @@
+syntax = "proto3";
+
+package cyber.z4subagentops;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/chainreactors/cyber/exts/4zsubagentops;subagentops";
+
+// One live native subagent on the node, as the ops namespace reports it.
+// The registry only tracks live work, so status is "running" while it is
+// listed; ended instances leave the list instead of lingering with a state.
+message Instance {
+  // The subagent's own session id, the handle a kill names.
+  string session_id = 1;
+  // The human-readable instance label (the run name shown to the operator).
+  string label = 2;
+  // The registered subagent type; empty for an anonymous task.
+  string type = 3;
+  // sync | async | fork.
+  string mode = 4;
+  google.protobuf.Timestamp started_at = 5;
+  string status = 6;
+}
+
+// List asks for the live subagents of one parent session. The control plane
+// always scopes by parent session, so the hub requires a non-empty
+// session_id to resolve the owning node.
+message ListRequest {
+  string session_id = 1;
+}
+
+message ListResponse {
+  repeated Instance instances = 1;
+}
+
+message KillRequest {
+  // The session that owns the subagent: it routes the request to the node and
+  // scopes the kill, mirroring the guardrail namespace's session-scope rule.
+  string parent_session_id = 1;
+  // The subagent session id to cancel.
+  string session_id = 2;
+}
+
+message KillResponse {
+  string session_id = 1;
+}
+
+message ProtocolMessage {
+  oneof message {
+    ListRequest list = 1;
+    ListResponse instances = 2;
+    KillRequest kill = 3;
+    KillResponse killed = 4;
+  }
+}

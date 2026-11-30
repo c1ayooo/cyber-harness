@@ -13,6 +13,7 @@ import (
 	filepb "github.com/chainreactors/cyber/aop/file"
 	ptypb "github.com/chainreactors/cyber/aop/pty"
 	types "github.com/chainreactors/cyber/core/types"
+	subagentops "github.com/chainreactors/cyber/exts/4zsubagentops" // 4z fork: the subagent ops namespace forwards like guardrail's.
 	scanpb "github.com/chainreactors/cyber/pkg/web/scan"
 	protobuf "google.golang.org/protobuf/proto"
 )
@@ -377,6 +378,8 @@ func (s *Service) serveApplication(connection *aopconn.Connection, registerNames
 		{enabled: true, prototype: &aop.ProtocolMessage{}, handler: handleCore},
 		{enabled: true, prototype: &types.CommandProtocolMessage{}, handler: handleCommand},
 		{enabled: s.agents != nil, prototype: &guardrail.ProtocolMessage{}, handler: handleGuardrail},
+		// 4z fork: subagent ops also routes per session; the handler lives in 4zsubagentops.go.
+		{enabled: s.agents != nil, prototype: &subagentops.ProtocolMessage{}, handler: s.handleSubagentops(ctx, &workers, send, fail)},
 		{enabled: s.agents != nil, prototype: &jev.ProtocolMessage{}, handler: handleJEV},
 		{enabled: true, prototype: &filepb.ProtocolMessage{}, handler: handleFile},
 		{enabled: s.api.Scans != nil, prototype: &scanpb.ScanProtocolMessage{}, handler: handleScan},
