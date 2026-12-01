@@ -193,6 +193,12 @@ func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any
 		cfg.WithRules(rule)
 	}
 
+	// found_filter_ext/found_filter_dir plus the instance filter layer, before
+	// the scanner/walk reads the file package's filters (4zrcin 37 #11a).
+	if err := sdkproton.ApplyFileFilters(c.resourceProvider); err != nil {
+		return nil, err
+	}
+
 	engine, engineErr := sdkproton.NewEngine(cfg)
 	if engineErr != nil {
 		return nil, fmt.Errorf("proton: %w", engineErr)

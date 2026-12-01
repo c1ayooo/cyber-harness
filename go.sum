@@ -192,8 +192,8 @@ github.com/bradfitz/gomemcache v0.0.0-20260422231931-4d751bb6e37c/go.mod h1:r5xu
 github.com/buger/jsonparser v1.1.2 h1:frqHqw7otoVbk5M8LlE/L7HTnIq2v9RX6EJ48i9AxJk=
 github.com/buger/jsonparser v1.1.2/go.mod h1:6RYKKt7H4d4+iWqouImQ9R2FZql3VbhNgx27UK13J/0=
 github.com/bwesterb/go-ristretto v1.2.0/go.mod h1:fUIoIZaG73pV5biE2Blr2xEzDoMj7NFEuV9ekS419A0=
-github.com/c1ayooo/4zgears v0.3.4-0.20261128085002-6d95d1bd74c1 h1:uQ9jpt5QD2Dqp6KSKNwfJwN77t9Xw8IARDhIE87mgyk=
-github.com/c1ayooo/4zgears v0.3.4-0.20261128085002-6d95d1bd74c1/go.mod h1:SkcTgyo+bDEV44sLBX2+1G0UfmDdJaRCkqnyc5rEdmo=
+github.com/c1ayooo/4zgears v0.3.4-0.20261130235642-1ee3bd5bcbbe h1:j1F7cB7DYiyRNqoUmFKFp9XyZrv8JRxN5GNBTv3iygY=
+github.com/c1ayooo/4zgears v0.3.4-0.20261130235642-1ee3bd5bcbbe/go.mod h1:SkcTgyo+bDEV44sLBX2+1G0UfmDdJaRCkqnyc5rEdmo=
 github.com/c1ayooo/4zgears/gogo v0.0.0-20260708104745-dcad8620f5e9 h1:ADlw71MFVRS+yBEj+9M1jsmuwwa1pohMmfqxUqxPrWI=
 github.com/c1ayooo/4zgears/gogo v0.0.0-20260708104745-dcad8620f5e9/go.mod h1:2s9c3JVh33o+RLK/ATVoHPtLsln7oq3EZRCu6IIwFok=
 github.com/c1ayooo/4zgears/spray v0.0.0-20261130221140-45e34a18988f h1:5Xyejp2FS7mct3N/QcGPSSvF6XlBhiWArQPbcoDoZM4=
@@ -230,8 +230,8 @@ github.com/c1ayooo/proxyclient v1.1.1-0.20260728110701-74504679dc47 h1:v7qoZOTRS
 github.com/c1ayooo/proxyclient v1.1.1-0.20260728110701-74504679dc47/go.mod h1:DPIRtV3QMlIvdoHAn55XFxSZCn5XW1uuLx2PaKeKcwE=
 github.com/c1ayooo/proxyclient/extra v0.0.0-20260527160727-36cf133952c3 h1:ki/Pjwtxlbzmym/L/XZb2KZak7KStj/7qht1HHuTuUA=
 github.com/c1ayooo/proxyclient/extra v0.0.0-20260527160727-36cf133952c3/go.mod h1:4BG8xIxTebn0VoOTEwQ2pmYIB3K2qwGINxnRHALBNZg=
-github.com/c1ayooo/spray v1.3.3-0.20261130221056-fb0d49ec545d h1:cg5LnAUZ2JcCbQqkKXvLDqAigI7AQNa8nrC2JoFMWVI=
-github.com/c1ayooo/spray v1.3.3-0.20261130221056-fb0d49ec545d/go.mod h1:QT+vmYNPBmiemn+MJ5oNDNFSM/w0LNxtM5VhpI7RNNA=
+github.com/c1ayooo/spray v1.3.3-0.20261130235408-6bab7d8a1397 h1:2EqKac7LBxo3OJ9MF+5kIovfPFe0DDXJr0ssP8C+CkM=
+github.com/c1ayooo/spray v1.3.3-0.20261130235408-6bab7d8a1397/go.mod h1:QT+vmYNPBmiemn+MJ5oNDNFSM/w0LNxtM5VhpI7RNNA=
 github.com/c1ayooo/tui/console v0.0.0-20260712082522-2ba36ad7841f h1:LuhaT1mPlWZNT+gsok+DBlfCc++ATeO7TCYQ/+zHS+o=
 github.com/c1ayooo/tui/console v0.0.0-20260712082522-2ba36ad7841f/go.mod h1:lVNsVwhAj7AqSiw53pbktHmDRp0KoZI7n1VMVaAn+GI=
 github.com/c1ayooo/tui/readline v0.0.0-20261010062516-bb32632d1a4e h1:biTUFoAN0mKJfdsXiqGTnu9GYw80Fsy+gFh3k+lGINU=

@@ -68,7 +68,7 @@ are registered without a budget (已决 24). Figures are added lines against
 - **#5 exclude agent tools via CYBER_EXCLUDE_TOOLS**
   - moved to `pkg/assembly` (4zdesign/19 P6): `cmd/cyber-scan/cli.go`
 - **#6 native command invocation directories**
-  - hooks: `tools/gogo/gogo.go` (10), `tools/katana/katana.go` (7), `tools/neutron/neutron.go` (15), `tools/proton/command.go` (3), `tools/scan/command.go` (1), `tools/spray/spray.go` (1), `tools/toolargs/resolve.go` (15), `tools/zombie/zombie.go` (1)
+  - hooks: `tools/gogo/gogo.go` (10), `tools/katana/katana.go` (7), `tools/neutron/neutron.go` (15), `tools/proton/command.go` (9), `tools/scan/command.go` (1), `tools/spray/spray.go` (1), `tools/toolargs/resolve.go` (15), `tools/zombie/zombie.go` (1)
   - tests and docs: `tools/gogo/gogo_test.go`, `tools/neutron/neutron_test.go`, `tools/scan/command_test.go`
 - **#7 null device arguments and environment contracts** — includes the 2026-11-20 change that passes the per-turn tool environment through the invocation context instead of the process-level baseEnv
   - hooks: `core/operation/operation.go` (0), `tools/terminal/bash.go` (3)
@@ -1583,6 +1583,11 @@ an upstream change on the new path.
   - generated data: `tools/resources/data/spray_proton.bin`, `tools/resources/data/found_keys.bin`
   - tests: `go test ./tools/resources`; `go test ./tools/scan/engine -run TestSpray(Rule|Common|Proton|FoundKeys|PerCall) -count=1`; `go test -race ./tools/scan/engine/... ./tools/spray/... ./tools/resources/...`
   - Rollback: remove `spray_proton`/`found_keys` from the generator case/needs and the spray extras, delete the two `.bin` files and regenerate `template.go`; the spray library falls back to its embedded `.bin` again.
+- **found_filter_ext/found_filter_dir and the proton instance layers are wired (2026-12-01, 4zrcin 37 #11a)** — the generator already emitted the two filter keys, but nothing called `file.SetFilters`, so they were dead data. The SDK proton `Config.Load` now merges the instance template layer (`github.com/chainreactors/sdk/proton` additions: `AddInstanceTemplate`/`RemoveInstanceTemplate`/`SetInstanceTemplates`/`InstanceTemplates`, category `keys`/`spray`) into the resource templates before the CLI tag/id filters, with the instance id winning; the same fork-owned file holds the extension and directory filter layers (`AddInstanceFilterExt`/`SetInstanceFilterExts`/… and `…FilterDir`) and `ApplyFileFilters(provider)`, which parses `found_filter_ext`/`found_filter_dir` into `file.FilterConfig`, merges the instance entries and calls `file.SetFilters`. The proton command calls `sdkproton.ApplyFileFilters(c.resourceProvider)` before `sdkproton.NewEngine`, so the walk-level deny/skip lists are live on every call. The spray extract instance layer lives in the spray fork (`pkg/additions_extracts.go`), and the extract proof runs through `spray --extract`.
+  - hooks: `tools/proton/command.go` (6 added here; the file carries 9 in total with the earlier provider hook)
+  - manifests: `go.mod`, `go.sum` (`github.com/chainreactors/spray` → `github.com/c1ayooo/spray v1.3.3-0.20261130235408-6bab7d8a1397`; `github.com/chainreactors/sdk` → `github.com/c1ayooo/4zgears v0.3.4-0.20261130235642-1ee3bd5bcbbe`)
+  - tests: `go test ./tools/proton -run 'TestE2E_ProtonInstance|TestE2E_ProtonTemplatePathPerCall' -count=1`; `go test ./tools/scan/engine -run TestSprayExtractInstanceChanges -count=1`; `go test -race ./tools/proton/... ./tools/scan/engine/... ./tools/spray/... ./exts/proton/...`; `make check-fork STRICT=1`
+  - Rollback: drop the `ApplyFileFilters` call and the `mergeInstanceTemplates` hook; restore the previous spray/sdk pins. The filter keys stay dead and the instance templates/filters disappear.
 
 ## Superseded patches
 
