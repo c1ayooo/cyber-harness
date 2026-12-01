@@ -2,28 +2,30 @@ package toolargs
 
 import "strings"
 
-// PreserveFlagValues puts back the values ResolveRelativePaths rewrote for the
-// flags whose value may be a name instead of a path. Both "-flag value" and
-// "-flag=value" are handled; keep decides whether the original value has to be
-// restored (for a known name) or stays the resolved path (for a file).
+// PreserveFlagValues restores flag values that are names rather than paths
+// after ResolveRelativePaths turned them into workdir-absolute paths. The
+// predicate says which original values are names; positions are preserved by
+// the resolver, so the original value goes back at the same index.
 func PreserveFlagValues(original, resolved []string, flags map[string]bool, keep func(string) bool) []string {
-	if len(original) != len(resolved) {
+	if keep == nil || len(original) != len(resolved) {
 		return resolved
 	}
 	out := append([]string(nil), resolved...)
 	for i := 0; i < len(original); i++ {
-		if key, value, ok := strings.Cut(original[i], "="); ok && flags[key] {
-			if keep(value) {
-				out[i] = original[i]
+		arg := original[i]
+		if key, value, ok := strings.Cut(arg, "="); ok {
+			if flags[key] && keep(value) {
+				out[i] = key + "=" + value
 			}
 			continue
 		}
-		if flags[original[i]] && i+1 < len(original) {
-			i++
-			if keep(original[i]) {
-				out[i] = original[i]
-			}
+		if !flags[arg] || i+1 >= len(original) {
+			continue
 		}
+		if keep(original[i+1]) {
+			out[i+1] = original[i+1]
+		}
+		i++
 	}
 	return out
 }

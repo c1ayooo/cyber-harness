@@ -13,7 +13,7 @@ import (
 	"time"
 
 	sdktypes "github.com/chainreactors/sdk/pkg/types"
-	zombiepkg "github.com/chainreactors/zombie/pkg"
+	spraypkg "github.com/chainreactors/spray/pkg"
 	"gopkg.in/yaml.v3"
 )
 
@@ -22,7 +22,7 @@ import (
 const NodeDir = ".node"
 
 // brickVersion is the state file's shape.
-const brickVersion = 2
+const brickVersion = 3
 
 // What the node did with one instance file.
 const (
@@ -30,10 +30,11 @@ const (
 	stateFailed  = "failed"
 )
 
-// The two kinds of rule file, named by their top-level directory.
+// The kinds of rule file, named by their top-level directory.
 const (
-	kindFinger = "finger"
-	kindPOC    = "poc"
+	kindFingers = "fingers"
+	kindPOCs    = "pocs"
+	kindDicts   = "dicts"
 )
 
 const (
@@ -45,12 +46,27 @@ const (
 
 // FileState is one file's record as the console reads it.
 type FileState struct {
-	Path     string `json:"path"`
-	Kind     string `json:"kind"`
-	State    string `json:"state"`
-	Reason   string `json:"reason,omitempty"`
-	Parsed   int    `json:"parsed,omitempty"`
-	Compiled int    `json:"compiled,omitempty"`
+	Path        string       `json:"path"`
+	Kind        string       `json:"kind"`
+	Source      string       `json:"source,omitempty"`
+	State       string       `json:"state"`
+	Reason      string       `json:"reason,omitempty"`
+	GeneratedBy *GeneratedBy `json:"generated_by,omitempty"`
+	// Lines is the entry count for a dictionary (its non-empty lines).
+	Lines    int `json:"lines,omitempty"`
+	Parsed   int `json:"parsed,omitempty"`
+	Compiled int `json:"compiled,omitempty"`
+}
+
+// GeneratedBy is the source block a generated file carries in the sidecar
+// next to it (<path>.json). The rules command writes it; the brick passes it
+// through when it is there and omits it otherwise.
+type GeneratedBy struct {
+	Project string `json:"project,omitempty"`
+	Intent  string `json:"intent,omitempty"`
+	Run     string `json:"run,omitempty"`
+	Node    string `json:"node,omitempty"`
+	At      string `json:"at,omitempty"`
 }
 
 // fileRecord is a file state plus what the brick needs to change it.
@@ -82,26 +98,31 @@ type changes struct {
 type Counts struct {
 	Fingers int `json:"fingers"`
 	Pocs    int `json:"pocs"`
+	Dicts   int `json:"dicts"`
 }
 
 // State is what the brick writes back for the console (4zrcin docs/rules.md).
 // It reports what the node did: a file counts as applied only once the
 // engines accepted it.
 type State struct {
-	Brick     int         `json:"brick"`
-	UpdatedAt time.Time   `json:"updated_at"`
-	Available bool        `json:"available"`
-	Reason    string      `json:"reason,omitempty"`
-	Pending   bool        `json:"pending"`
-	Error     string      `json:"error,omitempty"`
-	Builtin   Counts      `json:"builtin"`
-	Files     []FileState `json:"files"`
+	Brick     int       `json:"brick"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Available bool      `json:"available"`
+	Reason    string    `json:"reason,omitempty"`
+	Pending   bool      `json:"pending"`
+	Error     string    `json:"error,omitempty"`
+	Builtin   Counts    `json:"builtin"`
+	// FallbackKinds lists kinds whose built-in content came from a library's
+	// embedded fallback rather than generated resources. None do today.
+	FallbackKinds []string    `json:"fallback_kinds"`
+	Files         []FileState `json:"files"`
 }
 
-// parsed is one instance file read into sdk types.
+// parsed is one instance file read into the types its kind needs.
 type parsed struct {
 	pocs    []*sdktypes.Template
 	fingers sdktypes.Fingers
+	dicts   []string
 }
 
 // ready reports whether the set carries the engines the brick mutates.
@@ -161,6 +182,9 @@ func (e *Extension) applyLocked(ctx context.Context, signature string, files map
 		}
 		record.Digest = files[path]
 		record.State, record.Reason, record.Parsed, record.Compiled = "", "", 0, 0
+		record.Lines = 0
+		record.Source = sourceOf(path)
+		record.GeneratedBy = readGeneratedBy(e.config.Dir, path)
 
 		content, err := os.ReadFile(filepath.Join(e.config.Dir, filepath.FromSlash(path)))
 		var read parsed
@@ -185,21 +209,35 @@ func (e *Extension) applyLocked(ctx context.Context, signature string, files map
 		e.takeOut(record, &changed)
 		delete(e.applied, path)
 	}
+	fingersReloaded := false
 	if changed.fingers {
 		if err := e.set.Fingers.Reload(ctx); err != nil {
 			e.logger.Warnf("rules: reload fingers: %v", err)
 			e.failFingers(applied, err)
-		} else if e.set.Gogo != nil {
-			// Reload builds a new implementation inside the sdk engine; gogo
-			// recorded the old one at Init and keeps matching with it until it
-			// is handed the new one.
-			if err := e.set.Gogo.ReapplyFingers(); err != nil {
-				e.logger.Warnf("rules: gogo takes the reloaded fingerprints: %v", err)
-			}
+		} else {
+			fingersReloaded = true
 		}
 	}
 	if e.set.Index != nil {
 		e.set.Index.BuildWithFingers(e.set.Fingers.Fingers(), e.set.Fingers.Aliases(), e.set.Neutron.Get())
+	}
+	e.handoffLocked(ctx, changed, fingersReloaded)
+	e.writeStateLocked()
+}
+
+// handoffLocked hands a changed set to the consumers that keep their own copy
+// of what the sdk engines hold: gogo (fingerprints and POCs) and zombie (rules
+// and templates). It is the single place these calls live; each failure is
+// logged and the pass continues. Ticket 20 turns this into a recorded,
+// retried hand-off.
+func (e *Extension) handoffLocked(ctx context.Context, changed changes, fingersReloaded bool) {
+	if fingersReloaded && e.set.Gogo != nil {
+		// Reload builds a new implementation inside the sdk engine; gogo
+		// recorded the old one at Init and keeps matching with it until it is
+		// handed the new one.
+		if err := e.set.Gogo.ReapplyFingers(); err != nil {
+			e.logger.Warnf("rules: gogo takes the reloaded fingerprints: %v", err)
+		}
 	}
 	if changed.pocs && e.set.Gogo != nil {
 		// gogo's exploit path selects from its own template map and walks its
@@ -212,18 +250,23 @@ func (e *Extension) applyLocked(ctx context.Context, signature string, files map
 	if e.set.Zombie != nil && (changed.fingers || changed.pocs) {
 		// zombie reads its rule globals when it loads them: the pseudo-command
 		// reloads on every call, the SDK path (scan's zombie stage) does not.
-		if err := zombiepkg.Load(); err != nil {
+		if err := e.set.Zombie.ReloadRules(ctx); err != nil {
 			e.logger.Warnf("rules: zombie takes the changed rules: %v", err)
 		}
 	}
-	e.writeStateLocked()
 }
 
 // parse reads a rule file the way the sdk's file provider does: a POC file is
 // a template or a list of them, a fingerprint file is a list.
 func parse(path string, data []byte) (parsed, error) {
 	switch kindOf(path) {
-	case kindPOC:
+	case kindDicts:
+		words := dictWords(data)
+		if len(words) == 0 {
+			return parsed{}, fmt.Errorf("parse %s: the dictionary is empty", path)
+		}
+		return parsed{dicts: words}, nil
+	case kindPOCs:
 		var list []*sdktypes.Template
 		if err := yaml.Unmarshal(data, &list); err == nil && len(list) > 0 {
 			return parsed{pocs: list}, nil
@@ -233,7 +276,7 @@ func parse(path string, data []byte) (parsed, error) {
 			return parsed{}, fmt.Errorf("parse %s: %w", path, err)
 		}
 		return parsed{pocs: []*sdktypes.Template{tpl}}, nil
-	case kindFinger:
+	case kindFingers:
 		var fingers sdktypes.Fingers
 		if err := yaml.Unmarshal(data, &fingers); err != nil {
 			return parsed{}, fmt.Errorf("parse %s: %w", path, err)
@@ -247,8 +290,17 @@ func parse(path string, data []byte) (parsed, error) {
 // name makes way for the instance one and comes back when the file goes.
 func (e *Extension) putIn(path string, content []byte, read *parsed, record *fileRecord, changed *changes) error {
 	record.source = string(content)
-	record.Parsed = len(read.pocs) + len(read.fingers)
+	record.Parsed = len(read.pocs) + len(read.fingers) + len(read.dicts)
 	switch {
+	case len(read.dicts) > 0:
+		name := dictName(path)
+		if name == "" {
+			return errors.New("the dictionary has no file name")
+		}
+		spraypkg.AddInstanceDict(name, read.dicts)
+		record.names = []string{name}
+		record.Lines = len(read.dicts)
+		record.Compiled = len(read.dicts)
 	case len(read.pocs) > 0:
 		record.ids = idsOf(read.pocs)
 		if len(record.ids) == 0 {
@@ -301,7 +353,13 @@ func (e *Extension) takeOut(record fileRecord, changed *changes) {
 	if !record.Loaded {
 		return
 	}
-	if record.Kind == kindPOC {
+	if record.Kind == kindDicts {
+		for _, name := range record.names {
+			spraypkg.RemoveInstanceDict(name)
+		}
+		return
+	}
+	if record.Kind == kindPOCs {
 		changed.pocs = true
 		if err := e.set.Neutron.RemovePocs(record.ids...); err != nil {
 			e.logger.Warnf("rules: remove POCs: %v", err)
@@ -350,7 +408,7 @@ func (e *Extension) refuse(previous fileRecord, record *fileRecord, cause error,
 func (e *Extension) failFingers(applied []string, err error) {
 	for _, path := range applied {
 		record := e.applied[path]
-		if record.Kind != kindFinger {
+		if record.Kind != kindFingers {
 			continue
 		}
 		record.State, record.Reason = stateFailed, "reload: "+err.Error()
@@ -498,27 +556,120 @@ func (e *Extension) writeBuiltins() {
 			e.logger.Warnf("rules: write %s: %v", path, err)
 		}
 	}
+	// The engine compiles spray_dict, so the dictionary names and counts come
+	// from the same resource the spray engine loads. No resource, no file:
+	// the console then shows "not reported" rather than a made-up zero.
+	data := e.set.Resources.SprayConfig("spray_dict")
+	if len(data) == 0 {
+		return
+	}
+	items, err := builtinDictItems(data)
+	if err != nil {
+		e.logger.Warnf("rules: parse built-in dictionaries: %v", err)
+		return
+	}
+	if len(items) == 0 {
+		return
+	}
+	e.builtin.Dicts = len(items)
+	payload, err := json.MarshalIndent(struct {
+		Items []builtinDictItem `json:"items"`
+	}{Items: items}, "", "  ")
+	if err != nil {
+		e.logger.Warnf("rules: encode builtin-dicts.json: %v", err)
+		return
+	}
+	path := filepath.Join(e.config.Dir, NodeDir, "builtin-dicts.json")
+	if err := writeFileAtomic(path, append(payload, '\n')); err != nil {
+		e.logger.Warnf("rules: write %s: %v", path, err)
+	}
+}
+
+// builtinDictItem is one entry of the node's dictionary manifest.
+type builtinDictItem struct {
+	Name  string `json:"name"`
+	Lines int    `json:"lines"`
+}
+
+// builtinDictItems lists the engine's spray_dict resource (a YAML map of
+// file name to its lines) as the console's names-and-counts manifest.
+func builtinDictItems(data []byte) ([]builtinDictItem, error) {
+	var dicts map[string]string
+	if err := yaml.Unmarshal(data, &dicts); err != nil {
+		return nil, err
+	}
+	names := sortedKeys(dicts)
+	items := make([]builtinDictItem, 0, len(names))
+	for _, name := range names {
+		items = append(items, builtinDictItem{
+			Name:  strings.TrimSuffix(name, ".txt"),
+			Lines: countLines(dicts[name]),
+		})
+	}
+	return items, nil
+}
+
+func countLines(text string) int {
+	lines := 0
+	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) != "" {
+			lines++
+		}
+	}
+	return lines
+}
+
+// dictWords reads a dictionary file: one non-empty line per word.
+func dictWords(data []byte) []string {
+	var words []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			words = append(words, line)
+		}
+	}
+	return words
+}
+
+// dictName is a dictionary's identity: its file name without .txt.
+func dictName(path string) string {
+	return strings.TrimSuffix(filepath.Base(path), ".txt")
+}
+
+// generatedPath is true for an executioner's entry under <kind>/gen/.
+func generatedPath(path string) bool {
+	parts := strings.Split(path, "/")
+	return len(parts) >= 3 && parts[1] == "gen"
+}
+
+func sourceOf(path string) string {
+	if generatedPath(path) {
+		return "generated"
+	}
+	return "operator"
+}
+
+// readGeneratedBy reads the optional source sidecar written next to a
+// generated file. A missing or unreadable sidecar is simply absent; the
+// file's source is still generated.
+func readGeneratedBy(dir, path string) *GeneratedBy {
+	if !generatedPath(path) {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(path+".json")))
+	if err != nil {
+		return nil
+	}
+	var out GeneratedBy
+	if json.Unmarshal(data, &out) != nil {
+		return nil
+	}
+	return &out
 }
 
 // writeStateLocked reports what the node runs. The file is replaced whole, so
 // the console never reads a half-written state.
 func (e *Extension) writeStateLocked() {
-	e.updated = time.Now().UTC()
-	state := State{
-		Brick:     brickVersion,
-		UpdatedAt: e.updated,
-		Available: e.ready(),
-		Pending:   e.pending,
-		Error:     e.errText,
-		Builtin:   e.builtin,
-		Files:     make([]FileState, 0, len(e.applied)),
-	}
-	if !state.Available {
-		state.Reason = reasonNoEngines
-	}
-	for _, path := range sortedKeys(e.applied) {
-		state.Files = append(state.Files, e.applied[path].FileState)
-	}
+	state := e.stateLocked()
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		e.logger.Warnf("rules: encode state: %v", err)
@@ -530,12 +681,44 @@ func (e *Extension) writeStateLocked() {
 	}
 }
 
+// stateLocked is the report the node writes and `rules status` returns.
+func (e *Extension) stateLocked() State {
+	e.updated = time.Now().UTC()
+	state := State{
+		Brick:         brickVersion,
+		UpdatedAt:     e.updated,
+		Available:     e.ready(),
+		Pending:       e.pending,
+		Error:         e.errText,
+		Builtin:       e.builtin,
+		FallbackKinds: []string{},
+		Files:         make([]FileState, 0, len(e.applied)),
+	}
+	if !state.Available {
+		state.Reason = reasonNoEngines
+	}
+	for _, path := range sortedKeys(e.applied) {
+		state.Files = append(state.Files, e.applied[path].FileState)
+	}
+	return state
+}
+
+// moveForward keeps the modification time strictly increasing after a
+// same-size rewrite: the brick's signature is size plus modification time.
+func moveForward(path string, prev time.Time) {
+	info, err := os.Stat(path)
+	if err != nil || info.ModTime().After(prev) {
+		return
+	}
+	_ = os.Chtimes(path, prev.Add(time.Second), prev.Add(time.Second))
+}
+
 // signature lists the rule files under fingers/ and pocs/ with their size and
 // modification time. The writer moves the modification time forward on every
 // rewrite, so a same-size overwrite cannot hide.
 func signature(dir string) (string, map[string]string, error) {
 	digests := make(map[string]string)
-	for _, sub := range []string{"fingers", "pocs"} {
+	for _, sub := range []string{kindFingers, kindPOCs, kindDicts} {
 		err := filepath.WalkDir(filepath.Join(dir, sub), func(path string, entry fs.DirEntry, err error) error {
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil
@@ -543,7 +726,7 @@ func signature(dir string) (string, map[string]string, error) {
 			if err != nil {
 				return err
 			}
-			if entry.IsDir() || !isYAML(entry.Name()) {
+			if entry.IsDir() || !acceptedFile(sub, entry.Name()) {
 				return nil
 			}
 			info, err := entry.Info()
@@ -572,13 +755,21 @@ func signature(dir string) (string, map[string]string, error) {
 // kindOf classifies a rule file by its top-level directory. Anything else
 // under the directory is not a rule.
 func kindOf(path string) string {
-	switch {
-	case strings.HasPrefix(path, "fingers/"):
-		return kindFinger
-	case strings.HasPrefix(path, "pocs/"):
-		return kindPOC
+	for _, kind := range []string{kindFingers, kindPOCs, kindDicts} {
+		if strings.HasPrefix(path, kind+"/") {
+			return kind
+		}
 	}
 	return ""
+}
+
+// acceptedFile applies each kind's extension: dictionaries are .txt, the
+// other kinds are YAML.
+func acceptedFile(kind, name string) bool {
+	if kind == kindDicts {
+		return strings.EqualFold(filepath.Ext(name), ".txt")
+	}
+	return isYAML(name)
 }
 
 func isYAML(name string) bool {

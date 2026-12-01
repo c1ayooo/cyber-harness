@@ -68,8 +68,14 @@ are registered without a budget (已决 24). Figures are added lines against
 - **#5 exclude agent tools via CYBER_EXCLUDE_TOOLS**
   - moved to `pkg/assembly` (4zdesign/19 P6): `cmd/cyber-scan/cli.go`
 - **#6 native command invocation directories**
-  - hooks: `tools/gogo/gogo.go` (10), `tools/katana/katana.go` (7), `tools/neutron/neutron.go` (15), `tools/proton/command.go` (9), `tools/scan/command.go` (1), `tools/spray/spray.go` (1), `tools/toolargs/resolve.go` (15), `tools/zombie/zombie.go` (1)
+  - hooks: `tools/gogo/gogo.go` (10), `tools/katana/katana.go` (7), `tools/neutron/neutron.go` (15), `tools/proton/command.go` (9), `tools/scan/command.go` (2), `tools/spray/spray.go` (2), `tools/toolargs/resolve.go` (15), `tools/zombie/zombie.go` (1)
   - tests and docs: `tools/gogo/gogo_test.go`, `tools/neutron/neutron_test.go`, `tools/scan/command_test.go`
+- **the rules command keeps dictionary names (2026-12-01, 4zrcin 37 #07b)** — `-d <name>` and `scan --dict <name>` are dictionary names (built-in or instance), not file paths; the per-turn path resolver turned every relative value into the workdir path, so the spray layer's `pkg.Dicts` lookup missed and it tried to open the name as a file. The tools now restore a value the spray registry knows after resolution. `tools/toolargs/preserve.go` (fork-owned) is the shared helper; `tools/spray/additions_dicts.go` and `tools/scan/additions_dicts.go` supply the predicate. End-to-end proof: `exts/4zrulescmd` and 4zrcin's `scripts/acceptance/rules-dicts.sh`.
+  - hooks: `tools/scan/command.go` (1 added line), `tools/spray/spray.go` (1 added line)
+  - fork-owned files: `tools/toolargs/preserve.go`, `tools/toolargs/preserve_test.go`, `tools/spray/additions_dicts.go`, `tools/scan/additions_dicts.go`
+  - tests and docs: `tools/scan/command_test.go` (the instance-dictionary probe case)
+  - tests: `go test ./tools/toolargs ./tools/spray ./tools/scan ./exts/4zrulescmd`; the full engine gate and `make check-fork STRICT=1`.
+  - rollback: drop the two hook lines and the fork-owned files; `-d` is resolved as a path again.
 - **#7 null device arguments and environment contracts** — includes the 2026-11-20 change that passes the per-turn tool environment through the invocation context instead of the process-level baseEnv
   - hooks: `core/operation/operation.go` (0), `tools/terminal/bash.go` (3)
   - tests and docs: `exts/scanner/testdata/prompt_main_system.golden`, `exts/scanner/testdata/prompt_scanner_system.golden`, `exts/skills/assets/runtime/arsenal.md`, `tools/terminal/bash_test.go`
@@ -376,6 +382,26 @@ file whose directory is excluded; it is removed, and `.gitignore` is upstream ag
   - Rollback: restore the hostname comparison in `mitm.go` and the
     loopback-family match in `exemption.go`; the whole loopback family is
     exempt again and loopback plaintext HTTP returns past the fence.
+
+- **node rule sync rides an explicit-node sidecar (2026-12-01, 4zrcin ticket 15)** —
+  a remote full-engine node receives the control plane's instance rule library
+  over a new `4zrcin.RulesSync` sidecar, shaped like `4zrcin.NodeRouting`: the
+  envelope and the rules sync message carry no destination, so the control
+  plane wraps both and the Hub unwraps before forwarding. The node side is the
+  fork-owned extension `exts/4zrulesync` (new proto
+  `proto/types/4zrulessync.proto`, generated into that package); it borrows the
+  brick's `Sync` surface, writes the pushed snapshot atomically, prunes the
+  files a full mirror no longer names (`.node/` excepted), and answers with the
+  on-disk digest and the brick's state report. The payload helpers live in the
+  fork-owned `aop/payloads/rulessync.go`; the Hub forwarder in the fork-owned
+  `pkg/web/service/rulessync.go`.
+  - hooks: `pkg/web/service/application_dispatch.go` (3), `pkg/web/service/agents_mux.go` (3), `cmd/gen/main.go` (1)
+  - assembly: `pkg/assembly/engines_full.go` gains `rulessync.New()` (fork-owned file)
+  - tests: `exts/4zrulesync/extension_test.go`, `pkg/web/service/rulessync_test.go`
+  - Tests: `go test ./exts/4zrulesync ./pkg/web/service -run 'RulesSync|Push|Query|OldNode' -count=1`; `make check-fork STRICT=1`
+  - Rollback: delete the two hook calls and the assembly line; old nodes answer
+    `UNSUPPORTED_NAMESPACE` and the control plane records "node does not support
+    rule sync", with the protocol files left unused.
 
 ### Upstream files moved into fork-owned packages
 
@@ -1592,21 +1618,21 @@ an upstream change on the new path.
     Tests: `go test ./tools/arsenal -run TestE2E_ -count=1 -v` (skips with
     the reason where GitHub is unusable, downloads where it is not).
     Rollback: restore the previous test file.
-- **the scanner libraries pin their 4z maintenance branches (2026-12-01, 4zrcin 37 #02)** — the engine and the shell both replace gogo/v2, spray and zombie with the c1ayooo mirrors. Tickets 03–06 add typed runtime interfaces to these libraries, so each mirror now carries a `4z/additions` branch: the upstream commit 4zrcin pinned, plus a `FORK.md` registry and an empty `pkg/additions.go` placeholder — no behavior change. The pins move from the mirror `master` commits to those branch heads:
-  - `github.com/chainreactors/gogo/v2` → `github.com/c1ayooo/gogo/v2 v2.15.1-0.20261130182032-cb43706a3cbc` (branch `4z/additions`, base `a278b33d8744`; registry at the repo root, placeholder `v2/pkg/additions.go`)
-  - `github.com/chainreactors/spray` → `github.com/c1ayooo/spray v1.3.3-0.20261130182038-ff0fd353cbdc` (branch `4z/additions`, base `7ce7b850d447`; registry `FORK.md`, placeholder `pkg/additions.go`)
-  - `github.com/chainreactors/zombie` → `github.com/c1ayooo/zombie v1.3.1-0.20261130182038-a1dacb870cbf` (branch `4z/additions`, base `0d0df6fa50f5`, the tip of upstream's `fix/v1.3-outputch-race` branch rather than `master`; registry `FORK.md`, placeholder `pkg/additions.go`)
+- **the scanner libraries pin their 4z maintenance branches (2026-12-01, 4zrcin 37 #02)** — the engine and the shell both replace gogo/v2, spray and zombie with the c1ayooo mirrors. Tickets 03–06 add typed runtime interfaces to these libraries, so each mirror now carries a `4z/additions` branch: the upstream commit 4zrcin pinned, plus a `FORK.md` registry and an empty `pkg/additions.go` placeholder — no behavior change. The pins move from the mirror `master` commits to those branch heads (these are the ticket-02 values; the current table is in the "three lanes are integrated" entry below):
+  - `github.com/chainreactors/gogo/v2` → `github.com/c1ayooo/gogo/v2 v2.15.1-0.20261130182032-cb43706a3cbc` (branch `4z/additions`, base `a278b33d8744`; registry at the repo root, placeholder `v2/pkg/additions.go`; pin at ticket 02)
+  - `github.com/chainreactors/spray` → `github.com/c1ayooo/spray v1.3.3-0.20261130182038-ff0fd353cbdc` (branch `4z/additions`, base `7ce7b850d447`; registry `FORK.md`, placeholder `pkg/additions.go`; pin at ticket 02)
+  - `github.com/chainreactors/zombie` → `github.com/c1ayooo/zombie v1.3.1-0.20261130182038-a1dacb870cbf` (branch `4z/additions`, base `0d0df6fa50f5`, the tip of upstream's `fix/v1.3-outputch-race` branch rather than `master`; registry `FORK.md`, placeholder `pkg/additions.go`; pin at ticket 02)
   - manifests: `go.mod`, `go.sum`
   - Tests: each library's own full test command and its base-commit failures are recorded in its `FORK.md`; the engine's `go test ./...` and `make check-fork STRICT=1` pass on this pin.
   - Rollback: restore the previous require/replace versions in `go.mod` and `go.sum`; the library branches are additive and can stay.
 - **the spray pseudo-command sees the instance finger engine (2026-12-01, 4zrcin 37 #04)** — `spraycore.RunWithArgs` (the model-facing `spray` command) calls `option.Prepare` → `LoadDynamicFingers` → `pkg.LoadFingers`, which rebuilt `pkg.FingerEngine` from the resource bytes and dropped the sdk-injected engine and its instance fingerprints. The spray fork's `pkg.LoadFingers` now prefers a per-call copy of a live source registered with `pkg.SetFingerSource` (falling back to the resource rebuild when none is set); the copy carries the native finger slices and socket group, so `--finger-file` and URL files appended by `LoadDynamicFingers` stay on the copy and do not leak into the sdk's live container or the next call. The 4zgears spray module registers its current container through `InstallFingerSource`, and the scan assembly calls it once. The source is a closure, so every sdk `Reload` is visible on the next command instead of pinning the container that existed at registration time. The `scan` pipeline path is unchanged: it already re-applied the current container before each execute.
   - hooks: `tools/scan/engine/set.go` (1)
-  - manifests: `go.mod`, `go.sum` (`github.com/chainreactors/spray` → `github.com/c1ayooo/spray v1.3.3-0.20261130202907-523cc211cf14`; `github.com/chainreactors/sdk/spray` → `github.com/c1ayooo/4zgears/spray v0.0.0-20261130203024-031cefa134d4`)
+  - manifests: `go.mod`, `go.sum` (`github.com/chainreactors/spray` → `github.com/c1ayooo/spray v1.3.3-0.20261130202907-523cc211cf14`; `github.com/chainreactors/sdk/spray` → `github.com/c1ayooo/4zgears/spray v0.0.0-20261130203024-031cefa134d4`; pin at ticket 04)
   - tests: `go test ./tools/scan/engine -run TestSprayCommandSeesInstanceFingerChanges -count=1` (add / second add / delete / rewrite / `--finger-file` / no-residue next call); `go test -race ./exts/4zrules/... ./tools/scan/engine/... ./tools/spray/...`; `make check-fork STRICT=1`
   - Rollback: drop the `InstallFingerSource` call and restore the previous `spray`/`sdk/spray` pins; the spray command rebuilds from resources again and the instance fingers disappear from it.
 - **the spray pseudo-command sees the instance POCs (2026-12-01, 4zrcin 37 #05)** — `BuildPlugin` (`--poc`) loaded the POC templates from `LoadConfig("neutron")` or `--poc-config` on every call, never from the sdk neutron engine, so hot-added instance POCs were missed, a deleted one kept running and an overridden built-in used its old version. The spray fork's `LoadPocTemplates` now uses a live source registered with `pkg.SetPocSource` (a fresh slice; the per-call `--poc-config` directory is parsed and compiled onto the same slice, directory first so an explicit id wins), the 4zgears spray module registers `set.Neutron.Get` through `InstallPocSource`, and the scan assembly calls it once when a neutron engine exists. Without a source the function calls the upstream `LoadNeutron`/`LoadNeutronTemplatesFromDir`, so standalone behavior is unchanged.
   - hooks: `tools/scan/engine/set.go` (3 added here; the file's cumulative total is 15 with #04, #06 and #11b)
-  - manifests: `go.mod`, `go.sum` (`github.com/chainreactors/spray` → `github.com/c1ayooo/spray v1.3.3-0.20261130210818-58340f39ee0b`; `github.com/chainreactors/sdk/spray` → `github.com/c1ayooo/4zgears/spray v0.0.0-20261130210925-c9a45a5d779d`)
+  - manifests: `go.mod`, `go.sum` (`github.com/chainreactors/spray` → `github.com/c1ayooo/spray v1.3.3-0.20261130210818-58340f39ee0b`; `github.com/chainreactors/sdk/spray` → `github.com/c1ayooo/4zgears/spray v0.0.0-20261130210925-c9a45a5d779d`; pin at ticket 05)
   - tests: `go test ./tools/scan/engine -run TestSprayCommandSeesInstancePocChanges -count=1` (add / second add / delete / built-in override / `--poc-config` per-call + no-residue); `go test -race ./exts/4zrules/... ./tools/scan/engine/... ./tools/spray/... ./tools/neutron/...`; `make check-fork STRICT=1`
   - tests and docs: `exts/4zrules/rules_test.go` (the live-set reads take the brick lock, so the pre-existing `Get`/`RemovePocs` race is not reported under `-race`; no production behavior change)
   - Rollback: drop the `InstallPocSource` call and restore the previous `spray`/`sdk/spray` pins; the spray command loads POCs from the resource bytes again.
@@ -1617,9 +1643,21 @@ an upstream change on the new path.
   - Rollback: remove `spray_proton`/`found_keys` from the generator case/needs and the spray extras, delete the two `.bin` files and regenerate `template.go`; the spray library falls back to its embedded `.bin` again.
 - **found_filter_ext/found_filter_dir and the proton instance layers are wired (2026-12-01, 4zrcin 37 #11a)** — the generator already emitted the two filter keys, but nothing called `file.SetFilters`, so they were dead data. The SDK proton `Config.Load` now merges the instance template layer (`github.com/chainreactors/sdk/proton` additions: `AddInstanceTemplate`/`RemoveInstanceTemplate`/`SetInstanceTemplates`/`InstanceTemplates`, category `keys`/`spray`) into the resource templates before the CLI tag/id filters, with the instance id winning; the same fork-owned file holds the extension and directory filter layers (`AddInstanceFilterExt`/`SetInstanceFilterExts`/… and `…FilterDir`) and `ApplyFileFilters(provider)`, which parses `found_filter_ext`/`found_filter_dir` into `file.FilterConfig`, merges the instance entries and calls `file.SetFilters`. The proton command calls `sdkproton.ApplyFileFilters(c.resourceProvider)` before `sdkproton.NewEngine`, so the walk-level deny/skip lists are live on every call. The spray extract instance layer lives in the spray fork (`pkg/additions_extracts.go`), and the extract proof runs through `spray --extract`.
   - hooks: `tools/proton/command.go` (6 added here; the file carries 9 in total with the earlier provider hook)
-  - manifests: `go.mod`, `go.sum` (`github.com/chainreactors/spray` → `github.com/c1ayooo/spray v1.3.3-0.20261130235408-6bab7d8a1397`; `github.com/chainreactors/sdk` → `github.com/c1ayooo/4zgears v0.3.4-0.20261130235642-1ee3bd5bcbbe`)
+  - manifests: `go.mod`, `go.sum` (`github.com/chainreactors/spray` → `github.com/c1ayooo/spray v1.3.3-0.20261130235408-6bab7d8a1397`; `github.com/chainreactors/sdk` → `github.com/c1ayooo/4zgears v0.3.4-0.20261130235642-1ee3bd5bcbbe`; pin at ticket 11a)
   - tests: `go test ./tools/proton -run 'TestE2E_ProtonInstance|TestE2E_ProtonTemplatePathPerCall' -count=1`; `go test ./tools/scan/engine -run TestSprayExtractInstanceChanges -count=1`; `go test -race ./tools/proton/... ./tools/scan/engine/... ./tools/spray/... ./exts/proton/...`; `make check-fork STRICT=1`
   - Rollback: drop the `ApplyFileFilters` call and the `mergeInstanceTemplates` hook; restore the previous spray/sdk pins. The filter keys stay dead and the instance templates/filters disappear.
+
+- **Three lanes are integrated (2026-12-01, 4zrcin 37 #29)** — `integrate/37-ab` (the A+B pre-integration of #23) merged C's `feat/37-07-tracer-dicts` here; 20/16/13 work on this tree. The current pin table (identical in both `go.mod` files):
+  - `github.com/chainreactors/gogo/v2` → `github.com/c1ayooo/gogo/v2 v2.15.1-0.20261201010853-1d3236903308`
+  - `github.com/chainreactors/spray` → `github.com/c1ayooo/spray v1.3.3-0.20261201010828-4643f0fa8078`
+  - `github.com/chainreactors/zombie` → `github.com/c1ayooo/zombie v1.3.1-0.20261201010839-f693ef667653`
+  - `github.com/chainreactors/sdk` → `github.com/c1ayooo/4zgears v0.3.4-0.20261201013037-7e1e612b6e67`
+  - `github.com/chainreactors/sdk/gogo` → `github.com/c1ayooo/4zgears/gogo v0.0.0-20261201013037-7e1e612b6e67`
+  - `github.com/chainreactors/sdk/spray` → `github.com/c1ayooo/4zgears/spray v0.0.0-20261201013037-7e1e612b6e67`
+  - `github.com/chainreactors/sdk/zombie` → `github.com/c1ayooo/4zgears/zombie v0.0.0-20261201013037-7e1e612b6e67`
+  - manifests: `go.mod`, `go.sum`
+  - the pins in the #02/#04/#05/#11a entries above are the values at those tickets; a rollback starts from the current `go.mod` and goes back to the group before the ticket in question.
+  - the merge combines the registered hooks only: `tools/scan/engine/set.go` still carries 15 added lines, and `tools/scan/engine/ports.go`, `tools/toolargs/preserve.go` stay fork-owned.
 
 ## Superseded patches
 

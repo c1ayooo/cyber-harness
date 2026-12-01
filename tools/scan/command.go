@@ -96,6 +96,7 @@ func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any
 	ctx = withInvocationProxy(ctx, egress.ProxyURL)
 	// Command output is consumed by agents and remote hosts as plain text.
 	args := c.ResolvePaths(ctx, execution, scanFileFlags)
+	args = toolargs.PreserveFlagValues(execution.Args, args, scanFileFlags, namedDictionary)
 	if !slices.Contains(args, "--no-color") {
 		args = append(slices.Clone(args), "--no-color")
 	}

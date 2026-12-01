@@ -322,6 +322,11 @@ func TestLoadAppliesTheDirectoryAndWritesTheNodeFiles(t *testing.T) {
 	write(t, dir, "pocs/brick.yaml", pocNamed("brick-poc", "brick poc"))
 	set := engines(t)
 	builtin := Counts{Fingers: set.Fingers.Count(), Pocs: len(set.Neutron.Get())}
+	dicts, err := builtinDictItems(set.Resources.SprayConfig("spray_dict"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	builtin.Dicts = len(dicts)
 	brick := New(rulesconfig.Config{Dir: dir})
 	load(t,
 		extension.Provided[telemetry.Logger](telemetry.NopLogger()),
@@ -347,13 +352,13 @@ func TestLoadAppliesTheDirectoryAndWritesTheNodeFiles(t *testing.T) {
 	if !state.Available || state.Builtin != builtin {
 		t.Fatalf("state = available %v builtin %+v; want available with builtin %+v", state.Available, state.Builtin, builtin)
 	}
-	if got := file(t, state, "fingers/custom/brick.yaml"); got.State != stateApplied || got.Kind != kindFinger {
+	if got := file(t, state, "fingers/custom/brick.yaml"); got.State != stateApplied || got.Kind != kindFingers {
 		t.Fatalf("fingerprint record = %+v", got)
 	}
-	if got := file(t, state, "pocs/brick.yaml"); got.State != stateApplied || got.Kind != kindPOC || got.Compiled != 1 {
+	if got := file(t, state, "pocs/brick.yaml"); got.State != stateApplied || got.Kind != kindPOCs || got.Compiled != 1 {
 		t.Fatalf("POC record = %+v", got)
 	}
-	for _, name := range []string{"builtin-fingers-http.json", "builtin-fingers-socket.json", "builtin-pocs.yaml"} {
+	for _, name := range []string{"builtin-fingers-http.json", "builtin-fingers-socket.json", "builtin-pocs.yaml", "builtin-dicts.json"} {
 		info, err := os.Stat(filepath.Join(dir, NodeDir, name))
 		if err != nil || info.Size() == 0 {
 			t.Fatalf("node file %s: %v", name, err)
