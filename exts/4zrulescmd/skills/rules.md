@@ -57,7 +57,9 @@ rules status
   before `put` to avoid generating a dictionary that exhausts node memory.
 - `status` prints the node's report: availability, pending state, built-in
   counts, the per-file state the node wrote, and any hand-off that did not
-  complete (`handoff <engine>: <reason> (<time>)`).
+  complete (`handoff <engine>: <reason> (<time>)`). The state file always
+  carries a `handoffs` map; when nothing is pending it is `{}` (the canonical
+  empty shape), not an absent key.
 
 ## Kinds used per call, not kept in the library
 
@@ -105,7 +107,7 @@ deleting the rule deletes it too.
 
 The command prints exactly one of:
 
-- `applied: <path> (<kind>, N lines)` for a dictionary, or `N entries` for a fingerprint/POC file — the engines accepted it now.
+- `applied: <path> (<kind>, N lines)` for a dictionary, or `N entries` for a fingerprint/POC file — the engines accepted it now. For `spray-common` the count is the number of keyword values: a file with one key and nine values reports nine lines, the same line semantics as a dictionary.
 - `pending: <path> is on disk; a scan is running, it applies before the next scan call`
 - `handoff pending: <path> — the rule is in the library, but gogo or zombie still runs the previous version; the node retries when it is idle`
 - `failed: <engine reason>` — the file was rejected; the previous version (if
