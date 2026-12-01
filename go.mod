@@ -13,7 +13,7 @@ require (
 	github.com/carapace-sh/carapace v1.16.3
 	github.com/chainreactors/crtm v0.0.3-0.20260924103954-9432523918ae
 	github.com/chainreactors/fingers v1.2.2-0.20260714063144-070758342f45
-	github.com/chainreactors/gogo/v2 v2.15.1-0.20261130233658-0ac251ea2e15
+	github.com/chainreactors/gogo/v2 v2.15.1-0.20261201004013-1f7b63892976
 	github.com/chainreactors/ioa v0.1.2-0.20261114095210-c8126691b2f2
 	github.com/chainreactors/libcstx/go v0.4.2-0.20260915062605-a4bd085cbb12
 	github.com/chainreactors/logs v0.0.0-20260624034259-9aaea4aa52cc
@@ -383,7 +383,7 @@ replace (
 	github.com/chainreactors/files => github.com/c1ayooo/files v0.0.0-20240716182835-7884ee1e77f0
 	github.com/chainreactors/fingers => github.com/c1ayooo/fingers v1.2.2-0.20260714063144-070758342f45
 
-	github.com/chainreactors/gogo/v2 => github.com/c1ayooo/gogo/v2 v2.15.1-0.20261130233658-0ac251ea2e15
+	github.com/chainreactors/gogo/v2 => github.com/c1ayooo/gogo/v2 v2.15.1-0.20261201004013-1f7b63892976
 	github.com/chainreactors/ioa => github.com/c1ayooo/ioa v0.1.2-0.20261114095210-c8126691b2f2
 	github.com/chainreactors/libcstx/go => github.com/c1ayooo/libcstx/go v0.4.2-0.20260915062605-a4bd085cbb12
 	github.com/chainreactors/logs => github.com/c1ayooo/logs v0.0.0-20260624034259-9aaea4aa52cc
@@ -394,7 +394,7 @@ replace (
 	github.com/chainreactors/proxyclient => github.com/c1ayooo/proxyclient v1.1.1-0.20260728110701-74504679dc47
 	github.com/chainreactors/proxyclient/extra => github.com/c1ayooo/proxyclient/extra v0.0.0-20260527160727-36cf133952c3
 	github.com/chainreactors/sdk => github.com/c1ayooo/4zgears v0.3.4-0.20261128085002-6d95d1bd74c1
-	github.com/chainreactors/sdk/gogo => github.com/c1ayooo/4zgears/gogo v0.0.0-20261130204907-77a704118609
+	github.com/chainreactors/sdk/gogo => github.com/c1ayooo/4zgears/gogo v0.0.0-20261201004013-52c87b8593c0
 	github.com/chainreactors/sdk/spray => github.com/c1ayooo/4zgears/spray v0.0.0-20260708104745-dcad8620f5e9
 	github.com/chainreactors/sdk/zombie => github.com/c1ayooo/4zgears/zombie v0.0.0-20261130224723-c9651d654e38
 	github.com/chainreactors/spray => github.com/c1ayooo/spray v1.3.3-0.20261130233706-a7db186a7774

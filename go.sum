@@ -194,8 +194,8 @@ github.com/buger/jsonparser v1.1.2/go.mod h1:6RYKKt7H4d4+iWqouImQ9R2FZql3VbhNgx2
 github.com/bwesterb/go-ristretto v1.2.0/go.mod h1:fUIoIZaG73pV5biE2Blr2xEzDoMj7NFEuV9ekS419A0=
 github.com/c1ayooo/4zgears v0.3.4-0.20261128085002-6d95d1bd74c1 h1:uQ9jpt5QD2Dqp6KSKNwfJwN77t9Xw8IARDhIE87mgyk=
 github.com/c1ayooo/4zgears v0.3.4-0.20261128085002-6d95d1bd74c1/go.mod h1:SkcTgyo+bDEV44sLBX2+1G0UfmDdJaRCkqnyc5rEdmo=
-github.com/c1ayooo/4zgears/gogo v0.0.0-20261130204907-77a704118609 h1:Jac/7CvYeMCl87yV5FIgDCiPSyx6U77AeU1M8O7HWCI=
-github.com/c1ayooo/4zgears/gogo v0.0.0-20261130204907-77a704118609/go.mod h1:2s9c3JVh33o+RLK/ATVoHPtLsln7oq3EZRCu6IIwFok=
+github.com/c1ayooo/4zgears/gogo v0.0.0-20261201004013-52c87b8593c0 h1:kXJDuYeVW8TRmR7CO/YDWQioKwre+A9lqLT/d5xk4JI=
+github.com/c1ayooo/4zgears/gogo v0.0.0-20261201004013-52c87b8593c0/go.mod h1:2s9c3JVh33o+RLK/ATVoHPtLsln7oq3EZRCu6IIwFok=
 github.com/c1ayooo/4zgears/spray v0.0.0-20260708104745-dcad8620f5e9 h1:ImUIdWNZ6fbyUpMPPbHvuiIbRW41aMHsB65+Lbkn7IA=
 github.com/c1ayooo/4zgears/spray v0.0.0-20260708104745-dcad8620f5e9/go.mod h1:rb6iY0hDiAvyPc3YuzlrcNV8vyMqWnz9SJUOi6LJbpY=
 github.com/c1ayooo/4zgears/zombie v0.0.0-20261130224723-c9651d654e38 h1:HQf4T8Nc3F3yZLSQkyJKO16AB/GpbTVlLIC4I5Hxhv8=
@@ -206,8 +206,8 @@ github.com/c1ayooo/files v0.0.0-20240716182835-7884ee1e77f0 h1:UA42+5djIXEo/NbrO
 github.com/c1ayooo/files v0.0.0-20240716182835-7884ee1e77f0/go.mod h1:NSxGNMRWryAyrDzZpVwmujI22wbGw6c52bQOd5zEvyU=
 github.com/c1ayooo/fingers v1.2.2-0.20260714063144-070758342f45 h1:ELhH5NtukBkhOB1qpbmzcDk0BpJyakM+eJYg4EKwTHk=
 github.com/c1ayooo/fingers v1.2.2-0.20260714063144-070758342f45/go.mod h1:ba7u/7/I9yV7TvuWj+VV9QYz9NmlLdh6UK9kxRRft+E=
-github.com/c1ayooo/gogo/v2 v2.15.1-0.20261130233658-0ac251ea2e15 h1:tSB0c/6PKRPLt8kbKbFD1/lk7T+no13wzTn8vzPFczg=
-github.com/c1ayooo/gogo/v2 v2.15.1-0.20261130233658-0ac251ea2e15/go.mod h1:Em8DiV1Rh59FCd9zN4RQBi3RnUt9yPWD/oxPEPTyXIk=
+github.com/c1ayooo/gogo/v2 v2.15.1-0.20261201004013-1f7b63892976 h1:w2I4ce/XA+xbmMKjtPaQmNWae6kBe49t6jFCZoNhFy0=
+github.com/c1ayooo/gogo/v2 v2.15.1-0.20261201004013-1f7b63892976/go.mod h1:Em8DiV1Rh59FCd9zN4RQBi3RnUt9yPWD/oxPEPTyXIk=
 github.com/c1ayooo/ioa v0.1.2-0.20261114095210-c8126691b2f2 h1:SW5yoDgp3uU6pgfp/Kb61kmFbuoPHdWeB622HEG6mnQ=
 github.com/c1ayooo/ioa v0.1.2-0.20261114095210-c8126691b2f2/go.mod h1:IqHyULc67RKEmr9qsyPpJzgSGJRK8JeRXXXVthQu5Z8=
 github.com/c1ayooo/katana v1.6.2-0.20260914161750-0811dfe2d87c h1:VrjStSkrQ7TwVeQTVEhuoknmj6bOIfPWOJ8mO4fRkwQ=

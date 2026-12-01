@@ -124,6 +124,11 @@ func InitWithOptions(ctx context.Context, opts resources.Options, logger telemet
 		logger.Warnf("%s", telemetry.StartupLine("fail", "gogo", err.Error()))
 	} else {
 		set.Gogo = gogoEngine
+		// The sdk path never loads the extract presets, so --extract <name>
+		// would compile the name as a regexp; load them once here.
+		if err := gogoEngine.LoadExtractors(); err != nil {
+			logger.Warnf("%s", telemetry.StartupLine("skip", "gogo-extract", err.Error()))
+		}
 		logger.Infof("%s", telemetry.StartupOK("gogo", ""))
 	}
 

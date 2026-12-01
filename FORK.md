@@ -171,7 +171,7 @@ file whose directory is excluded; it is removed, and `.gitignore` is upstream ag
   - manifests: `.gitmodules`, `tools/templates`
   - generated data: `tools/proton/resources/data/found_filter_dir.bin`, `tools/proton/resources/data/found_keys.bin`, `tools/proton/resources/data/found_spray.bin` (written by `make resources`, 4zdesign/19 §5.3); the 2026-11-29 rules bump (1423d61f) regenerated `tools/resources/data/neutron.bin` and `tools/resources/data/http.bin` the same way
 - **Rule hot reload borrows the live engine set (2026-11-28, 4zrcin docs/rules.md)** — and, since 2026-12-01 (4zrcin ticket 37-06), hands the live rule sets to the zombie engine
-  - hooks: `exts/scanner/extension.go`, `tools/scan/engine/set.go` (6)
+  - hooks: `exts/scanner/extension.go`, `tools/scan/engine/set.go` (11, the file's cumulative total; this hook is 6 of them)
   - the zombie engine rebuilds its fingerprint engine and `info.zombie`
     templates from the resource bytes on every call; the set.go hook installs
     the live sources from the running sdk engines right after the engine is
@@ -181,6 +181,18 @@ file whose directory is excluded; it is removed, and `.gitignore` is upstream ag
     `TestHotZombieTemplateIsListedByTheNextZombieCall`, plus
     `exts/4zrules` `TestZombieCallsAreHeldFromStartToCompletion`. Rollback:
     delete the `InstallLiveSources` call; zombie is back on the bytes.
+- **Extract presets are loaded when the engine set is built (2026-12-01, 4zrcin ticket 37-11b)**
+  - hooks: `tools/scan/engine/set.go` (11, the file's cumulative total; this hook is 5 of them)
+  - the sdk-gogo path never calls `pkg.LoadExtractor`, so `--extract <preset
+    name>` compiled the name as a regexp. Right after the gogo engine is built
+    the set calls the pure-addition `LoadExtractors` (4zgears
+    `gogo/additions.go`) once; `-P extract` keeps reloading on demand, and a
+    hot instance preset is merged in by the gogo fork's `LoadExtractor` hook.
+    Tests: `tools/scan/engine`
+    `TestBuiltinExtractPresetIsLoadedForTheNextGogoCall`,
+    `TestHotExtractPresetIsUsedByTheNextGogoCall`,
+    `TestExtractSelectionDoesNotOutliveTheCall`. Rollback: delete the
+    `LoadExtractors` call; preset names are compiled as regexps again.
 - **The zombie rule flags travel with the session work directory (2026-12-01, 4zrcin ticket 37-09)** — `--userrule`/`--pwdrule` are per-turn file arguments (a relative path is the session work directory's), while a preset rule name must survive that resolution
   - hooks: `tools/zombie/zombie.go` (13)
   - the two flags join `zombieFileFlags`, and `toolargs.PreserveFlagValues`
