@@ -1680,6 +1680,23 @@ an upstream change on the new path.
     `exts/pty/router.go`; delete the two new files. Terminal and file streams
     return to dropping output that lands in the last interval.
 
+- **the embedded inbox host (2026-12-01, 4zrcin ticket 38-01)** — 4zrcin hosts
+  the inbox router inside the control plane (decision A: no separate
+  `zrcin node inbox` process). Upstream's edge is `runInbox`: stdin input,
+  stdout progress and a CLI process context. The fork-owned
+  `pkg/assembly/inbox_host.go` reuses the same profile
+  (`newCyberScanProfile` in `RunModeInbox`), the same `loadAgentProfile`
+  (startup probe included) and the same `Router.Submit` / `Receipt.Wait`
+  contract; only the process edge is new. State-directory exclusivity and the
+  routing→pending crash reset stay in the upstream store.
+  - hooks: none — upstream files are untouched.
+  - fork-owned new files: `pkg/assembly/inbox_host.go`,
+    `pkg/assembly/inbox_host_test.go`.
+  - Tests: `go test ./pkg/assembly -run TestInboxHost -count=1`;
+    `make check-fork STRICT=1`.
+  - Rollback: delete the two new files and the 4zrcin `internal/inboxhost`
+    caller; the CLI `cyber-scan inbox` path is unaffected.
+
 ## Superseded patches
 
 These commits were on `tianwu/fixes` and are intentionally **not** carried after
