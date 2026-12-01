@@ -13,7 +13,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/chainreactors/cyber/core/extension"
 	coretool "github.com/chainreactors/cyber/core/tool"
@@ -40,7 +42,9 @@ Usage:
 assume a kind is supported. A write lands in <kind>/gen/<name><ext> only and
 never touches operator rules outside gen/. The command returns the node's
 verdict immediately: applied, pending (a scan is running; the change applies
-before the next scan call), or failed with the reason. The source block of a
+before the next scan call), handoff pending (the rule is in the library but a
+consumer has not taken it yet; the node retries when idle), or failed with the
+reason. The source block of a
 generated file is written beside it as <path>.json when the session identity is
 available. Read the full reference at ` + URI + `rules.md.`
 
@@ -178,14 +182,14 @@ func requireCount(positional []string, want int, name string) error {
 }
 
 func (e *Extension) kinds(out io.Writer) error {
-	for _, kind := range e.runtime.Kinds() {
-		fmt.Fprintf(out, "- %s (%s) builtin %d", kind.ID, strings.Join(kind.Extensions, ", "), kind.Builtin)
-		if len(kind.Names) > 0 {
+	for _, group := range groupKinds(e.runtime.Kinds()) {
+		fmt.Fprintf(out, "- %s (%s) builtin %d", group.id, strings.Join(group.extensions, ", "), group.builtin)
+		if len(group.names) > 0 {
 			fmt.Fprint(out, ":")
-			for _, name := range kind.Names {
+			for _, name := range group.names {
 				fmt.Fprintf(out, " %s(%d)", name.Name, name.Lines)
 			}
-		} else if kind.Builtin > 0 {
+		} else if group.builtin > 0 {
 			fmt.Fprint(out, " (use get --builtin <name> for one entry)")
 		}
 		fmt.Fprintln(out)
@@ -195,6 +199,59 @@ func (e *Extension) kinds(out io.Writer) error {
 		fmt.Fprintf(out, "unavailable: %s\n", state.Reason)
 	}
 	return nil
+}
+
+// kindGroup is one bullet of `rules kinds`. A routed kind (proton/keys,
+// proton/spray, proton/spray-proton) is one library kind with three
+// addressable directories, so it prints as one line that names the routes.
+type kindGroup struct {
+	id         string
+	routes     []string
+	extensions []string
+	builtin    int
+	names      []rulesext.BuiltinName
+}
+
+// groupKinds folds the routed kinds into their family line; the command keeps
+// no list of which kinds those are, the "/" in the runtime kind is the signal.
+func groupKinds(kinds []rulesext.Kind) []kindGroup {
+	var groups []kindGroup
+	for _, kind := range kinds {
+		family, route, routed := strings.Cut(kind.ID, "/")
+		if !routed {
+			groups = append(groups, kindGroup{
+				id: kind.ID, extensions: kind.Extensions, builtin: kind.Builtin, names: kind.Names,
+			})
+			continue
+		}
+		if len(groups) == 0 || groups[len(groups)-1].id != family || len(groups[len(groups)-1].routes) == 0 {
+			groups = append(groups, kindGroup{id: family, extensions: kind.Extensions})
+		}
+		last := &groups[len(groups)-1]
+		last.routes = append(last.routes, route)
+		last.builtin += kind.Builtin
+		last.names = append(last.names, kind.Names...)
+		for _, ext := range kind.Extensions {
+			if !containsString(last.extensions, ext) {
+				last.extensions = append(last.extensions, ext)
+			}
+		}
+	}
+	for i := range groups {
+		if len(groups[i].routes) > 0 {
+			groups[i].id = groups[i].id + " (" + strings.Join(groups[i].routes, ", ") + ")"
+		}
+	}
+	return groups
+}
+
+func containsString(values []string, wanted string) bool {
+	for _, value := range values {
+		if value == wanted {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *Extension) put(ctx context.Context, execution *coretool.Execution, args []string, out io.Writer) (any, error) {
@@ -278,7 +335,20 @@ func (e *Extension) status(out io.Writer) (any, error) {
 	if state.Error != "" {
 		fmt.Fprintf(out, "error: %s\n", state.Error)
 	}
-	fmt.Fprintf(out, "builtin: fingers=%d pocs=%d dicts=%d\n", state.Builtin.Fingers, state.Builtin.Pocs, state.Builtin.Dicts)
+	fmt.Fprintf(out, "builtin: fingers=%d pocs=%d dicts=%d spray-rules=%d spray-common=%d extract=%d proton=%d proton-filters=%d\n",
+		state.Builtin.Fingers, state.Builtin.Pocs, state.Builtin.Dicts,
+		state.Builtin.SprayRules, state.Builtin.SprayCommon, state.Builtin.Extract,
+		state.Builtin.Proton, state.Builtin.ProtonFilters)
+	if len(state.Handoffs) > 0 {
+		keys := make([]string, 0, len(state.Handoffs))
+		for key := range state.Handoffs {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			fmt.Fprintf(out, "handoff %s: %s (%s)\n", key, state.Handoffs[key].Error, state.Handoffs[key].At.Format(time.RFC3339))
+		}
+	}
 	fmt.Fprintf(out, "files: %d\n", len(state.Files))
 	for _, file := range state.Files {
 		fmt.Fprintf(out, "- %s  %s  %s  %d lines", file.Path, file.Kind, file.State, file.Lines)
@@ -315,6 +385,8 @@ func verdictText(verdict rulesext.Verdict) string {
 		return fmt.Sprintf("applied: %s (%s, %d %s)", verdict.Path, verdict.Kind, verdict.Lines, unit)
 	case "pending":
 		return fmt.Sprintf("pending: %s is on disk; a scan is running, it applies before the next scan call", verdict.Path)
+	case "handoff_pending":
+		return fmt.Sprintf("handoff pending: %s (%s)", verdict.Reason, verdict.Path)
 	default:
 		return "failed: " + verdict.Reason
 	}

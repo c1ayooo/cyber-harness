@@ -51,8 +51,8 @@ func TestDictionaryStateAndBuiltinManifest(t *testing.T) {
 	write(t, dir, "dicts/words.txt", "one\ntwo\n")
 	check(brick)
 	state := readState(t, dir)
-	if state.Brick != 3 {
-		t.Fatalf("brick = %d, want 3", state.Brick)
+	if state.Brick != 4 {
+		t.Fatalf("brick = %d, want 4", state.Brick)
 	}
 	if state.FallbackKinds == nil || len(state.FallbackKinds) != 0 {
 		t.Fatalf("fallback_kinds = %v; the engine compiles these resources, so none is a fallback", state.FallbackKinds)

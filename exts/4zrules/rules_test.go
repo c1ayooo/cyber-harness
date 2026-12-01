@@ -327,6 +327,11 @@ func TestLoadAppliesTheDirectoryAndWritesTheNodeFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	builtin.Dicts = len(dicts)
+	builtin.SprayRules = 3
+	builtin.SprayCommon = 9
+	builtin.Extract = 18
+	builtin.Proton = 239
+	builtin.ProtonFilters = 140
 	brick := New(rulesconfig.Config{Dir: dir})
 	load(t,
 		extension.Provided[telemetry.Logger](telemetry.NopLogger()),
@@ -358,7 +363,11 @@ func TestLoadAppliesTheDirectoryAndWritesTheNodeFiles(t *testing.T) {
 	if got := file(t, state, "pocs/brick.yaml"); got.State != stateApplied || got.Kind != kindPOCs || got.Compiled != 1 {
 		t.Fatalf("POC record = %+v", got)
 	}
-	for _, name := range []string{"builtin-fingers-http.json", "builtin-fingers-socket.json", "builtin-pocs.yaml", "builtin-dicts.json"} {
+	for _, name := range []string{
+		"builtin-fingers-http.json", "builtin-fingers-socket.json", "builtin-pocs.yaml",
+		"builtin-dicts.json", "builtin-spray-rules.json", "builtin-spray-common.json",
+		"builtin-extract.json", "builtin-proton.json", "builtin-proton-filters.json",
+	} {
 		info, err := os.Stat(filepath.Join(dir, NodeDir, name))
 		if err != nil || info.Size() == 0 {
 			t.Fatalf("node file %s: %v", name, err)

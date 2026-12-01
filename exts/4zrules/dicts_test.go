@@ -101,7 +101,9 @@ func runSprayDict(t *testing.T, set *engine.Set, target, dict string) error {
 	if err != nil {
 		t.Fatalf("spray engine: %v", err)
 	}
-	t.Cleanup(func() { _ = engine.Close() })
+	// Close at return, not at test end: the next call writes the instance
+	// layers, and a lingering runner goroutine would race with it.
+	defer func() { _ = engine.Close() }()
 	opts := spraycore.RunOptions{
 		Output:        io.Discard,
 		DefaultConfig: filepath.Join(t.TempDir(), "no-spray-config.yaml"),

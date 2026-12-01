@@ -12,7 +12,9 @@ import (
 	"strings"
 	"time"
 
+	sdkgo "github.com/chainreactors/sdk/gogo"
 	sdktypes "github.com/chainreactors/sdk/pkg/types"
+	sdkzombie "github.com/chainreactors/sdk/zombie"
 	spraypkg "github.com/chainreactors/spray/pkg"
 	"gopkg.in/yaml.v3"
 )
@@ -22,12 +24,13 @@ import (
 const NodeDir = ".node"
 
 // brickVersion is the state file's shape.
-const brickVersion = 3
+const brickVersion = 4
 
 // What the node did with one instance file.
 const (
-	stateApplied = "applied"
-	stateFailed  = "failed"
+	stateApplied        = "applied"
+	stateFailed         = "failed"
+	stateHandoffPending = "handoff_pending"
 )
 
 // The kinds of rule file, named by their top-level directory.
@@ -36,6 +39,15 @@ const (
 	kindPOCs    = "pocs"
 	kindDicts   = "dicts"
 )
+
+// kindOrder is every directory the brick applies, in the order the signature
+// walks them. Proton is one status kind whose files live in three routed
+// subdirectories; proton-filters has no command-addressable identity.
+var kindOrder = []string{
+	kindFingers, kindPOCs, kindDicts,
+	kindSprayRules, kindSprayCommon, kindExtract,
+	kindProton, kindProtonFilters,
+}
 
 const (
 	reasonNoEngines = "the node has no scanner engines"
@@ -94,11 +106,32 @@ type changes struct {
 	pocs    bool
 }
 
-// Counts is how many rules of each kind a node runs.
+// The three hand-offs are function variables so a test can inject a failure;
+// production values call the typed SDK methods.
+var (
+	handoffGogoFingers = func(e *sdkgo.Engine) error { return e.ReapplyFingers() }
+	handoffGogoPOCs    = func(e *sdkgo.Engine) error { return e.ReapplyNeutron() }
+	handoffZombie      = func(e *sdkzombie.Engine, ctx context.Context) error { return e.ReloadRules(ctx) }
+)
+
+const (
+	handoffGogoFingersKey = "gogo_fingers"
+	handoffGogoPOCsKey    = "gogo_pocs"
+	handoffZombieKey      = "zombie"
+)
+
+// Counts is how many rules of each kind a node runs. The keys are the
+// library's kind directories, the same names the state file's files[].kind and
+// the built-in manifests use.
 type Counts struct {
-	Fingers int `json:"fingers"`
-	Pocs    int `json:"pocs"`
-	Dicts   int `json:"dicts"`
+	Fingers       int `json:"fingers"`
+	Pocs          int `json:"pocs"`
+	Dicts         int `json:"dicts"`
+	SprayRules    int `json:"spray-rules"`
+	SprayCommon   int `json:"spray-common"`
+	Extract       int `json:"extract"`
+	Proton        int `json:"proton"`
+	ProtonFilters int `json:"proton-filters"`
 }
 
 // State is what the brick writes back for the console (4zrcin docs/rules.md).
@@ -114,15 +147,30 @@ type State struct {
 	Builtin   Counts    `json:"builtin"`
 	// FallbackKinds lists kinds whose built-in content came from a library's
 	// embedded fallback rather than generated resources. None do today.
-	FallbackKinds []string    `json:"fallback_kinds"`
-	Files         []FileState `json:"files"`
+	FallbackKinds []string                `json:"fallback_kinds"`
+	Handoffs      map[string]HandoffState `json:"handoffs"`
+	Files         []FileState             `json:"files"`
+}
+
+// HandoffState is one consumer that did not take a change the engines
+// accepted. The brick retries it on the next idle pass and clears it when the
+// consumer takes the change.
+type HandoffState struct {
+	Error string    `json:"error"`
+	At    time.Time `json:"at"`
 }
 
 // parsed is one instance file read into the types its kind needs.
 type parsed struct {
-	pocs    []*sdktypes.Template
-	fingers sdktypes.Fingers
-	dicts   []string
+	pocs        []*sdktypes.Template
+	fingers     sdktypes.Fingers
+	dicts       []string
+	sprayRules  []parsedSprayRules
+	sprayCommon []parsedSprayCommon
+	extracts    []parsedExtract
+	protons     []parsedProton
+	filterExts  []string
+	filterDirs  []string
 }
 
 // ready reports whether the set carries the engines the brick mutates.
@@ -141,7 +189,7 @@ func (e *Extension) refreshLocked(ctx context.Context) {
 		}
 		return
 	}
-	if e.known && signature == e.signature && e.errText == "" {
+	if e.known && signature == e.signature && e.errText == "" && len(e.handoffs) == 0 {
 		return
 	}
 	e.errText = ""
@@ -150,6 +198,11 @@ func (e *Extension) refreshLocked(ctx context.Context) {
 			e.pending = true
 			e.writeStateLocked()
 		}
+		return
+	}
+	if e.known && signature == e.signature && e.errText == "" {
+		e.retryHandoffsLocked(ctx, nil)
+		e.writeStateLocked()
 		return
 	}
 	e.applyLocked(ctx, signature, files)
@@ -186,7 +239,16 @@ func (e *Extension) applyLocked(ctx context.Context, signature string, files map
 		record.Source = sourceOf(path)
 		record.GeneratedBy = readGeneratedBy(e.config.Dir, path)
 
-		content, err := os.ReadFile(filepath.Join(e.config.Dir, filepath.FromSlash(path)))
+		full := filepath.Join(e.config.Dir, filepath.FromSlash(path))
+		if info, statErr := os.Stat(full); statErr == nil && info.Size() > MaxGeneratedFileSize {
+			// Oversized instance files are marked and never read.
+			e.takeOut(previous, &changed)
+			record.State = stateFailed
+			record.Reason = fmt.Sprintf("the file is larger than %d MiB", MaxGeneratedFileSize>>20)
+			e.applied[path] = record
+			continue
+		}
+		content, err := os.ReadFile(full)
 		var read parsed
 		if err == nil {
 			read, err = parse(path, content)
@@ -221,37 +283,78 @@ func (e *Extension) applyLocked(ctx context.Context, signature string, files map
 	if e.set.Index != nil {
 		e.set.Index.BuildWithFingers(e.set.Fingers.Fingers(), e.set.Fingers.Aliases(), e.set.Neutron.Get())
 	}
-	e.handoffLocked(ctx, changed, fingersReloaded)
+	attempted := e.handoffLocked(ctx, changed, fingersReloaded)
+	e.retryHandoffsLocked(ctx, attempted)
 	e.writeStateLocked()
 }
 
 // handoffLocked hands a changed set to the consumers that keep their own copy
 // of what the sdk engines hold: gogo (fingerprints and POCs) and zombie (rules
-// and templates). It is the single place these calls live; each failure is
-// logged and the pass continues. Ticket 20 turns this into a recorded,
-// retried hand-off.
-func (e *Extension) handoffLocked(ctx context.Context, changed changes, fingersReloaded bool) {
+// and templates). It is the single place these calls live; a failure is kept
+// in e.handoffs, shown in the state file, and retried on the next idle pass.
+func (e *Extension) handoffLocked(ctx context.Context, changed changes, fingersReloaded bool) map[string]bool {
+	attempted := map[string]bool{}
 	if fingersReloaded && e.set.Gogo != nil {
 		// Reload builds a new implementation inside the sdk engine; gogo
 		// recorded the old one at Init and keeps matching with it until it is
 		// handed the new one.
-		if err := e.set.Gogo.ReapplyFingers(); err != nil {
-			e.logger.Warnf("rules: gogo takes the reloaded fingerprints: %v", err)
-		}
+		attempted[handoffGogoFingersKey] = true
+		e.recordHandoff(handoffGogoFingersKey, handoffGogoFingers(e.set.Gogo))
 	}
 	if changed.pocs && e.set.Gogo != nil {
 		// gogo's exploit path selects from its own template map and walks its
 		// own chain executor, both built at Init; the index above is the sdk
 		// side of the same change.
-		if err := e.set.Gogo.ReapplyNeutron(); err != nil {
-			e.logger.Warnf("rules: gogo takes the changed POCs: %v", err)
-		}
+		attempted[handoffGogoPOCsKey] = true
+		e.recordHandoff(handoffGogoPOCsKey, handoffGogoPOCs(e.set.Gogo))
 	}
 	if e.set.Zombie != nil && (changed.fingers || changed.pocs) {
 		// zombie reads its rule globals when it loads them: the pseudo-command
 		// reloads on every call, the SDK path (scan's zombie stage) does not.
-		if err := e.set.Zombie.ReloadRules(ctx); err != nil {
-			e.logger.Warnf("rules: zombie takes the changed rules: %v", err)
+		attempted[handoffZombieKey] = true
+		e.recordHandoff(handoffZombieKey, handoffZombie(e.set.Zombie, ctx))
+	}
+	return attempted
+}
+
+// recordHandoff keeps a failure visible in the state file and retries it on
+// the next idle pass; a success clears the entry.
+func (e *Extension) recordHandoff(key string, err error) {
+	if err == nil {
+		delete(e.handoffs, key)
+		return
+	}
+	e.logger.Warnf("rules: hand-off %s: %v", key, err)
+	e.handoffs[key] = HandoffState{Error: err.Error(), At: time.Now().UTC()}
+}
+
+// retryHandoffsLocked retries the failed hand-offs the pass did not already
+// attempt. A consumer with no engine drops the entry rather than retrying
+// forever.
+func (e *Extension) retryHandoffsLocked(ctx context.Context, attempted map[string]bool) {
+	for key := range e.handoffs {
+		if attempted[key] {
+			continue
+		}
+		switch key {
+		case handoffGogoFingersKey:
+			if e.set.Gogo == nil {
+				delete(e.handoffs, key)
+				continue
+			}
+			e.recordHandoff(key, handoffGogoFingers(e.set.Gogo))
+		case handoffGogoPOCsKey:
+			if e.set.Gogo == nil {
+				delete(e.handoffs, key)
+				continue
+			}
+			e.recordHandoff(key, handoffGogoPOCs(e.set.Gogo))
+		case handoffZombieKey:
+			if e.set.Zombie == nil {
+				delete(e.handoffs, key)
+				continue
+			}
+			e.recordHandoff(key, handoffZombie(e.set.Zombie, ctx))
 		}
 	}
 }
@@ -282,6 +385,8 @@ func parse(path string, data []byte) (parsed, error) {
 			return parsed{}, fmt.Errorf("parse %s: %w", path, err)
 		}
 		return parsed{fingers: fingers}, nil
+	case kindSprayRules, kindSprayCommon, kindExtract, kindProton, kindProtonFilters:
+		return parseSprayKind(kindOf(path), path, data)
 	}
 	return parsed{}, fmt.Errorf("%s is not a rule file", path)
 }
@@ -290,9 +395,12 @@ func parse(path string, data []byte) (parsed, error) {
 // name makes way for the instance one and comes back when the file goes.
 func (e *Extension) putIn(path string, content []byte, read *parsed, record *fileRecord, changed *changes) error {
 	record.source = string(content)
-	record.Parsed = len(read.pocs) + len(read.fingers) + len(read.dicts)
-	switch {
-	case len(read.dicts) > 0:
+	record.Parsed = parsedCount(*read)
+	switch kind := kindOf(path); kind {
+	case kindDicts:
+		if len(read.dicts) == 0 {
+			return errors.New("the dictionary is empty")
+		}
 		name := dictName(path)
 		if name == "" {
 			return errors.New("the dictionary has no file name")
@@ -301,7 +409,10 @@ func (e *Extension) putIn(path string, content []byte, read *parsed, record *fil
 		record.names = []string{name}
 		record.Lines = len(read.dicts)
 		record.Compiled = len(read.dicts)
-	case len(read.pocs) > 0:
+	case kindPOCs:
+		if len(read.pocs) == 0 {
+			return errors.New("the file holds no template")
+		}
 		record.ids = idsOf(read.pocs)
 		if len(record.ids) == 0 {
 			return errors.New("no template has an id")
@@ -322,7 +433,10 @@ func (e *Extension) putIn(path string, content []byte, read *parsed, record *fil
 			return err
 		}
 		record.Compiled = len(e.set.Neutron.Get()) - before
-	case len(read.fingers) > 0:
+	case kindFingers:
+		if len(read.fingers) == 0 {
+			return errors.New("the file holds no fingerprint")
+		}
 		addCategoryTag(read.fingers, path)
 		record.names = namesOf(read.fingers)
 		changed.fingers = true
@@ -339,6 +453,10 @@ func (e *Extension) putIn(path string, content []byte, read *parsed, record *fil
 			record.names = nil
 			return err
 		}
+	case kindSprayRules, kindSprayCommon, kindExtract, kindProton, kindProtonFilters:
+		if err := e.putSprayKind(kind, path, content, *read, record); err != nil {
+			return err
+		}
 	default:
 		return errors.New("the file holds no rule")
 	}
@@ -353,13 +471,12 @@ func (e *Extension) takeOut(record fileRecord, changed *changes) {
 	if !record.Loaded {
 		return
 	}
-	if record.Kind == kindDicts {
+	switch kind := kindOf(record.Path); kind {
+	case kindDicts:
 		for _, name := range record.names {
 			spraypkg.RemoveInstanceDict(name)
 		}
-		return
-	}
-	if record.Kind == kindPOCs {
+	case kindPOCs:
 		changed.pocs = true
 		if err := e.set.Neutron.RemovePocs(record.ids...); err != nil {
 			e.logger.Warnf("rules: remove POCs: %v", err)
@@ -367,14 +484,16 @@ func (e *Extension) takeOut(record fileRecord, changed *changes) {
 		if err := e.restorePOCs(record.ids); err != nil {
 			e.logger.Warnf("rules: restore built-in POCs: %v", err)
 		}
-		return
-	}
-	changed.fingers = true
-	if err := e.set.Fingers.RemoveFingers(record.names...); err != nil {
-		e.logger.Warnf("rules: remove fingerprints: %v", err)
-	}
-	if err := e.restoreFingers(record.names); err != nil {
-		e.logger.Warnf("rules: restore built-in fingerprints: %v", err)
+	case kindFingers:
+		changed.fingers = true
+		if err := e.set.Fingers.RemoveFingers(record.names...); err != nil {
+			e.logger.Warnf("rules: remove fingerprints: %v", err)
+		}
+		if err := e.restoreFingers(record.names); err != nil {
+			e.logger.Warnf("rules: restore built-in fingerprints: %v", err)
+		}
+	case kindSprayRules, kindSprayCommon, kindExtract, kindProton, kindProtonFilters:
+		e.takeOutSprayKind(kind, record)
 	}
 }
 
@@ -398,7 +517,7 @@ func (e *Extension) refuse(previous fileRecord, record *fileRecord, cause error,
 		return
 	}
 	record.Loaded, record.ids, record.names, record.source = true, back.ids, back.names, previous.source
-	record.Parsed, record.Compiled = back.Parsed, back.Compiled
+	record.Parsed, record.Compiled, record.Lines = back.Parsed, back.Compiled, back.Lines
 	record.Reason = cause.Error() + keepsPrevious
 }
 
@@ -551,37 +670,61 @@ func (e *Extension) writeBuiltins() {
 		{"builtin-fingers-socket.json", e.set.Resources.GogoConfig("socket")},
 		{"builtin-pocs.yaml", e.set.Resources.GogoConfig("neutron")},
 	} {
+		if len(dump.data) == 0 {
+			continue
+		}
 		path := filepath.Join(e.config.Dir, NodeDir, dump.name)
 		if err := writeFileAtomic(path, dump.data); err != nil {
 			e.logger.Warnf("rules: write %s: %v", path, err)
 		}
 	}
-	// The engine compiles spray_dict, so the dictionary names and counts come
-	// from the same resource the spray engine loads. No resource, no file:
-	// the console then shows "not reported" rather than a made-up zero.
-	data := e.set.Resources.SprayConfig("spray_dict")
-	if len(data) == 0 {
-		return
+	// One names-and-counts manifest per kind; no resource, no file, so the
+	// console shows "not reported" rather than a made-up zero.
+	for _, kind := range []string{kindDicts, kindSprayRules, kindSprayCommon, kindExtract, kindProton, kindProtonFilters} {
+		var items []builtinItem
+		var err error
+		if kind == kindDicts {
+			items, err = builtinDictItems(e.set.Resources.SprayConfig("spray_dict"))
+		} else {
+			items, err = e.builtinItemsFor(kind)
+		}
+		if err != nil {
+			e.logger.Warnf("rules: collect built-in %s: %v", kind, err)
+			continue
+		}
+		if len(items) == 0 {
+			continue
+		}
+		e.setBuiltinCount(kind, len(items))
+		payload, err := json.MarshalIndent(struct {
+			Items []builtinItem `json:"items"`
+		}{Items: items}, "", "  ")
+		if err != nil {
+			e.logger.Warnf("rules: encode builtin-%s.json: %v", builtinKindID(kind), err)
+			continue
+		}
+		name := "builtin-" + builtinKindID(kind) + ".json"
+		path := filepath.Join(e.config.Dir, NodeDir, name)
+		if err := writeFileAtomic(path, append(payload, '\n')); err != nil {
+			e.logger.Warnf("rules: write %s: %v", path, err)
+		}
 	}
-	items, err := builtinDictItems(data)
-	if err != nil {
-		e.logger.Warnf("rules: parse built-in dictionaries: %v", err)
-		return
-	}
-	if len(items) == 0 {
-		return
-	}
-	e.builtin.Dicts = len(items)
-	payload, err := json.MarshalIndent(struct {
-		Items []builtinDictItem `json:"items"`
-	}{Items: items}, "", "  ")
-	if err != nil {
-		e.logger.Warnf("rules: encode builtin-dicts.json: %v", err)
-		return
-	}
-	path := filepath.Join(e.config.Dir, NodeDir, "builtin-dicts.json")
-	if err := writeFileAtomic(path, append(payload, '\n')); err != nil {
-		e.logger.Warnf("rules: write %s: %v", path, err)
+}
+
+func (e *Extension) setBuiltinCount(kind string, count int) {
+	switch kind {
+	case kindDicts:
+		e.builtin.Dicts = count
+	case kindSprayRules:
+		e.builtin.SprayRules = count
+	case kindSprayCommon:
+		e.builtin.SprayCommon = count
+	case kindExtract:
+		e.builtin.Extract = count
+	case kindProton:
+		e.builtin.Proton = count
+	case kindProtonFilters:
+		e.builtin.ProtonFilters = count
 	}
 }
 
@@ -593,18 +736,16 @@ type builtinDictItem struct {
 
 // builtinDictItems lists the engine's spray_dict resource (a YAML map of
 // file name to its lines) as the console's names-and-counts manifest.
-func builtinDictItems(data []byte) ([]builtinDictItem, error) {
+func builtinDictItems(data []byte) ([]builtinItem, error) {
 	var dicts map[string]string
 	if err := yaml.Unmarshal(data, &dicts); err != nil {
 		return nil, err
 	}
 	names := sortedKeys(dicts)
-	items := make([]builtinDictItem, 0, len(names))
+	items := make([]builtinItem, 0, len(names))
 	for _, name := range names {
-		items = append(items, builtinDictItem{
-			Name:  strings.TrimSuffix(name, ".txt"),
-			Lines: countLines(dicts[name]),
-		})
+		plain := strings.TrimSuffix(strings.TrimSuffix(name, ".txt"), ".TXT")
+		items = append(items, builtinItem{Name: plain, ID: plain, Lines: countLines(dicts[name])})
 	}
 	return items, nil
 }
@@ -632,13 +773,23 @@ func dictWords(data []byte) []string {
 
 // dictName is a dictionary's identity: its file name without .txt.
 func dictName(path string) string {
-	return strings.TrimSuffix(filepath.Base(path), ".txt")
+	base := filepath.Base(path)
+	if ext := filepath.Ext(base); strings.EqualFold(ext, ".txt") {
+		return base[:len(base)-len(ext)]
+	}
+	return base
 }
 
-// generatedPath is true for an executioner's entry under <kind>/gen/.
+// generatedPath is true for an executioner's entry under <kind>/gen/, and for
+// a routed kind's <kind>/<route>/gen/ (proton's three subdirectories).
 func generatedPath(path string) bool {
 	parts := strings.Split(path, "/")
-	return len(parts) >= 3 && parts[1] == "gen"
+	for i := 1; i < len(parts)-1; i++ {
+		if parts[i] == "gen" {
+			return true
+		}
+	}
+	return false
 }
 
 func sourceOf(path string) string {
@@ -682,8 +833,49 @@ func (e *Extension) writeStateLocked() {
 }
 
 // stateLocked is the report the node writes and `rules status` returns.
+// fallbackKindsLocked lists the kinds whose resource bytes are absent, which
+// means the library would fall back to its embedded copy.
+func (e *Extension) fallbackKindsLocked() []string {
+	kinds := []string{}
+	if !e.ready() {
+		return kinds
+	}
+	if len(e.set.Resources.SprayConfig("spray_dict")) == 0 {
+		kinds = append(kinds, kindDicts)
+	}
+	for _, kind := range []string{kindSprayRules, kindSprayCommon, kindExtract, kindProton, kindProtonFilters} {
+		if e.kindResourceEmpty(kind) {
+			kinds = append(kinds, builtinKindID(kind))
+		}
+	}
+	return kinds
+}
+
+// refuseSymlinkedGenerated rejects a <kind>/gen (or the kind directory itself)
+// that is a symbolic link: a write must never land outside the rule directory.
+func refuseSymlinkedGenerated(dir, kind string) error {
+	paths := []string{filepath.Join(dir, filepath.FromSlash(kind))}
+	if kind == kindProton {
+		for _, category := range []string{protonCategoryKeys, protonCategorySpray, protonCategorySprayProton} {
+			paths = append(paths, filepath.Join(dir, kindProton, category))
+		}
+	}
+	for _, path := range paths {
+		for _, candidate := range []string{path, filepath.Join(path, "gen")} {
+			if info, err := os.Lstat(candidate); err == nil && info.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("%s is a symbolic link", candidate)
+			}
+		}
+	}
+	return nil
+}
+
 func (e *Extension) stateLocked() State {
 	e.updated = time.Now().UTC()
+	handoffs := make(map[string]HandoffState, len(e.handoffs))
+	for key, value := range e.handoffs {
+		handoffs[key] = value
+	}
 	state := State{
 		Brick:         brickVersion,
 		UpdatedAt:     e.updated,
@@ -691,7 +883,8 @@ func (e *Extension) stateLocked() State {
 		Pending:       e.pending,
 		Error:         e.errText,
 		Builtin:       e.builtin,
-		FallbackKinds: []string{},
+		FallbackKinds: e.fallbackKindsLocked(),
+		Handoffs:      handoffs,
 		Files:         make([]FileState, 0, len(e.applied)),
 	}
 	if !state.Available {
@@ -718,26 +911,36 @@ func moveForward(path string, prev time.Time) {
 // rewrite, so a same-size overwrite cannot hide.
 func signature(dir string) (string, map[string]string, error) {
 	digests := make(map[string]string)
-	for _, sub := range []string{kindFingers, kindPOCs, kindDicts} {
-		err := filepath.WalkDir(filepath.Join(dir, sub), func(path string, entry fs.DirEntry, err error) error {
+	for _, sub := range kindOrder {
+		if err := refuseSymlinkedGenerated(dir, sub); err != nil {
+			return "", nil, err
+		}
+		err := filepath.WalkDir(filepath.Join(dir, filepath.FromSlash(sub)), func(path string, entry fs.DirEntry, err error) error {
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}
 			if err != nil {
 				return err
 			}
-			if entry.IsDir() || !acceptedFile(sub, entry.Name()) {
+			if entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
 				return nil
-			}
-			info, err := entry.Info()
-			if err != nil {
-				return err
 			}
 			rel, err := filepath.Rel(dir, path)
 			if err != nil {
 				return err
 			}
 			rel = filepath.ToSlash(rel)
+			kind := kindOf(rel)
+			if kind == "" || builtinKindID(kind) != kind {
+				return nil
+			}
+			if !acceptedFile(kind, entry.Name()) {
+				return nil
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
 			digests[rel] = fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
 			return nil
 		})
@@ -755,6 +958,9 @@ func signature(dir string) (string, map[string]string, error) {
 // kindOf classifies a rule file by its top-level directory. Anything else
 // under the directory is not a rule.
 func kindOf(path string) string {
+	if kind := sprayKindOf(path); kind != "" {
+		return kind
+	}
 	for _, kind := range []string{kindFingers, kindPOCs, kindDicts} {
 		if strings.HasPrefix(path, kind+"/") {
 			return kind
@@ -766,10 +972,15 @@ func kindOf(path string) string {
 // acceptedFile applies each kind's extension: dictionaries are .txt, the
 // other kinds are YAML.
 func acceptedFile(kind, name string) bool {
-	if kind == kindDicts {
+	switch kind {
+	case kindDicts:
 		return strings.EqualFold(filepath.Ext(name), ".txt")
+	case kindSprayRules:
+		return strings.EqualFold(filepath.Ext(name), ".rule")
+	case kindFingers, kindPOCs, kindSprayCommon, kindExtract, kindProton, kindProtonFilters:
+		return isYAML(name)
 	}
-	return isYAML(name)
+	return false
 }
 
 func isYAML(name string) bool {

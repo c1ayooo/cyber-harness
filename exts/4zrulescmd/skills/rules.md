@@ -19,23 +19,41 @@ rules status
   file extensions and built-in counts. It is the authoritative list: do not
   assume a kind is supported because another scanner has it. Dictionary kinds
   also list their built-in names and line counts; for the large fingerprint and
-  POC built-ins use `get --builtin <name>` once you know a name.
+  POC built-ins use `get --builtin <name>` once you know a name. The proton
+  family prints as one kind naming its three routes; write those files with
+  the route as the kind: `proton/keys`, `proton/spray` or `proton/spray-proton`.
 - `put <kind> <name>` writes one generated rule. The content comes from
   `--file <path>` (relative paths are resolved against the session working
   directory) or from standard input when `--file` is omitted. It lands at
-  `<kind>/gen/<name><ext>` and is applied immediately when no scan is running.
-  The name may use letters, digits, `.`, `_` and `-`. One file is at most
-  16 MiB.
+  `<kind>/gen/<name><ext>` (for a proton route,
+  `proton/<route>/gen/<name>.yaml`) and is applied immediately when no scan is
+  running. The name may use letters, digits, `.`, `_` and `-`. One file is at
+  most 16 MiB.
 - `get <kind> <name>` prints the text. By default an instance rule with that
   identity is preferred and the built-in of the same name is the fallback;
   `--builtin` reads only the built-in. Built-in text is offered for the
-  fingerprint, POC and dictionary kinds.
+  fingerprint, POC, dictionary and spray-family kinds.
 - `rm <kind> <name>` deletes a generated file. Only files under
   `<kind>/gen/` can be removed; operator files outside `gen/` are read-only
   for this command and are refused by name. Deleting a generated file that
   covered a built-in of the same identity puts the built-in back.
 - `status` prints the node's report: availability, pending state, built-in
-  counts, and the per-file state the node wrote.
+  counts, the per-file state the node wrote, and any hand-off that did not
+  complete (`handoff <engine>: <reason> (<time>)`).
+
+## Kinds used per call, not kept in the library
+
+Four kinds are deliberately not hot-loaded. The library refuses them by name
+and the flag is the way to use the file for one call:
+
+| Kind | Per-call usage |
+| --- | --- |
+| `zombie-rules`, `zombie-common` | `zombie --pwdrule/--userrule <file in the session work directory>` |
+| `port` | `gogo --port-config <file>` |
+| `workflows` | `gogo -w <workflow file>` or `gogo -W` |
+
+`rules put`, `get` and `rm` on one of these names the replacement flag; the
+file stays in your work directory and never enters the library.
 
 ## Ownership
 
@@ -71,6 +89,7 @@ The command prints exactly one of:
 
 - `applied: <path> (<kind>, N lines)` for a dictionary, or `N entries` for a fingerprint/POC file — the engines accepted it now.
 - `pending: <path> is on disk; a scan is running, it applies before the next scan call`
+- `handoff pending: <path> — the rule is in the library, but gogo or zombie still runs the previous version; the node retries when it is idle`
 - `failed: <engine reason>` — the file was rejected; the previous version (if
   any) keeps running.
 

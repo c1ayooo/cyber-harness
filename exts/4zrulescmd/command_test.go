@@ -172,7 +172,9 @@ func runSprayDict(t *testing.T, set *engine.Set, target, dict string) error {
 	if err != nil {
 		t.Fatalf("spray engine: %v", err)
 	}
-	t.Cleanup(func() { _ = engine.Close() })
+	// Close at return, not at test end: the next call writes the instance
+	// layers, and a lingering runner goroutine would race with it.
+	defer func() { _ = engine.Close() }()
 	opts := spraycore.RunOptions{
 		Output:        io.Discard,
 		DefaultConfig: filepath.Join(t.TempDir(), "no-spray-config.yaml"),
@@ -347,7 +349,9 @@ func TestRulesPutReachesTheNextSprayCommand(t *testing.T) {
 }
 
 // The kind list belongs to the brick: the command prints exactly what the node
-// applies and the built-in counts.
+// applies and the built-in counts. The proton family is one library kind with
+// three addressable routes, so it prints as one bullet naming them; the four
+// per-call kinds are not listed.
 func TestRulesKindsComesFromTheBrick(t *testing.T) {
 	dir := t.TempDir()
 	work := t.TempDir()
@@ -356,13 +360,26 @@ func TestRulesKindsComesFromTheBrick(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rules kinds: %v", err)
 	}
-	for _, want := range []string{"- fingers", "- pocs", "- dicts", "k8s(57)", "common(115)"} {
+	for _, want := range []string{"- fingers", "- pocs", "- dicts", "k8s(57)", "common(115)",
+		"- spray-rules", "- spray-common", "- extract",
+		"- proton (keys, spray, spray-proton)", "- proton-filters"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("kinds output = %q; missing %q", out, want)
 		}
 	}
-	if strings.Contains(out, "extract") {
-		t.Fatalf("kinds output lists a kind the brick does not apply: %q", out)
+	bullets := 0
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if strings.HasPrefix(line, "- ") {
+			bullets++
+		}
+	}
+	if bullets != 8 {
+		t.Fatalf("kinds output lists %d kinds, want the eight library kinds: %q", bullets, out)
+	}
+	for _, gone := range []string{"- port", "- workflows", "- zombie-rules", "- zombie-common"} {
+		if strings.Contains(out, gone) {
+			t.Fatalf("kinds output lists a per-call kind (%q): %q", gone, out)
+		}
 	}
 }
 
@@ -371,12 +388,130 @@ func TestRulesRejectsAnUnsupportedKind(t *testing.T) {
 	dictPath := filepath.Join(work, "words.txt")
 	writeFile(t, dictPath, "one\n")
 	_, commands, _ := commandEnv(t, t.TempDir())
-	out, err := runRules(t, commands, work, "put", "extract", "x", "--file", dictPath)
+	out, err := runRules(t, commands, work, "put", "port", "x", "--file", dictPath)
 	if err == nil {
 		t.Fatalf("an unsupported kind was accepted: %q", out)
 	}
-	if !strings.Contains(err.Error(), "not applied") || !strings.Contains(err.Error(), "fingers, pocs, dicts") {
+	if !strings.Contains(err.Error(), "not applied") || !strings.Contains(err.Error(), "spray-rules") {
 		t.Fatalf("unsupported kind error = %v; want the supported list", err)
+	}
+	if !strings.Contains(err.Error(), "gogo --port-config") {
+		t.Fatalf("the port refusal = %v; want the per-call usage", err)
+	}
+}
+
+// The four kinds the library does not keep are refused by name with the
+// per-call flag that replaces them.
+func TestRulesPerCallKindsAreRefusedWithTheirUsage(t *testing.T) {
+	work := t.TempDir()
+	path := filepath.Join(work, "rule.txt")
+	writeFile(t, path, "one\n")
+	_, commands, _ := commandEnv(t, t.TempDir())
+	cases := []struct {
+		kind string
+		want string
+	}{
+		{"zombie-rules", "zombie --pwdrule/--userrule"},
+		{"zombie-common", "zombie --pwdrule/--userrule"},
+		{"port", "gogo --port-config"},
+		{"workflows", "gogo -w <workflow file> or -W"},
+	}
+	for _, test := range cases {
+		t.Run(test.kind, func(t *testing.T) {
+			for _, verb := range [][]string{
+				{"put", test.kind, "x", "--file", path},
+				{"get", test.kind, "x"},
+				{"rm", test.kind, "x"},
+			} {
+				out, err := runRules(t, commands, work, verb...)
+				if err == nil {
+					t.Fatalf("%v accepted a per-call kind: %q", verb, out)
+				}
+				if !strings.Contains(err.Error(), test.kind) || !strings.Contains(err.Error(), test.want) {
+					t.Fatalf("%v refusal = %v; want %q and %q", verb, err, test.kind, test.want)
+				}
+			}
+		})
+	}
+}
+
+// Every new kind is writable, readable and removable through the command, at
+// its own directory (proton by route, filters by value).
+func TestRulesPutGetRmEveryNewKind(t *testing.T) {
+	dir := t.TempDir()
+	work := t.TempDir()
+	_, commands, _ := commandEnv(t, dir)
+	cases := []struct {
+		kind    string
+		name    string
+		content string
+		getName string
+	}{
+		{"spray-rules", "cmd-rule", "$h\n", "cmd-rule"},
+		{"spray-common", "cmd-common", "cmd-kw:\n  - cmd-one\n", "cmd-kw"},
+		{"extract", "cmd-extract", "- name: cmd-extract\n  regexps:\n    - cmd-[0-9]+\n", "cmd-extract"},
+		{"proton/keys", "cmd-key", protonTemplateDoc("cmd-key", "cmd-key-marker"), "cmd-key"},
+		{"proton/spray", "cmd-spray", protonTemplateDoc("cmd-spray", "cmd-spray-marker"), "cmd-spray"},
+		{"proton/spray-proton", "cmd-sp", protonTemplateDoc("cmd-sp", "cmd-sp-marker"), "cmd-sp"},
+		{"proton-filters", "cmd-filters", "always:\n  - .cmd\n", ".cmd"},
+	}
+	for _, test := range cases {
+		t.Run(strings.ReplaceAll(test.kind, "/", "-"), func(t *testing.T) {
+			path := filepath.Join(work, "content")
+			writeFile(t, path, test.content)
+			out, err := runRules(t, commands, work, "put", test.kind, test.name, "--file", path)
+			if err != nil {
+				t.Fatalf("put %s: %v (%s)", test.kind, err, out)
+			}
+			if !strings.Contains(out, "applied:") {
+				t.Fatalf("put %s verdict = %q; want applied", test.kind, out)
+			}
+			got, err := runRules(t, commands, work, "get", test.kind, test.getName)
+			if err != nil || !strings.Contains(got, strings.SplitN(test.content, "\n", 2)[0]) {
+				t.Fatalf("get %s = %q, %v", test.kind, got, err)
+			}
+			out, err = runRules(t, commands, work, "rm", test.kind, test.name)
+			if err != nil {
+				t.Fatalf("rm %s: %v (%s)", test.kind, err, out)
+			}
+			if _, err := runRules(t, commands, work, "get", test.kind, test.getName); err == nil {
+				t.Fatalf("%s still readable after rm", test.kind)
+			}
+		})
+	}
+}
+
+// protonTemplateDoc is one valid proton template: an id, an info block and a
+// file request with a word matcher.
+func protonTemplateDoc(id, marker string) string {
+	return "id: " + id + "\ninfo:\n  name: " + id + "\n  severity: info\n" +
+		"file:\n  - extensions:\n      - all\n    matchers:\n      - type: word\n        words:\n          - " + marker + "\n"
+}
+
+// handoffRuntime is a Runtime whose state carries one failed hand-off; the
+// status verb must print it with the engine, reason and time.
+type handoffRuntime struct {
+	rulesext.Runtime
+	state rulesext.State
+}
+
+func (r handoffRuntime) Status() rulesext.State { return r.state }
+
+func TestRulesStatusShowsFailedHandoffs(t *testing.T) {
+	at := time.Date(2026, 12, 1, 8, 0, 5, 0, time.UTC)
+	var out bytes.Buffer
+	command := &Extension{runtime: handoffRuntime{state: rulesext.State{
+		Brick:     4,
+		Available: true,
+		Handoffs: map[string]rulesext.HandoffState{
+			"gogo_fingers": {Error: "reapply fingers: boom", At: at},
+		},
+	}}}
+	if _, err := command.status(&out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "handoff gogo_fingers: reapply fingers: boom (2026-12-01T08:00:05Z)") {
+		t.Fatalf("status = %q; want the failed hand-off", out.String())
 	}
 }
 

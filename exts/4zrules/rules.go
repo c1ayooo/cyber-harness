@@ -69,6 +69,9 @@ type Extension struct {
 	updated time.Time
 	stop    chan struct{}
 	done    chan struct{}
+	// handoffs holds the consumers that did not take the last change, keyed
+	// by engine: gogo_fingers, gogo_pocs, zombie.
+	handoffs map[string]HandoffState
 }
 
 var _ extension.Extension = (*Extension)(nil)
@@ -79,6 +82,7 @@ func New(config rulesconfig.Config) *Extension {
 		config:   config,
 		inflight: make(map[string]struct{}),
 		applied:  make(map[string]fileRecord),
+		handoffs: make(map[string]HandoffState),
 	}
 }
 

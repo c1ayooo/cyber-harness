@@ -32,6 +32,16 @@ var (
 	ErrNoGeneratedFile = errors.New("only files under <kind>/gen/ can be changed this way")
 )
 
+// perCallKinds are the library kinds that are deliberately not hot-loaded:
+// the executioner uses them for one call, with a flag that names a file in the
+// session work directory. The command refuses them and names that usage.
+var perCallKinds = map[string]string{
+	"zombie-rules":  "zombie --pwdrule/--userrule <file in the session work directory>",
+	"zombie-common": "zombie --pwdrule/--userrule <file in the session work directory>",
+	"port":          "gogo --port-config <file>",
+	"workflows":     "gogo -w <workflow file> or -W",
+}
+
 var generatedName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // BuiltinName is one built-in entry of a kind whose manifest the node knows.
@@ -91,6 +101,13 @@ func kindCandidates() []Kind {
 		{ID: kindFingers, Extensions: []string{".yaml", ".yml"}},
 		{ID: kindPOCs, Extensions: []string{".yaml", ".yml"}},
 		{ID: kindDicts, Extensions: []string{".txt"}},
+		{ID: kindSprayRules, Extensions: []string{".rule"}},
+		{ID: kindSprayCommon, Extensions: []string{".yaml", ".yml"}},
+		{ID: kindExtract, Extensions: []string{".yaml", ".yml"}},
+		{ID: kindProtonKeys, Extensions: []string{".yaml", ".yml"}},
+		{ID: kindProtonSpray, Extensions: []string{".yaml", ".yml"}},
+		{ID: kindProtonSprayProton, Extensions: []string{".yaml", ".yml"}},
+		{ID: kindProtonFilters, Extensions: []string{".yaml", ".yml"}},
 	}
 }
 
@@ -120,6 +137,19 @@ func (e *Extension) Kinds() []Kind {
 			for _, item := range items {
 				kinds[i].Names = append(kinds[i].Names, BuiltinName{Name: item.Name, Lines: item.Lines})
 			}
+		default:
+			items, err := e.builtinItemsFor(kinds[i].ID)
+			if err != nil {
+				continue
+			}
+			kinds[i].Builtin = len(items)
+			for _, item := range items {
+				name := item.Name
+				if name == "" {
+					name = item.ID
+				}
+				kinds[i].Names = append(kinds[i].Names, BuiltinName{Name: name, Lines: item.Lines})
+			}
 		}
 	}
 	return kinds
@@ -140,6 +170,9 @@ func (e *Extension) Put(ctx context.Context, kind, name string, content []byte, 
 	defer e.mu.Unlock()
 	if e.config.Dir == "" {
 		return Verdict{}, ErrNotConfigured
+	}
+	if err := refuseSymlinkedGenerated(e.config.Dir, builtinKindID(kind)); err != nil {
+		return Verdict{}, err
 	}
 	full := filepath.Join(e.config.Dir, filepath.FromSlash(path))
 	var prev time.Time
@@ -171,6 +204,9 @@ func (e *Extension) Remove(ctx context.Context, kind, name string) (Verdict, err
 	defer e.mu.Unlock()
 	if e.config.Dir == "" {
 		return Verdict{}, ErrNotConfigured
+	}
+	if err := refuseSymlinkedGenerated(e.config.Dir, builtinKindID(kind)); err != nil {
+		return Verdict{}, err
 	}
 	full := filepath.Join(e.config.Dir, filepath.FromSlash(path))
 	if _, err := os.Stat(full); err != nil {
@@ -258,7 +294,37 @@ func (e *Extension) verdictLocked(path, kind string, removed bool) Verdict {
 	if verdict.Lines == 0 {
 		verdict.Lines = record.Parsed
 	}
+	// A consumer that did not take the change is not "applied": the rule is in
+	// the library, but gogo/zombie still run the previous version until the
+	// retry succeeds. The state file carries the same failure in `handoffs`.
+	if record.State == stateApplied {
+		if failed := e.failedHandoffsLocked(kind); len(failed) > 0 {
+			verdict.State = stateHandoffPending
+			verdict.Reason = "the rule is in the library; the hand-off did not complete: " + strings.Join(failed, ", ")
+		}
+	}
 	return verdict
+}
+
+// failedHandoffsLocked lists the hand-offs this kind's change had to make and
+// that have not succeeded yet.
+func (e *Extension) failedHandoffsLocked(kind string) []string {
+	var keys []string
+	switch builtinKindID(kind) {
+	case kindFingers:
+		keys = []string{handoffGogoFingersKey, handoffZombieKey}
+	case kindPOCs:
+		keys = []string{handoffGogoPOCsKey, handoffZombieKey}
+	default:
+		return nil
+	}
+	var failed []string
+	for _, key := range keys {
+		if _, ok := e.handoffs[key]; ok {
+			failed = append(failed, key)
+		}
+	}
+	return failed
 }
 
 // generatedFilePath validates a generated entry and returns its library path.
@@ -268,10 +334,12 @@ func generatedFilePath(kind, name string) (string, error) {
 		return "", err
 	}
 	switch kind {
-	case kindFingers, kindPOCs:
+	case kindFingers, kindPOCs, kindSprayCommon, kindExtract, kindProtonKeys, kindProtonSpray, kindProtonSprayProton, kindProtonFilters:
 		return path + ".yaml", nil
 	case kindDicts:
 		return path + ".txt", nil
+	case kindSprayRules:
+		return path + ".rule", nil
 	}
 	return "", ErrUnsupportedKind
 }
@@ -283,13 +351,28 @@ func generatedFilePathForKind(kind, name string) (string, error) {
 	if name == "" || name == "." || name == ".." || !generatedName.MatchString(name) {
 		return "", errors.New("the name must use letters, digits, dot, underscore or hyphen")
 	}
+	if usage, perCall := perCallKinds[kind]; perCall {
+		return "", fmt.Errorf("%w: %s is used per call, not kept in the library: %s; supported: %s",
+			ErrUnsupportedKind, kind, usage, strings.Join(addressableKindIDs(), ", "))
+	}
 	for _, candidate := range kindCandidates() {
 		if candidate.ID != kind {
 			continue
 		}
 		return kind + "/gen/" + name, nil
 	}
-	return "", fmt.Errorf("%w: %s (supported: fingers, pocs, dicts)", ErrUnsupportedKind, kind)
+	return "", fmt.Errorf("%w: %s (supported: %s)", ErrUnsupportedKind, kind, strings.Join(addressableKindIDs(), ", "))
+}
+
+// addressableKindIDs lists what the command can write and read: the runtime
+// kinds plus the proton routes, which are one kind in the library and three
+// addressable directories in the command.
+func addressableKindIDs() []string {
+	ids := make([]string, 0, len(kindCandidates()))
+	for _, candidate := range kindCandidates() {
+		ids = append(ids, candidate.ID)
+	}
+	return ids
 }
 
 // templateNodes lists a template list's items, or the single mapping itself.
@@ -363,6 +446,16 @@ func (e *Extension) hasBuiltinLocked(kind, name string) bool {
 				return true
 			}
 		}
+	default:
+		items, err := e.builtinItemsFor(kind)
+		if err != nil {
+			return false
+		}
+		for _, item := range items {
+			if item.Name == name || item.ID == name {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -370,9 +463,11 @@ func (e *Extension) hasBuiltinLocked(kind, name string) bool {
 // instanceContent finds an instance file whose parsed entries name the rule.
 func (e *Extension) instanceContent(kind, name string) (string, bool) {
 	root := filepath.Join(e.config.Dir, kind)
+	// The command addresses proton by route; the files carry the library kind.
+	fileKind := builtinKindID(kind)
 	var content string
 	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
-		if err != nil || content != "" || entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || !acceptedFile(kind, entry.Name()) {
+		if err != nil || content != "" || entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || !acceptedFile(fileKind, entry.Name()) {
 			return nil
 		}
 		rel, relErr := filepath.Rel(e.config.Dir, path)
@@ -396,7 +491,7 @@ func (e *Extension) instanceContent(kind, name string) (string, bool) {
 		if parseErr != nil {
 			return nil
 		}
-		if entryMatches(read, name) {
+		if entryMatches(read, name) || nameInParsed(kind, read, name) {
 			content = string(data)
 		}
 		return nil
@@ -474,7 +569,22 @@ func (e *Extension) builtinContent(kind, name string) (string, bool) {
 			return string(out), true
 		}
 	}
+	if text, ok := e.builtinText(kind, name); ok {
+		return text, true
+	}
 	return "", false
+}
+
+// nameInParsed matches the spray-family and proton identities; the
+// fingerprint/POC shapes keep entryMatches. The command addresses proton by
+// its routed kind, the parsed file reports the library kind.
+func nameInParsed(kind string, read parsed, name string) bool {
+	for _, candidate := range namesOfParsed(builtinKindID(kind), read) {
+		if candidate == name {
+			return true
+		}
+	}
+	return false
 }
 
 // DefaultNodeID is the node identity the scan process reports: the engine's
