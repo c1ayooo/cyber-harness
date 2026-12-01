@@ -325,9 +325,14 @@ func (*Request_Push) isRequest_Message() {}
 // returned to the control plane (ticket 16). This ticket never fills it: the
 // field exists so the reply shape does not change when 16 lands.
 type PendingFile struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	Data          []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Data  []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
+	// A file larger than one reply is split; offset and total_size let the
+	// control plane assemble the batches in order. A small file is offset 0
+	// with total_size == len(data).
+	Offset        int64 `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
+	TotalSize     int64 `protobuf:"varint,4,opt,name=total_size,json=totalSize,proto3" json:"total_size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -376,6 +381,20 @@ func (x *PendingFile) GetData() []byte {
 	return nil
 }
 
+func (x *PendingFile) GetOffset() int64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *PendingFile) GetTotalSize() int64 {
+	if x != nil {
+		return x.TotalSize
+	}
+	return 0
+}
+
 // Reply is the node's answer to a Query or the final chunk of a Push.
 type Reply struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -393,8 +412,11 @@ type Reply struct {
 	Error string `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
 	// chunk acknowledges the accepted chunk; complete marks the final reply of
 	// a push that carried a snapshot.
-	Chunk         int32 `protobuf:"varint,6,opt,name=chunk,proto3" json:"chunk,omitempty"`
-	Complete      bool  `protobuf:"varint,7,opt,name=complete,proto3" json:"complete,omitempty"`
+	Chunk    int32 `protobuf:"varint,6,opt,name=chunk,proto3" json:"chunk,omitempty"`
+	Complete bool  `protobuf:"varint,7,opt,name=complete,proto3" json:"complete,omitempty"`
+	// more marks that the node still holds pending files after this batch; the
+	// control plane queries again until it clears.
+	More          bool `protobuf:"varint,8,opt,name=more,proto3" json:"more,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -474,6 +496,13 @@ func (x *Reply) GetChunk() int32 {
 func (x *Reply) GetComplete() bool {
 	if x != nil {
 		return x.Complete
+	}
+	return false
+}
+
+func (x *Reply) GetMore() bool {
+	if x != nil {
+		return x.More
 	}
 	return false
 }
@@ -583,10 +612,13 @@ const file_types_4zrulessync_proto_rawDesc = "" +
 	"\aRequest\x12/\n" +
 	"\x05query\x18\x01 \x01(\v2\x17.cyber.z4rulesync.QueryH\x00R\x05query\x12,\n" +
 	"\x04push\x18\x02 \x01(\v2\x16.cyber.z4rulesync.PushH\x00R\x04pushB\t\n" +
-	"\amessage\"5\n" +
+	"\amessage\"l\n" +
 	"\vPendingFile\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\"\xca\x01\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\x12\x16\n" +
+	"\x06offset\x18\x03 \x01(\x03R\x06offset\x12\x1d\n" +
+	"\n" +
+	"total_size\x18\x04 \x01(\x03R\ttotalSize\"\xde\x01\n" +
 	"\x05Reply\x12\x12\n" +
 	"\x04node\x18\x01 \x01(\tR\x04node\x12\x16\n" +
 	"\x06digest\x18\x02 \x01(\tR\x06digest\x12\x14\n" +
@@ -594,7 +626,8 @@ const file_types_4zrulessync_proto_rawDesc = "" +
 	"\apending\x18\x04 \x03(\v2\x1d.cyber.z4rulesync.PendingFileR\apending\x12\x14\n" +
 	"\x05error\x18\x05 \x01(\tR\x05error\x12\x14\n" +
 	"\x05chunk\x18\x06 \x01(\x05R\x05chunk\x12\x1a\n" +
-	"\bcomplete\x18\a \x01(\bR\bcomplete\"\x84\x01\n" +
+	"\bcomplete\x18\a \x01(\bR\bcomplete\x12\x12\n" +
+	"\x04more\x18\b \x01(\bR\x04more\"\x84\x01\n" +
 	"\x0fProtocolMessage\x125\n" +
 	"\arequest\x18\x01 \x01(\v2\x19.cyber.z4rulesync.RequestH\x00R\arequest\x12/\n" +
 	"\x05reply\x18\x02 \x01(\v2\x17.cyber.z4rulesync.ReplyH\x00R\x05replyB\t\n" +

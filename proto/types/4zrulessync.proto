@@ -58,6 +58,11 @@ message Request {
 message PendingFile {
   string path = 1;
   bytes data = 2;
+  // A file larger than one reply is split; offset and total_size let the
+  // control plane assemble the batches in order. A small file is offset 0
+  // with total_size == len(data).
+  int64 offset = 3;
+  int64 total_size = 4;
 }
 
 // Reply is the node's answer to a Query or the final chunk of a Push.
@@ -78,6 +83,9 @@ message Reply {
   // a push that carried a snapshot.
   int32 chunk = 6;
   bool complete = 7;
+  // more marks that the node still holds pending files after this batch; the
+  // control plane queries again until it clears.
+  bool more = 8;
 }
 
 message ProtocolMessage {
