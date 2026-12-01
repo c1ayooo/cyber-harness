@@ -157,7 +157,7 @@ func (e *Extension) push(ctx context.Context, push *Push) *Reply {
 			e.drop(push.GetPushId())
 			return e.failure(err.Error())
 		}
-		if !generatedPath(clean) {
+		if !rules.GeneratedPath(clean) {
 			e.drop(push.GetPushId())
 			return e.failure(fmt.Sprintf("rules sync: %q is not a gen path", name))
 		}
@@ -337,7 +337,7 @@ func (e *Extension) writeSnapshot(files map[string][]byte, replace bool, removed
 		if current, ok := existing[name]; ok && bytes.Equal(current, files[name]) {
 			continue
 		}
-		if generatedPath(name) && !removedSet[name] {
+		if rules.GeneratedPath(name) && !removedSet[name] {
 			if _, local := existing[name]; local {
 				// A remote executioner rewrote a generated rule the control
 				// plane also has: keep the node's version and return it as
@@ -375,7 +375,7 @@ func (e *Extension) writeSnapshot(files map[string][]byte, replace bool, removed
 		if _, kept := files[name]; kept {
 			continue
 		}
-		if generatedPath(name) {
+		if rules.GeneratedPath(name) {
 			// Unknown generated content belongs to the node until 16 returns
 			// it; only a tombstone may delete a "gen/" file.
 			continue
@@ -393,7 +393,7 @@ func (e *Extension) writeSnapshot(files map[string][]byte, replace bool, removed
 func pendingGenFiles(existing, snapshot map[string][]byte, removed, overridden map[string]bool) ([]*PendingFile, error) {
 	var pending []*PendingFile
 	for _, name := range sortedNames(existing) {
-		if !generatedPath(name) || removed[name] {
+		if !rules.GeneratedPath(name) || removed[name] {
 			continue
 		}
 		if _, known := snapshot[name]; known && !overridden[name] {
@@ -402,13 +402,6 @@ func pendingGenFiles(existing, snapshot map[string][]byte, removed, overridden m
 		pending = append(pending, &PendingFile{Path: name, Data: existing[name], TotalSize: int64(len(existing[name]))})
 	}
 	return pending, nil
-}
-
-// generatedPath reports a <kind>/gen/ path, the only area a remote node may
-// create without the control plane knowing.
-func generatedPath(name string) bool {
-	parts := strings.Split(name, "/")
-	return len(parts) >= 3 && parts[1] == "gen"
 }
 
 func (e *Extension) reply(digest string, state rules.State, pending []*PendingFile, chunk *int32, more bool) *Reply {

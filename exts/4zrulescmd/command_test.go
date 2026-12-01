@@ -381,6 +381,34 @@ func TestRulesKindsComesFromTheBrick(t *testing.T) {
 			t.Fatalf("kinds output lists a per-call kind (%q): %q", gone, out)
 		}
 	}
+	// The large built-in sets are counted only; one entry comes from
+	// get --builtin, the same rule the fingerprint and POC built-ins follow.
+	if strings.Contains(out, "adafruit-key") {
+		t.Fatalf("kinds output prints the proton built-in names: %q", out)
+	}
+	if !strings.Contains(out, "builtin 239") || !strings.Contains(out, "builtin 140") {
+		t.Fatalf("kinds output lost the proton/proton-filters counts: %q", out)
+	}
+}
+
+func TestRulesGetReadsAProtonFilterBuiltin(t *testing.T) {
+	work := t.TempDir()
+	_, commands, _ := commandEnv(t, t.TempDir())
+	out, err := runRules(t, commands, work, "get", "proton-filters", ".png", "--builtin")
+	if err != nil || !strings.Contains(out, ".png") {
+		t.Fatalf("get --builtin proton-filters .png = %q, %v", out, err)
+	}
+}
+
+func TestVerdictTextHandoffPending(t *testing.T) {
+	text := verdictText(rulesext.Verdict{
+		State:  "handoff_pending",
+		Reason: "the rule is in the library; the hand-off did not complete: gogo_fingers; the node retries automatically when idle",
+		Path:   "fingers/gen/x.yaml",
+	})
+	if !strings.Contains(text, "handoff pending") || !strings.Contains(text, "retries automatically") {
+		t.Fatalf("handoff verdict = %q; want the pending text with the retry note", text)
+	}
 }
 
 func TestRulesRejectsAnUnsupportedKind(t *testing.T) {

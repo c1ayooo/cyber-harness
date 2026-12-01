@@ -143,12 +143,18 @@ func (e *Extension) Kinds() []Kind {
 				continue
 			}
 			kinds[i].Builtin = len(items)
-			for _, item := range items {
-				name := item.Name
-				if name == "" {
-					name = item.ID
+			// The large sets (proton templates, proton filters) are counted
+			// only; one entry comes from `get --builtin`, the same rule the
+			// fingerprint and POC built-ins follow.
+			switch kinds[i].ID {
+			case kindSprayRules, kindSprayCommon, kindExtract:
+				for _, item := range items {
+					name := item.Name
+					if name == "" {
+						name = item.ID
+					}
+					kinds[i].Names = append(kinds[i].Names, BuiltinName{Name: name, Lines: item.Lines})
 				}
-				kinds[i].Names = append(kinds[i].Names, BuiltinName{Name: name, Lines: item.Lines})
 			}
 		}
 	}
@@ -288,6 +294,12 @@ func (e *Extension) verdictLocked(path, kind string, removed bool) Verdict {
 		return verdict
 	}
 	if removed {
+		if failed := e.failedHandoffsLocked(kind); len(failed) > 0 {
+			verdict.State = stateHandoffPending
+			verdict.Reason = "the rule was removed; the hand-off did not complete: " +
+				strings.Join(failed, ", ") + "; the node retries automatically when idle"
+			return verdict
+		}
 		verdict.State = "applied"
 		return verdict
 	}
@@ -308,7 +320,8 @@ func (e *Extension) verdictLocked(path, kind string, removed bool) Verdict {
 	if record.State == stateApplied {
 		if failed := e.failedHandoffsLocked(kind); len(failed) > 0 {
 			verdict.State = stateHandoffPending
-			verdict.Reason = "the rule is in the library; the hand-off did not complete: " + strings.Join(failed, ", ")
+			verdict.Reason = "the rule is in the library; the hand-off did not complete: " +
+				strings.Join(failed, ", ") + "; the node retries automatically when idle"
 		}
 	}
 	return verdict

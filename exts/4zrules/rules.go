@@ -72,6 +72,10 @@ type Extension struct {
 	// handoffs holds the consumers that did not take the last change, keyed
 	// by engine: gogo_fingers, gogo_pocs, zombie.
 	handoffs map[string]HandoffState
+	// handoffRetryAt gates the next retry of a failed hand-off; the delay
+	// starts at handoffRetryInterval and doubles on every failed retry.
+	handoffRetryAt    time.Time
+	handoffRetryDelay time.Duration
 }
 
 var _ extension.Extension = (*Extension)(nil)

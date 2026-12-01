@@ -120,6 +120,13 @@ const (
 	handoffZombieKey      = "zombie"
 )
 
+// handoffRetryInterval is the first retry delay after a failed hand-off; the
+// delay doubles on every failed retry up to handoffRetryMax. It is a variable
+// so a test can observe the backoff without waiting half a minute.
+var handoffRetryInterval = 30 * time.Second
+
+const handoffRetryMax = 5 * time.Minute
+
 // Counts is how many rules of each kind a node runs. The keys are the
 // library's kind directories, the same names the state file's files[].kind and
 // the built-in manifests use.
@@ -190,6 +197,12 @@ func (e *Extension) refreshLocked(ctx context.Context) {
 		return
 	}
 	if e.known && signature == e.signature && e.errText == "" && len(e.handoffs) == 0 {
+		// A stale pending flag can outlive the scan it was set for; with no
+		// change and no hand-off left there is nothing to wait for.
+		if e.pending {
+			e.pending = false
+			e.writeStateLocked()
+		}
 		return
 	}
 	e.errText = ""
@@ -201,8 +214,12 @@ func (e *Extension) refreshLocked(ctx context.Context) {
 		return
 	}
 	if e.known && signature == e.signature && e.errText == "" {
-		e.retryHandoffsLocked(ctx, nil)
-		e.writeStateLocked()
+		wasPending := e.pending
+		e.pending = false
+		changed := e.retryHandoffsLocked(ctx, nil)
+		if changed || wasPending {
+			e.writeStateLocked()
+		}
 		return
 	}
 	e.applyLocked(ctx, signature, files)
@@ -241,10 +258,10 @@ func (e *Extension) applyLocked(ctx context.Context, signature string, files map
 
 		full := filepath.Join(e.config.Dir, filepath.FromSlash(path))
 		if info, statErr := os.Stat(full); statErr == nil && info.Size() > MaxGeneratedFileSize {
-			// Oversized instance files are marked and never read.
-			e.takeOut(previous, &changed)
-			record.State = stateFailed
-			record.Reason = fmt.Sprintf("the file is larger than %d MiB", MaxGeneratedFileSize>>20)
+			// Oversized instance files are never read; a version that was
+			// already running goes back in, the same as any refused rewrite.
+			err := fmt.Errorf("the file is larger than %d MiB", MaxGeneratedFileSize>>20)
+			e.refuse(previous, &record, err, &changed)
 			e.applied[path] = record
 			continue
 		}
@@ -318,20 +335,38 @@ func (e *Extension) handoffLocked(ctx context.Context, changed changes, fingersR
 }
 
 // recordHandoff keeps a failure visible in the state file and retries it on
-// the next idle pass; a success clears the entry.
-func (e *Extension) recordHandoff(key string, err error) {
+// the next idle pass; a success clears the entry. It reports whether the
+// visible state changed: a repeated identical error keeps the first time and
+// is not written again.
+func (e *Extension) recordHandoff(key string, err error) bool {
 	if err == nil {
+		if _, ok := e.handoffs[key]; !ok {
+			return false
+		}
 		delete(e.handoffs, key)
-		return
+		return true
 	}
 	e.logger.Warnf("rules: hand-off %s: %v", key, err)
+	if existing, ok := e.handoffs[key]; ok && existing.Error == err.Error() {
+		return false
+	}
 	e.handoffs[key] = HandoffState{Error: err.Error(), At: time.Now().UTC()}
+	return true
 }
 
 // retryHandoffsLocked retries the failed hand-offs the pass did not already
-// attempt. A consumer with no engine drops the entry rather than retrying
-// forever.
-func (e *Extension) retryHandoffsLocked(ctx context.Context, attempted map[string]bool) {
+// attempt. The first retry waits handoffRetryInterval and the delay doubles on
+// every failed retry; a consumer with no engine drops the entry rather than
+// retrying forever.
+func (e *Extension) retryHandoffsLocked(ctx context.Context, attempted map[string]bool) bool {
+	if len(e.handoffs) == 0 {
+		e.resetHandoffRetry()
+		return false
+	}
+	if time.Now().Before(e.handoffRetryAt) {
+		return false
+	}
+	changed := false
 	for key := range e.handoffs {
 		if attempted[key] {
 			continue
@@ -340,23 +375,51 @@ func (e *Extension) retryHandoffsLocked(ctx context.Context, attempted map[strin
 		case handoffGogoFingersKey:
 			if e.set.Gogo == nil {
 				delete(e.handoffs, key)
+				changed = true
 				continue
 			}
-			e.recordHandoff(key, handoffGogoFingers(e.set.Gogo))
+			changed = e.recordHandoff(key, handoffGogoFingers(e.set.Gogo)) || changed
 		case handoffGogoPOCsKey:
 			if e.set.Gogo == nil {
 				delete(e.handoffs, key)
+				changed = true
 				continue
 			}
-			e.recordHandoff(key, handoffGogoPOCs(e.set.Gogo))
+			changed = e.recordHandoff(key, handoffGogoPOCs(e.set.Gogo)) || changed
 		case handoffZombieKey:
 			if e.set.Zombie == nil {
 				delete(e.handoffs, key)
+				changed = true
 				continue
 			}
-			e.recordHandoff(key, handoffZombie(e.set.Zombie, ctx))
+			changed = e.recordHandoff(key, handoffZombie(e.set.Zombie, ctx)) || changed
 		}
 	}
+	if len(e.handoffs) > 0 {
+		e.scheduleHandoffRetry()
+	} else {
+		e.resetHandoffRetry()
+	}
+	return changed
+}
+
+// scheduleHandoffRetry doubles the retry delay up to the maximum.
+func (e *Extension) scheduleHandoffRetry() {
+	switch {
+	case e.handoffRetryDelay <= 0:
+		e.handoffRetryDelay = handoffRetryInterval
+	case e.handoffRetryDelay < handoffRetryMax:
+		e.handoffRetryDelay *= 2
+		if e.handoffRetryDelay > handoffRetryMax {
+			e.handoffRetryDelay = handoffRetryMax
+		}
+	}
+	e.handoffRetryAt = time.Now().Add(e.handoffRetryDelay)
+}
+
+func (e *Extension) resetHandoffRetry() {
+	e.handoffRetryAt = time.Time{}
+	e.handoffRetryDelay = 0
 }
 
 // parse reads a rule file the way the sdk's file provider does: a POC file is
@@ -744,7 +807,7 @@ func builtinDictItems(data []byte) ([]builtinItem, error) {
 	names := sortedKeys(dicts)
 	items := make([]builtinItem, 0, len(names))
 	for _, name := range names {
-		plain := strings.TrimSuffix(strings.TrimSuffix(name, ".txt"), ".TXT")
+		plain := dictStem(name)
 		items = append(items, builtinItem{Name: plain, ID: plain, Lines: countLines(dicts[name])})
 	}
 	return items, nil
@@ -771,18 +834,25 @@ func dictWords(data []byte) []string {
 	return words
 }
 
-// dictName is a dictionary's identity: its file name without .txt.
-func dictName(path string) string {
-	base := filepath.Base(path)
-	if ext := filepath.Ext(base); strings.EqualFold(ext, ".txt") {
-		return base[:len(base)-len(ext)]
+// dictStem is a dictionary's identity: its file name without .txt, in any
+// case. The accepted extension and the identity use the same rule.
+func dictStem(name string) string {
+	if ext := filepath.Ext(name); strings.EqualFold(ext, ".txt") {
+		return name[:len(name)-len(ext)]
 	}
-	return base
+	return name
 }
 
-// generatedPath is true for an executioner's entry under <kind>/gen/, and for
-// a routed kind's <kind>/<route>/gen/ (proton's three subdirectories).
-func generatedPath(path string) bool {
+// dictName is a dictionary's identity: its file name without .txt.
+func dictName(path string) string {
+	return dictStem(filepath.Base(path))
+}
+
+// GeneratedPath is true for an executioner's entry under <kind>/gen/, and
+// for a routed kind's <kind>/<route>/gen/ (proton's three subdirectories).
+// The node-side sync uses the same rule so a remote-generated proton file is
+// not mistaken for an operator file.
+func GeneratedPath(path string) bool {
 	parts := strings.Split(path, "/")
 	for i := 1; i < len(parts)-1; i++ {
 		if parts[i] == "gen" {
@@ -793,7 +863,7 @@ func generatedPath(path string) bool {
 }
 
 func sourceOf(path string) string {
-	if generatedPath(path) {
+	if GeneratedPath(path) {
 		return "generated"
 	}
 	return "operator"
@@ -803,7 +873,7 @@ func sourceOf(path string) string {
 // generated file. A missing or unreadable sidecar is simply absent; the
 // file's source is still generated.
 func readGeneratedBy(dir, path string) *GeneratedBy {
-	if !generatedPath(path) {
+	if !GeneratedPath(path) {
 		return nil
 	}
 	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(path+".json")))
@@ -931,7 +1001,7 @@ func signature(dir string) (string, map[string]string, error) {
 			}
 			rel = filepath.ToSlash(rel)
 			kind := kindOf(rel)
-			if kind == "" || builtinKindID(kind) != kind {
+			if kind == "" {
 				return nil
 			}
 			if !acceptedFile(kind, entry.Name()) {

@@ -31,6 +31,13 @@ const (
 	protonCategorySprayProton = "spray-proton"
 )
 
+// The two second consumers are function variables so a test can inject a
+// failure and observe the rollback; production calls the library directly.
+var (
+	addGogoExtract = gogopkg.AddInstanceExtract
+	addSprayProton = spraypkg.AddInstanceProton
+)
+
 // protonCategories is the explicit directory-to-resource routing the brick
 // hands to the SDK; a proton file outside these directories is not a rule.
 var protonCategories = map[string]string{
@@ -106,20 +113,6 @@ func protonCategoryOf(path string) string {
 		return ""
 	}
 	return protonCategories[category]
-}
-
-// protonKindOf maps a directory category to the Runtime kind the command
-// addresses; an unknown category is not a kind.
-func protonKindOf(category string) string {
-	switch category {
-	case protonCategoryKeys:
-		return kindProtonKeys
-	case protonCategorySpray:
-		return kindProtonSpray
-	case protonCategorySprayProton:
-		return kindProtonSprayProton
-	}
-	return ""
 }
 
 // parseSprayKind parses one file of the spray/proton family.
@@ -264,7 +257,7 @@ func (e *Extension) putSprayKind(kind, path string, content []byte, read parsed,
 			return err
 		}
 		for _, item := range read.extracts {
-			if err := gogopkg.AddInstanceExtract(item.extractor); err != nil {
+			if err := addGogoExtract(item.extractor); err != nil {
 				for _, name := range names {
 					spraypkg.RemoveInstanceExtract(name)
 				}
@@ -284,14 +277,14 @@ func (e *Extension) putSprayKind(kind, path string, content []byte, read parsed,
 			// found_keys has two consumers: the proton `-c keys` command and
 			// spray's `--keys`. The directory is the explicit route.
 			if err = sdkproton.AddInstanceTemplate(protonCategoryKeys, item.id, item.doc); err == nil {
-				if err = spraypkg.AddInstanceProton(spraypkg.ProtonKindFoundKeys, item.id, item.doc); err != nil {
+				if err = addSprayProton(spraypkg.ProtonKindFoundKeys, item.id, item.doc); err != nil {
 					sdkproton.RemoveInstanceTemplate(protonCategoryKeys, item.id)
 				}
 			}
 		case protonCategorySpray:
 			err = sdkproton.AddInstanceTemplate(protonCategorySpray, item.id, item.doc)
 		case protonCategorySprayProton:
-			err = spraypkg.AddInstanceProton(spraypkg.ProtonKindSprayProton, item.id, item.doc)
+			err = addSprayProton(spraypkg.ProtonKindSprayProton, item.id, item.doc)
 		}
 		if err != nil {
 			return err
@@ -604,6 +597,35 @@ func (e *Extension) builtinText(kind, name string) (string, bool) {
 		for _, template := range templates {
 			if id, _ := template["id"].(string); strings.TrimSpace(id) == name {
 				out, err := yaml.Marshal(template)
+				return string(out), err == nil
+			}
+		}
+	case kindProtonFilters:
+		return filterBuiltinText(name)
+	}
+	return "", false
+}
+
+// filterBuiltinText renders one built-in filter value from the proton
+// resource, keeping the group it belongs to (always/executable/... or skip).
+func filterBuiltinText(name string) (string, bool) {
+	for _, data := range [][]byte{
+		protonres.Config("found_filter_ext"),
+		protonres.Config("found_filter_dir"),
+	} {
+		if len(data) == 0 {
+			continue
+		}
+		var groups map[string][]string
+		if yaml.Unmarshal(data, &groups) != nil {
+			continue
+		}
+		for _, group := range sortedKeys(groups) {
+			for _, value := range groups[group] {
+				if value != name {
+					continue
+				}
+				out, err := yaml.Marshal(map[string][]string{group: {value}})
 				return string(out), err == nil
 			}
 		}

@@ -273,6 +273,63 @@ func TestAPushKeepsUnknownGeneratedFilesAndReturnsThem(t *testing.T) {
 	}
 }
 
+// A proton template generated on the node lives under proton/<route>/gen/.
+// The replace push must keep it (it is generated, not an operator file),
+// return it in pending, and a tombstone naming it must be accepted.
+func TestAProtonRouteGeneratedFileSurvivesReplaceAndReturns(t *testing.T) {
+	dir := t.TempDir()
+	mux, _ := syncEnv(t, dir)
+	local := map[string]string{
+		"proton/keys/gen/remote.yaml": "id: remote-key\ninfo:\n  name: Remote Key\n  severity: info\n" +
+			"file:\n  - extensions:\n      - all\n    matchers:\n      - type: word\n        words:\n          - remote-marker\n",
+		"proton/keys/gen/remote.yaml.json": `{"node":"remote"}` + "\n",
+	}
+	for name, body := range local {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot := map[string]string{"dicts/gen/control.txt": "control\n"}
+	digest := payloads.RulesDigest(toBytes(snapshot))
+	reply := dispatch(t, mux, &Request{Message: &Request_Push{Push: pushOf(digest, snapshot)}})
+	if reply.GetError() != "" {
+		t.Fatalf("push error = %q", reply.GetError())
+	}
+	for name, body := range local {
+		if got := readFile(t, filepath.Join(dir, filepath.FromSlash(name))); got != body {
+			t.Fatalf("%s was lost or changed by the replace push: %q", name, got)
+		}
+	}
+	pending := map[string]string{}
+	for _, file := range reply.GetPending() {
+		pending[file.GetPath()] = string(file.GetData())
+	}
+	for name, body := range local {
+		if pending[name] != body {
+			t.Fatalf("pending[%s] = %q, want %q (pending = %v)", name, pending[name], body, pending)
+		}
+	}
+
+	// A tombstone naming the routed generated path is a gen path and deletes
+	// exactly that file; the sidecar goes with its own tombstone.
+	tombstone := pushOf(digest, snapshot)
+	tombstone.PushId = "push-tombstone"
+	tombstone.Removed = []string{"proton/keys/gen/remote.yaml", "proton/keys/gen/remote.yaml.json"}
+	reply = dispatch(t, mux, &Request{Message: &Request_Push{Push: tombstone}})
+	if reply.GetError() != "" {
+		t.Fatalf("tombstone push error = %q", reply.GetError())
+	}
+	for name := range local {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); !os.IsNotExist(err) {
+			t.Fatalf("the tombstoned %s survived: %v", name, err)
+		}
+	}
+}
+
 // A remote executioner rewriting a generated rule the control plane also has
 // is not overwritten: the node keeps its version and returns it as pending.
 func TestALocalRewriteOfAKnownGeneratedFileSurvivesAndReturns(t *testing.T) {

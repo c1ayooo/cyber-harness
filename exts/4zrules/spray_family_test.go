@@ -149,6 +149,10 @@ func newBrickWithSet(t *testing.T, dir string, set *engine.Set) (*Extension, *en
 func TestSprayRulesAndKeywordsFromTheBrick(t *testing.T) {
 	dir := t.TempDir()
 	brick, set := newBrickWithSet(t, dir, sprayFamilyEngines(t))
+	t.Cleanup(func() {
+		spraypkg.SetInstanceRules(nil)
+		spraypkg.SetInstanceCommon(nil)
+	})
 	write(t, dir, "spray-rules/brick.rule", "$h\n")
 	brick.Refresh(context.Background())
 
