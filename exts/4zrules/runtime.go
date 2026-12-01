@@ -230,8 +230,16 @@ func (e *Extension) Remove(ctx context.Context, kind, name string) (Verdict, err
 // default, or the built-in of that name when --builtin is set. An unknown name
 // is an error, not an empty answer.
 func (e *Extension) Get(kind, name string, builtin bool) (string, error) {
-	if _, err := generatedFilePathForKind(kind, name); err != nil {
-		return "", err
+	// The name is an identity, not a path: built-in fingerprint names may
+	// contain spaces or slashes, so the generated-file charset does not apply
+	// here. The kind must be one the node applies; a per-call kind is refused
+	// with its flag before the lookup.
+	if usage, perCall := perCallKinds[kind]; perCall {
+		return "", fmt.Errorf("%w: %s is used per call, not kept in the library: %s; supported: %s",
+			ErrUnsupportedKind, kind, usage, strings.Join(addressableKindIDs(), ", "))
+	}
+	if !supportedKind(kind) {
+		return "", fmt.Errorf("%w: %s (supported: %s)", ErrUnsupportedKind, kind, strings.Join(addressableKindIDs(), ", "))
 	}
 	if e.config.Dir == "" {
 		return "", ErrNotConfigured
@@ -344,8 +352,20 @@ func generatedFilePath(kind, name string) (string, error) {
 	return "", ErrUnsupportedKind
 }
 
+// supportedKind says whether the node applies a kind at all; Get uses it
+// without applying the generated-file name charset.
+func supportedKind(kind string) bool {
+	for _, candidate := range kindCandidates() {
+		if candidate.ID == kind {
+			return true
+		}
+	}
+	return false
+}
+
 // generatedFilePathForKind validates the kind and name, returning the path
-// without its extension. It is also the validation Get uses.
+// without its extension. Get does not use it: a built-in name is an identity,
+// not a generated-file name.
 func generatedFilePathForKind(kind, name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || name == "." || name == ".." || !generatedName.MatchString(name) {
@@ -355,13 +375,10 @@ func generatedFilePathForKind(kind, name string) (string, error) {
 		return "", fmt.Errorf("%w: %s is used per call, not kept in the library: %s; supported: %s",
 			ErrUnsupportedKind, kind, usage, strings.Join(addressableKindIDs(), ", "))
 	}
-	for _, candidate := range kindCandidates() {
-		if candidate.ID != kind {
-			continue
-		}
-		return kind + "/gen/" + name, nil
+	if !supportedKind(kind) {
+		return "", fmt.Errorf("%w: %s (supported: %s)", ErrUnsupportedKind, kind, strings.Join(addressableKindIDs(), ", "))
 	}
-	return "", fmt.Errorf("%w: %s (supported: %s)", ErrUnsupportedKind, kind, strings.Join(addressableKindIDs(), ", "))
+	return kind + "/gen/" + name, nil
 }
 
 // addressableKindIDs lists what the command can write and read: the runtime

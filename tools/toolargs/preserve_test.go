@@ -66,3 +66,49 @@ func TestPreserveFlagValuesEdges(t *testing.T) {
 		t.Fatalf("a nil predicate must return the resolved arguments, got %v", got)
 	}
 }
+
+func TestPreserveFlagValuesBoundaries(t *testing.T) {
+	flags := map[string]bool{"-d": true}
+	keep := func(value string) bool { return value == "common" || value == "instance" }
+
+	// nil keep is a no-op, not a panic.
+	if got := PreserveFlagValues([]string{"-d", "common"}, []string{"-d", "/work/common"}, flags, nil); !reflect.DeepEqual(got, []string{"-d", "/work/common"}) {
+		t.Fatalf("nil keep = %v", got)
+	}
+
+	// An empty value stays as resolved; the predicate is not called with it.
+	empty := func(string) bool { return false }
+	if got := PreserveFlagValues([]string{"-d="}, []string{"-d="}, flags, empty); !reflect.DeepEqual(got, []string{"-d="}) {
+		t.Fatalf("empty value = %v", got)
+	}
+
+	// A repeated flag restores each name.
+	if got := PreserveFlagValues(
+		[]string{"-d", "common", "-d", "instance"},
+		[]string{"-d", "/work/common", "-d", "/work/instance"},
+		flags, keep,
+	); !reflect.DeepEqual(got, []string{"-d", "common", "-d", "instance"}) {
+		t.Fatalf("repeated flag = %v", got)
+	}
+
+	// A value containing '=' keeps the whole value.
+	if got := PreserveFlagValues([]string{"-d=common=tail"}, []string{"-d=/work/common=tail"}, flags, func(string) bool { return true }); !reflect.DeepEqual(got, []string{"-d=common=tail"}) {
+		t.Fatalf("value with '=' = %v", got)
+	}
+
+	// A flag-looking next argument is not a value; nothing is restored.
+	nextFlag := []string{"-d", "--other"}
+	if got := PreserveFlagValues(nextFlag, nextFlag, flags, keep); !reflect.DeepEqual(got, nextFlag) {
+		t.Fatalf("next flag = %v", got)
+	}
+
+	// A non-dictionary flag is not the helper's business even when its value
+	// equals a dictionary name.
+	if got := PreserveFlagValues(
+		[]string{"-f", "common"},
+		[]string{"-f", "/work/common"},
+		flags, keep,
+	); !reflect.DeepEqual(got, []string{"-f", "/work/common"}) {
+		t.Fatalf("non-dictionary flag = %v", got)
+	}
+}

@@ -12,6 +12,7 @@ rules kinds
 rules put <kind> <name> [--file <path>]
 rules get <kind> <name> [--builtin]
 rules rm <kind> <name>
+rules preview <kind> [--file <path>]
 rules status
 ```
 
@@ -37,6 +38,23 @@ rules status
   `<kind>/gen/` can be removed; operator files outside `gen/` are read-only
   for this command and are refused by name. Deleting a generated file that
   covered a built-in of the same identity puts the built-in back.
+- `preview <kind>` counts what the text would expand to, without writing a
+  file, an entry or any state. The content comes from `--file <path>` or
+  standard input. `dicts` is the kind with a preview today. Three shapes are
+  recognized, in this order:
+  - a **mask** (the whole text, as `spray -w` reads it): the count is the
+    expansion, e.g. `{?d#6}` is 1,000,000 entries and
+    `/{?d#4}/index` is 10,000. Dictionary references (`{?0}`) need the
+    scanner's `-d` flags, so preview refuses them; keywords (`@name`) use the
+    node's loaded keyword table.
+  - a **rule file** (one rule per line, as `spray -r` and the zombie rule
+    files read them): the count is the number of rules. Each word of the
+    dictionary you apply the file to becomes that many candidates.
+  - a **word list**: any other text, counted as one word per non-empty line.
+  The count is capped at 1,000,000. At or below the cap the exact count is
+  printed (`preview: 1000000 entries`); above it the command prints only
+  `preview: over 1000000 entries` and never materializes the expansion. Use it
+  before `put` to avoid generating a dictionary that exhausts node memory.
 - `status` prints the node's report: availability, pending state, built-in
   counts, the per-file state the node wrote, and any hand-off that did not
   complete (`handoff <engine>: <reason> (<time>)`).

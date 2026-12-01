@@ -96,11 +96,12 @@ func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any
 	ctx = withInvocationProxy(ctx, egress.ProxyURL)
 	// Command output is consumed by agents and remote hosts as plain text.
 	args := c.ResolvePaths(ctx, execution, scanFileFlags)
-	args = toolargs.PreserveFlagValues(execution.Args, args, scanFileFlags, namedDictionary)
+	args = toolargs.PreserveFlagValues(execution.Args, args, scanDictionaryFlags, namedDictionary)
+	args = toolargs.PreserveFlagValues(execution.Args, args, scanRuleFlags, namedRule)
 	if !slices.Contains(args, "--no-color") {
 		args = append(slices.Clone(args), "--no-color")
 	}
-	out, err := c.execute(ctx, args, execution.Stdout)
+	out, err := executeScan(c, ctx, args, execution.Stdout)
 	if out != "" {
 		fmt.Fprint(execution.Stdout, out)
 	}
@@ -108,6 +109,12 @@ func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any
 	// Returning the collector's private aggregation here would leak a second
 	// result schema through AOP tool.result.
 	return nil, err
+}
+
+// executeScan runs the scan engine; a package variable so a test can observe the
+// args this command hands to it on the real tool path.
+var executeScan = func(c *Command, ctx context.Context, args []string, stream io.Writer) (string, error) {
+	return c.execute(ctx, args, stream)
 }
 
 func (c *Command) execute(ctx context.Context, args []string, stream io.Writer) (string, error) {
