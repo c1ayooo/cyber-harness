@@ -68,7 +68,7 @@ are registered without a budget (已决 24). Figures are added lines against
 - **#5 exclude agent tools via CYBER_EXCLUDE_TOOLS**
   - moved to `pkg/assembly` (4zdesign/19 P6): `cmd/cyber-scan/cli.go`
 - **#6 native command invocation directories**
-  - hooks: `tools/gogo/gogo.go` (10), `tools/katana/katana.go` (7), `tools/neutron/neutron.go` (15), `tools/proton/command.go` (3), `tools/scan/command.go` (1), `tools/spray/spray.go` (1), `tools/toolargs/resolve.go` (15), `tools/zombie/zombie.go` (1)
+  - hooks: `tools/gogo/gogo.go` (10), `tools/katana/katana.go` (7), `tools/neutron/neutron.go` (15), `tools/proton/command.go` (9), `tools/scan/command.go` (1), `tools/spray/spray.go` (1), `tools/toolargs/resolve.go` (15), `tools/zombie/zombie.go` (1)
   - tests and docs: `tools/gogo/gogo_test.go`, `tools/neutron/neutron_test.go`, `tools/scan/command_test.go`
 - **#7 null device arguments and environment contracts** — includes the 2026-11-20 change that passes the per-turn tool environment through the invocation context instead of the process-level baseEnv
   - hooks: `core/operation/operation.go` (0), `tools/terminal/bash.go` (3)
@@ -171,7 +171,7 @@ file whose directory is excluded; it is removed, and `.gitignore` is upstream ag
   - manifests: `.gitmodules`, `tools/templates`
   - generated data: `tools/proton/resources/data/found_filter_dir.bin`, `tools/proton/resources/data/found_keys.bin`, `tools/proton/resources/data/found_spray.bin` (written by `make resources`, 4zdesign/19 §5.3); the 2026-11-29 rules bump (1423d61f) regenerated `tools/resources/data/neutron.bin` and `tools/resources/data/http.bin` the same way
 - **Rule hot reload borrows the live engine set (2026-11-28, 4zrcin docs/rules.md)** — and, since 2026-12-01 (4zrcin ticket 37-06), hands the live rule sets to the zombie engine
-  - hooks: `exts/scanner/extension.go`, `tools/scan/engine/set.go` (11, the file's cumulative total; this hook is 6 of them)
+  - hooks: `exts/scanner/extension.go`, `tools/scan/engine/set.go` (15, the file's cumulative total; this hook is 6 of them)
   - the zombie engine rebuilds its fingerprint engine and `info.zombie`
     templates from the resource bytes on every call; the set.go hook installs
     the live sources from the running sdk engines right after the engine is
@@ -182,7 +182,7 @@ file whose directory is excluded; it is removed, and `.gitignore` is upstream ag
     `exts/4zrules` `TestZombieCallsAreHeldFromStartToCompletion`. Rollback:
     delete the `InstallLiveSources` call; zombie is back on the bytes.
 - **Extract presets are loaded when the engine set is built (2026-12-01, 4zrcin ticket 37-11b)**
-  - hooks: `tools/scan/engine/set.go` (11, the file's cumulative total; this hook is 5 of them)
+  - hooks: `tools/scan/engine/set.go` (15, the file's cumulative total; this hook is 5 of them)
   - the sdk-gogo path never calls `pkg.LoadExtractor`, so `--extract <preset
     name>` compiled the name as a regexp. Right after the gogo engine is built
     the set calls the pure-addition `LoadExtractors` (4zgears
@@ -1599,6 +1599,27 @@ an upstream change on the new path.
   - manifests: `go.mod`, `go.sum`
   - Tests: each library's own full test command and its base-commit failures are recorded in its `FORK.md`; the engine's `go test ./...` and `make check-fork STRICT=1` pass on this pin.
   - Rollback: restore the previous require/replace versions in `go.mod` and `go.sum`; the library branches are additive and can stay.
+- **the spray pseudo-command sees the instance finger engine (2026-12-01, 4zrcin 37 #04)** — `spraycore.RunWithArgs` (the model-facing `spray` command) calls `option.Prepare` → `LoadDynamicFingers` → `pkg.LoadFingers`, which rebuilt `pkg.FingerEngine` from the resource bytes and dropped the sdk-injected engine and its instance fingerprints. The spray fork's `pkg.LoadFingers` now prefers a per-call copy of a live source registered with `pkg.SetFingerSource` (falling back to the resource rebuild when none is set); the copy carries the native finger slices and socket group, so `--finger-file` and URL files appended by `LoadDynamicFingers` stay on the copy and do not leak into the sdk's live container or the next call. The 4zgears spray module registers its current container through `InstallFingerSource`, and the scan assembly calls it once. The source is a closure, so every sdk `Reload` is visible on the next command instead of pinning the container that existed at registration time. The `scan` pipeline path is unchanged: it already re-applied the current container before each execute.
+  - hooks: `tools/scan/engine/set.go` (1)
+  - manifests: `go.mod`, `go.sum` (`github.com/chainreactors/spray` → `github.com/c1ayooo/spray v1.3.3-0.20261130202907-523cc211cf14`; `github.com/chainreactors/sdk/spray` → `github.com/c1ayooo/4zgears/spray v0.0.0-20261130203024-031cefa134d4`)
+  - tests: `go test ./tools/scan/engine -run TestSprayCommandSeesInstanceFingerChanges -count=1` (add / second add / delete / rewrite / `--finger-file` / no-residue next call); `go test -race ./exts/4zrules/... ./tools/scan/engine/... ./tools/spray/...`; `make check-fork STRICT=1`
+  - Rollback: drop the `InstallFingerSource` call and restore the previous `spray`/`sdk/spray` pins; the spray command rebuilds from resources again and the instance fingers disappear from it.
+- **the spray pseudo-command sees the instance POCs (2026-12-01, 4zrcin 37 #05)** — `BuildPlugin` (`--poc`) loaded the POC templates from `LoadConfig("neutron")` or `--poc-config` on every call, never from the sdk neutron engine, so hot-added instance POCs were missed, a deleted one kept running and an overridden built-in used its old version. The spray fork's `LoadPocTemplates` now uses a live source registered with `pkg.SetPocSource` (a fresh slice; the per-call `--poc-config` directory is parsed and compiled onto the same slice, directory first so an explicit id wins), the 4zgears spray module registers `set.Neutron.Get` through `InstallPocSource`, and the scan assembly calls it once when a neutron engine exists. Without a source the function calls the upstream `LoadNeutron`/`LoadNeutronTemplatesFromDir`, so standalone behavior is unchanged.
+  - hooks: `tools/scan/engine/set.go` (3 added here; the file's cumulative total is 15 with #04, #06 and #11b)
+  - manifests: `go.mod`, `go.sum` (`github.com/chainreactors/spray` → `github.com/c1ayooo/spray v1.3.3-0.20261130210818-58340f39ee0b`; `github.com/chainreactors/sdk/spray` → `github.com/c1ayooo/4zgears/spray v0.0.0-20261130210925-c9a45a5d779d`)
+  - tests: `go test ./tools/scan/engine -run TestSprayCommandSeesInstancePocChanges -count=1` (add / second add / delete / built-in override / `--poc-config` per-call + no-residue); `go test -race ./exts/4zrules/... ./tools/scan/engine/... ./tools/spray/... ./tools/neutron/...`; `make check-fork STRICT=1`
+  - tests and docs: `exts/4zrules/rules_test.go` (the live-set reads take the brick lock, so the pre-existing `Get`/`RemovePocs` race is not reported under `-race`; no production behavior change)
+  - Rollback: drop the `InstallPocSource` call and restore the previous `spray`/`sdk/spray` pins; the spray command loads POCs from the resource bytes again.
+- **the spray_proton and found_keys keys are engine-supplied (2026-12-01, 4zrcin 37 #08)** — the generator only emitted 15 keys, so `spray --keys` and the spray proton extraction fell back to the spray library's own embedded `spray_proton.bin`/`found_keys.bin` (an upstream snapshot: 156 found_keys instead of the rules repo's 158). The main generator now parses `spray/proton/**` and `found/keys/**` into two more keys, the `cyber` default needs list carries them, and `defaultConfigs` puts them in the spray config map; `resources.Set.SprayConfig` therefore returns the engine bytes for both, and the spray library's provider-first `LoadConfig` never reaches its embedded fallback. The instance layers for both kinds live in the spray fork (`pkg/additions_proton.go`, `pkg/additions_proton_test.go`); the end-to-end proof is the engine's `tools/scan/engine/hot_spray_resources_test.go`.
+  - hooks: `tools/resources/templates_gen.go` (3 added), `tools/resources/resources.go` (9 cumulative; 1 added here), `tools/resources/template.go` (12 generated lines)
+  - generated data: `tools/resources/data/spray_proton.bin`, `tools/resources/data/found_keys.bin`
+  - tests: `go test ./tools/resources`; `go test ./tools/scan/engine -run TestSpray(Rule|Common|Proton|FoundKeys|PerCall) -count=1`; `go test -race ./tools/scan/engine/... ./tools/spray/... ./tools/resources/...`
+  - Rollback: remove `spray_proton`/`found_keys` from the generator case/needs and the spray extras, delete the two `.bin` files and regenerate `template.go`; the spray library falls back to its embedded `.bin` again.
+- **found_filter_ext/found_filter_dir and the proton instance layers are wired (2026-12-01, 4zrcin 37 #11a)** — the generator already emitted the two filter keys, but nothing called `file.SetFilters`, so they were dead data. The SDK proton `Config.Load` now merges the instance template layer (`github.com/chainreactors/sdk/proton` additions: `AddInstanceTemplate`/`RemoveInstanceTemplate`/`SetInstanceTemplates`/`InstanceTemplates`, category `keys`/`spray`) into the resource templates before the CLI tag/id filters, with the instance id winning; the same fork-owned file holds the extension and directory filter layers (`AddInstanceFilterExt`/`SetInstanceFilterExts`/… and `…FilterDir`) and `ApplyFileFilters(provider)`, which parses `found_filter_ext`/`found_filter_dir` into `file.FilterConfig`, merges the instance entries and calls `file.SetFilters`. The proton command calls `sdkproton.ApplyFileFilters(c.resourceProvider)` before `sdkproton.NewEngine`, so the walk-level deny/skip lists are live on every call. The spray extract instance layer lives in the spray fork (`pkg/additions_extracts.go`), and the extract proof runs through `spray --extract`.
+  - hooks: `tools/proton/command.go` (6 added here; the file carries 9 in total with the earlier provider hook)
+  - manifests: `go.mod`, `go.sum` (`github.com/chainreactors/spray` → `github.com/c1ayooo/spray v1.3.3-0.20261130235408-6bab7d8a1397`; `github.com/chainreactors/sdk` → `github.com/c1ayooo/4zgears v0.3.4-0.20261130235642-1ee3bd5bcbbe`)
+  - tests: `go test ./tools/proton -run 'TestE2E_ProtonInstance|TestE2E_ProtonTemplatePathPerCall' -count=1`; `go test ./tools/scan/engine -run TestSprayExtractInstanceChanges -count=1`; `go test -race ./tools/proton/... ./tools/scan/engine/... ./tools/spray/... ./exts/proton/...`; `make check-fork STRICT=1`
+  - Rollback: drop the `ApplyFileFilters` call and the `mergeInstanceTemplates` hook; restore the previous spray/sdk pins. The filter keys stay dead and the instance templates/filters disappear.
 
 ## Superseded patches
 

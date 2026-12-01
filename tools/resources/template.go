@@ -41,6 +41,12 @@ var sprayDictData []byte
 //go:embed data/spray_common.bin
 var sprayCommonData []byte
 
+//go:embed data/spray_proton.bin
+var sprayProtonData []byte
+
+//go:embed data/found_keys.bin
+var foundKeysData []byte
+
 //go:embed data/zombie_common.bin
 var zombieCommonData []byte
 
@@ -86,6 +92,12 @@ func loadEmbeddedConfig(typ string) []byte {
 	}
 	if typ == "spray_common" {
 		return encode.MustDeflateDeCompress(sprayCommonData)
+	}
+	if typ == "spray_proton" {
+		return encode.MustDeflateDeCompress(sprayProtonData)
+	}
+	if typ == "found_keys" {
+		return encode.MustDeflateDeCompress(foundKeysData)
 	}
 	if typ == "zombie_common" {
 		return encode.MustDeflateDeCompress(zombieCommonData)
