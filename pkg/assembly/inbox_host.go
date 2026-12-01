@@ -20,6 +20,7 @@ import (
 	"github.com/chainreactors/cyber/agent"
 	mailbox "github.com/chainreactors/cyber/agent/inbox"
 	agentsession "github.com/chainreactors/cyber/agent/session"
+	aop "github.com/chainreactors/cyber/aop"
 	"github.com/chainreactors/cyber/core/telemetry"
 	inboxext "github.com/chainreactors/cyber/exts/inbox"
 	cfg "github.com/chainreactors/cyber/pkg/config"
@@ -108,6 +109,16 @@ func (h *InboxHost) ModelError() string {
 		return status.ConfigError
 	}
 	return ""
+}
+
+// AgentStatus is the profile's live provider and IOA status: the provider
+// error plus the collaboration extension's bound/space verdict. The control
+// plane shows the IOA half when it configured an endpoint (4zrcin 38-06).
+func (h *InboxHost) AgentStatus() *aop.AgentStatus {
+	if h == nil || h.profile == nil {
+		return &aop.AgentStatus{}
+	}
+	return h.profile.AgentStatus()
 }
 
 // Done closes when the routing loop stops, whichever side stopped it.

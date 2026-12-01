@@ -107,9 +107,21 @@ func (e *CollaborationExtension) RecordInboxHandoff(ctx context.Context, message
 		"title":   fmt.Sprintf("Inbox handoff to %q", targetName),
 		"message": provider.MessageText(message.Message),
 	}
-	body := protocols.SendMessage{ContentType: "handoff", Content: content, Meta: record.Meta()}
+	// The record body is the official handoff content; a schema declared for a
+	// different source content type does not describe it, so only a handoff
+	// declaration carries its schema onto the record.
+	schema := message.Meta.ContentSchema
+	if message.Meta.ContentType != "handoff" {
+		schema = nil
+	}
+	body := protocols.SendMessage{ContentType: "handoff", Content: content, Meta: record.Meta(), ContentSchema: schema}
+	refs := protocols.Ref{Nodes: uniqueRefs(message.Meta.RefNodes...)}
 	if inputID != "" && message.Meta.Space == space {
-		body.Refs = &protocols.Ref{Messages: []string{inputID}}
+		refs.Messages = append(refs.Messages, inputID)
+	}
+	refs.Messages = uniqueRefs(append(refs.Messages, message.Meta.RefMessages...)...)
+	if len(refs.Messages) > 0 || len(refs.Nodes) > 0 {
+		body.Refs = &refs
 	}
 	_, err := e.service.Client().Send(ctx, space, body)
 	return err
