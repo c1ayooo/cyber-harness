@@ -1624,6 +1624,52 @@ func TestAcceptedArtifactAndFinalLootShareResultIdentity(t *testing.T) {
 	}
 }
 
+// The scan pipeline's spray stage reads the same pkg.Dicts an instance
+// dictionary lands in: --dict <name> resolves without a file on disk.
+func TestWebProbeReadsAnInstanceDictionaryByName(t *testing.T) {
+	var mu sync.Mutex
+	requests := make(map[string]string)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests[r.URL.Path] = r.Host
+		mu.Unlock()
+		if r.URL.Path == "/" {
+			_, _ = w.Write([]byte("<title>home</title>"))
+			return
+		}
+		if r.URL.Path != "/instance-path" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte("<title>instance dictionary result</title>"))
+	}))
+	defer server.Close()
+
+	const name = "scan-instance-paths"
+	spraypkg.AddInstanceDict(name, []string{"instance-path"})
+	t.Cleanup(func() { spraypkg.RemoveInstanceDict(name) })
+
+	command := New(&engine.Set{Spray: testEngines.Spray})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var failures []string
+	command.probeWeb(ctx, flags{Dictionaries: []string{name}, SprayThreads: 2, Timeout: 1},
+		newWebTarget(server.URL, "app.local"), capSprayBrute, engine.SprayOptions{},
+		func(e event) {
+			if e.Kind == eventError {
+				failures = append(failures, e.Error)
+			}
+		})
+	if ctx.Err() != nil || len(failures) > 0 {
+		t.Fatalf("web probe failed: context=%v failures=%v", ctx.Err(), failures)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if requests["/instance-path"] != "app.local" {
+		t.Fatalf("the instance dictionary was not used: %v", requests)
+	}
+}
+
 func TestWebProbeUsesConfiguredDictionaryAndCrawl(t *testing.T) {
 	var mu sync.Mutex
 	requests := make(map[string]string)

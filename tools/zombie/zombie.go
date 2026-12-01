@@ -67,6 +67,7 @@ func (c *Command) QuickReference() string {
 func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any, err error) {
 	defer telemetry.RecoverAsError("zombie", &err)
 	args := c.ResolvePaths(ctx, execution, zombieFileFlags)
+	args = toolargs.PreserveFlagValues(execution.Args, args, zombieRuleFlags, zombieRuleName)
 	args = ensureOutputDrain(args)
 	egress := coretool.ResolveExecutionEgress(execution, c.Proxy)
 	proxyDial, err := proxyDialFor(egress.ProxyURL)
@@ -127,4 +128,16 @@ var zombieFileFlags = map[string]bool{
 	"-P": true, "--PWD": true, "-A": true, "--AUTH": true,
 	"-j": true, "--json": true, "-g": true, "--gogo": true,
 	"-f": true, "--file": true,
+	"--userrule": true, "--pwdrule": true,
+}
+
+// zombieRuleFlags are the flags whose value may be a preset rule name: the
+// path resolution of a turn must not turn a name into a file path.
+var zombieRuleFlags = map[string]bool{"--userrule": true, "--pwdrule": true}
+
+// zombieRuleName reports whether a rule flag value is a preset rule name (the
+// library looks such a value up in its rule table) rather than a file.
+func zombieRuleName(value string) bool {
+	_, ok := zombiepkg.Rules[value]
+	return ok
 }
