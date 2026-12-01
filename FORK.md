@@ -1698,6 +1698,28 @@ configuration checks, the focused suites are:
 go test ./agent/provider ./pkg/config
 ```
 
+The 37 rule-library line adds these entries (run with `-race` for the
+affected packages; the timings are from the 2026-12-01 runs):
+
+```sh
+go test -race ./exts/4zrules ./exts/4zrulescmd ./exts/4zrulesync
+go test -race ./tools/scan/engine ./tools/spray ./tools/proton
+go test -race ./tools/toolargs ./tools/zombie
+```
+
+- `exts/4zrules`: the brick's dictionary/fingerprint/POC/spray-family hot
+  reload, the idle gate (`commandStarted`/`commandCompleted`), the hand-off
+  record/retry, the 16 MiB and symlink guards, and the dictionary `.TXT`
+  identity. The 20a run took about 494 s; a `-p 1 -race` rerun 513 s.
+- `exts/4zrulescmd`: the `rules` command's `kinds/put/get/rm/status/preview`,
+  the eight applied kinds, the four per-call refusals, and the
+  `handoff_pending` verdict (about 95–125 s in the 20a runs).
+- `exts/4zrulesync`: the node-side rule sync (push/query/pending, the
+  `4zrcin.RulesSync` sidecar; about 89–126 s).
+- `tools/scan/engine`: the hot fingerprint/POC/extract proofs (about 415 s);
+  `tools/spray` and `tools/proton`: the instance-layer paths; `tools/toolargs`
+  and `tools/zombie`: the name-flag preserve.
+
 A full `go test ./...` has no known failing test on a clean clone
 (2026-11-30, #52–#56). What a machine lacks now skips with its reason instead
 of failing:
@@ -1715,7 +1737,32 @@ Still an observation, not a registered failure: under a fully loaded machine
 `exts/inbox`'s `TestActiveBacklogLargerThanMailbox` can exceed its deadline;
 it passes alone and with its package.
 
+Observed once, not reproduced (2026-12-01, the 20a report): a multi-package
+`-p 2 -race` run reported a race in `tools/resources.Init`'s `yaml.Marshal`.
+`go test -race -count=5 ./tools/resources/` then passed five times (170 s) on
+the same checkout; the stack was an existing test path, not the 20a/16
+changes. Recorded as an observation, not a registered failure; the follow-up
+`-p 1 -race` run of `exts/4zrules` passed.
+
 ## Build and deploy
+
+Final pins (`origin/integrate/37`, `d45a2834`; these are the engine's
+`go.mod` replaces, and the 4zrcin shell mirrors them):
+
+| Module | Replace target |
+| --- | --- |
+| `github.com/chainreactors/gogo/v2` | `github.com/c1ayooo/gogo/v2 v2.15.1-0.20261201010853-1d3236903308` |
+| `github.com/chainreactors/spray` | `github.com/c1ayooo/spray v1.3.3-0.20261201010828-4643f0fa8078` |
+| `github.com/chainreactors/zombie` | `github.com/c1ayooo/zombie v1.3.1-0.20261201010839-f693ef667653` |
+| `github.com/chainreactors/sdk` | `github.com/c1ayooo/4zgears v0.3.4-0.20261201014217-d0f55ab35de7` |
+| `github.com/chainreactors/sdk/gogo` | `github.com/c1ayooo/4zgears/gogo v0.0.0-20261201014217-d0f55ab35de7` |
+| `github.com/chainreactors/sdk/spray` | `github.com/c1ayooo/4zgears/spray v0.0.0-20261201014217-d0f55ab35de7` |
+| `github.com/chainreactors/sdk/zombie` | `github.com/c1ayooo/4zgears/zombie v0.0.0-20261201014217-d0f55ab35de7` |
+
+`github.com/chainreactors/words` is a direct dependency at
+`v0.0.0-20260520145736-270600e60fb4` (the `c1ayooo/words` replace at the same
+version). One 4zgears commit (`d0f55ab35de7`) gives the four nested module
+pseudo-versions above; a bump changes all of them together.
 
 Use the [4zrcin build scripts](https://github.com/c1ayooo/4zrcin)
 with the same fork checkout for the Hub and scan binaries. The scripts select
