@@ -79,6 +79,8 @@ func declareResources(cli *hostcli.Registry, agentOptions *cfg.AgentOptions) *cf
 	mustDeclare(resourceAddReconFlags(resources))
 	mustDeclare(searchext.Declare(resources))
 	mustDeclare(mcpext.Declare(resources))
+	_, recapErr := resource.Add[cfg.Section](resources, recapSection())
+	mustDeclare(recapErr)
 	if agentOptions != nil {
 		mustDeclare(sessionext.Declare(resources, agentOptions))
 	}

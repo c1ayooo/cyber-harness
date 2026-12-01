@@ -43,6 +43,8 @@ type appConfig struct {
 	Logger            telemetry.Logger
 	CLISkillPaths     []string
 	SkipEngines       bool
+	// Recap assembles the official display-only recap worker (default on).
+	Recap bool
 }
 
 func configFromOption(option *cfg.Option, providerMode provider.StartupMode, sessionConfig *agentsession.Config, logger telemetry.Logger) (config, error) {
@@ -81,6 +83,10 @@ func configFromOption(option *cfg.Option, providerMode provider.StartupMode, ses
 	if err != nil {
 		return config{}, err
 	}
+	recap, err := readRecap(option)
+	if err != nil {
+		return config{}, err
+	}
 	proxyService := ""
 	if hub.Proxy != "" && !strings.Contains(hub.Proxy, "://") {
 		proxyService, hub.Proxy = hub.Proxy, ""
@@ -112,6 +118,7 @@ func configFromOption(option *cfg.Option, providerMode provider.StartupMode, ses
 			// The capture mode is the runtime recipe switch: it leaves the
 			// engine block unassembled and flips the hello marker (recipe.go).
 			SkipEngines: option.CaptureOnly,
+			Recap:       recap.Enabled,
 		},
 	}, nil
 }
