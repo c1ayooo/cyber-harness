@@ -291,19 +291,21 @@ func supportedKind(kind string) bool {
 }
 
 // generatedFilePathForKind validates the kind and name, returning the path
-// without its extension. It is also the validation Get uses.
+// without its extension. Get does not use it: a built-in name is an identity,
+// not a generated-file name.
 func generatedFilePathForKind(kind, name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || name == "." || name == ".." || !generatedName.MatchString(name) {
 		return "", errors.New("the name must use letters, digits, dot, underscore or hyphen")
 	}
-	for _, candidate := range kindCandidates() {
-		if candidate.ID != kind {
-			continue
+	if !supportedKind(kind) {
+		ids := make([]string, 0, len(kindCandidates()))
+		for _, candidate := range kindCandidates() {
+			ids = append(ids, candidate.ID)
 		}
-		return kind + "/gen/" + name, nil
+		return "", fmt.Errorf("%w: %s (supported: %s)", ErrUnsupportedKind, kind, strings.Join(ids, ", "))
 	}
-	return "", fmt.Errorf("%w: %s (supported: fingers, pocs, dicts)", ErrUnsupportedKind, kind)
+	return kind + "/gen/" + name, nil
 }
 
 // templateNodes lists a template list's items, or the single mapping itself.

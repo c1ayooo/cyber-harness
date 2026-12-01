@@ -92,3 +92,53 @@ func TestSprayDictionaryFlagKeepsDictionaryName(t *testing.T) {
 		t.Fatalf("spray -d = %q (found=%v); want the dictionary name", value, ok)
 	}
 }
+
+// --append is a file flag (spray's AppendFile), not a rule name. A file named
+// after a built-in rule must stay the resolved path; restoring the bare name
+// would make LoadFileToSlice read a rule instead of the file. This is the
+// same class as the -f common regression, on the flag set the rule-name
+// preserve used to cover.
+func TestSprayAppendFlagStaysAFile(t *testing.T) {
+	if err := spraypkg.LoadTemplates(); err != nil {
+		t.Fatalf("LoadTemplates: %v", err)
+	}
+	if _, ok := spraypkg.Rules["filebak"]; !ok {
+		t.Fatal("the built-in filebak rule is missing")
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "filebak")
+	if err := os.WriteFile(file, []byte("word\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := captureSprayArgs(t, dir, "--append", "filebak")
+	if value, ok := flagValue(got, "--append"); !ok || value != file {
+		t.Fatalf("spray --append = %q (found=%v); want the resolved file %q", value, ok, file)
+	}
+}
+
+// A name is only a name when it is written bare. ./name and an absolute path
+// are explicit files and stay paths even when the bare value is a known
+// dictionary or rule name.
+func TestSprayNameFlagsKeepExplicitPaths(t *testing.T) {
+	spraypkg.AddInstanceDict("hotdict", []string{"hot-word"})
+	t.Cleanup(func() { spraypkg.RemoveInstanceDict("hotdict") })
+	spraypkg.AddInstanceRule("hotrule", "$h")
+	t.Cleanup(func() { spraypkg.RemoveInstanceRule("hotrule") })
+
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		flag  string
+		value string
+		want  string
+	}{
+		{"-d", "./hotdict", filepath.Join(dir, "hotdict")},
+		{"-d", "/abs/hotdict", "/abs/hotdict"},
+		{"-r", "./hotrule", filepath.Join(dir, "hotrule")},
+		{"-r", "/abs/hotrule", "/abs/hotrule"},
+	} {
+		got := captureSprayArgs(t, dir, tc.flag, tc.value)
+		if value, ok := flagValue(got, tc.flag); !ok || value != tc.want {
+			t.Fatalf("spray %s %s = %q (found=%v); want the explicit path %q", tc.flag, tc.value, value, ok, tc.want)
+		}
+	}
+}

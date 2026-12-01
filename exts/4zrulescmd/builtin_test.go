@@ -74,10 +74,51 @@ func TestGetBuiltinFingerAndPOC(t *testing.T) {
 		t.Fatalf("POC output id = %v; want %q", poc["id"], id)
 	}
 
-	if _, err := runRules(t, commands, work, "get", "spray-rules", "anything", "--builtin"); err == nil {
+	// port is per-call and never enters the library, so it stays unsupported
+	// after 20a; spray-rules would become a supported kind and false-red this
+	// assertion.
+	if _, err := runRules(t, commands, work, "get", "port", "anything", "--builtin"); err == nil {
 		t.Fatal("get on a kind the node does not apply returned nil error")
 	} else if !strings.Contains(err.Error(), "not applied") && !strings.Contains(err.Error(), "unsupported") {
 		t.Fatalf("unexpected error for an unsupported kind: %v", err)
+	}
+}
+
+// A built-in fingerprint name can contain a slash too; it is still an
+// identity, not a path, and get --builtin must read it.
+func TestGetBuiltinFingerWithSlash(t *testing.T) {
+	rulesDir := t.TempDir()
+	_, commands, _ := commandEnv(t, rulesDir)
+	fingersJSON, err := os.ReadFile(filepath.Join(rulesDir, rulesext.NodeDir, "builtin-fingers-http.json"))
+	if err != nil {
+		t.Fatalf("read the node's fingerprint manifest: %v", err)
+	}
+	var fingers []struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(fingersJSON, &fingers); err != nil {
+		t.Fatalf("built-in fingerprints: %v", err)
+	}
+	name := ""
+	for _, finger := range fingers {
+		if strings.Contains(finger.Name, "/") {
+			name = finger.Name
+			break
+		}
+	}
+	if name == "" {
+		t.Skip("this resource has no built-in fingerprint name with a slash")
+	}
+	out, err := runRules(t, commands, t.TempDir(), "get", "fingers", name, "--builtin")
+	if err != nil {
+		t.Fatalf("get fingers %q --builtin: %v", name, err)
+	}
+	var docs []map[string]any
+	if err := yaml.Unmarshal([]byte(out), &docs); err != nil {
+		t.Fatalf("finger YAML does not round-trip: %v\n%s", err, out)
+	}
+	if len(docs) != 1 || docs[0]["name"] != name {
+		t.Fatalf("finger output = %v; want one %q", docs, name)
 	}
 }
 

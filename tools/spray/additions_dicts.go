@@ -24,6 +24,6 @@ func namedRule(name string) bool {
 var (
 	sprayDictionaryFlags = map[string]bool{"-d": true, "--dict": true}
 	sprayRuleFlags       = map[string]bool{
-		"-r": true, "--rules": true, "-R": true, "--append-rule": true, "--append": true,
+		"-r": true, "--rules": true, "-R": true, "--append-rule": true,
 	}
 )

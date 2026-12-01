@@ -3,7 +3,6 @@ package rulescmd
 import (
 	"fmt"
 	"io"
-	"regexp"
 	"strings"
 
 	coretool "github.com/chainreactors/cyber/core/tool"
@@ -15,17 +14,12 @@ import (
 // only that the input is over the limit; it never materializes the expansion.
 const previewLimit int64 = 1_000_000
 
-// previewKinds are the kinds whose text has a DSL that preview expands. This is
-// a preview capability list, not the applied-kind list: the latter still comes
-// from the runtime, and a kind without a DSL has nothing to expand.
+// previewKinds are the kinds whose text has a DSL that preview expands. Only
+// dicts is wired today; under it the text is classified by content (mask,
+// rule file or word list). The applied-kind list still comes from the runtime.
 var previewKinds = map[string]bool{
 	"dicts": true,
 }
-
-// dictionaryReference matches {?0}-style dictionary references inside a mask.
-// Preview has no -d context, so it cannot resolve them; rejecting them is
-// better than reporting a partial expansion.
-var dictionaryReference = regexp.MustCompile(`\{[?$][0-9]`)
 
 // previewResult is one count and the unit it is reported in.
 type previewResult struct {
@@ -91,16 +85,25 @@ func previewContent(text string) (previewResult, error) {
 // formula (n^repeat, or the sum of n^1..n^repeat for the greedy form), saturated
 // one past the limit.
 func previewMask(text string) (previewResult, bool, error) {
-	if !strings.Contains(text, "{") {
+	if !strings.ContainsAny(text, "{}") {
 		return previewResult{}, false, nil
 	}
-	if dictionaryReference.MatchString(text) {
+	// The words lexer's readMask has no EOF exit: an unclosed mask spins
+	// forever. Refuse the text before the lexer sees it.
+	if !maskBracesBalanced(text) {
+		return previewResult{}, true, fmt.Errorf("the mask is not closed: every { needs a matching } before the end of the input")
+	}
+	// A bare digit inside a character set is a dictionary index ({?0},
+	// {?d|0}); the words lexer would print "index N out of dicts" and count
+	// the mask as if the index contributed nothing. Preview has no -d context,
+	// so reject it before the parser runs.
+	if maskDictionaryIndex(text) {
 		return previewResult{}, true, fmt.Errorf("the mask references a dictionary ({?N}); preview has no -d context")
 	}
 	parser := mask.NewParser(mask.NewLexer(text), nil, nil)
 	program := parser.ParseProgram()
 	if len(parser.Errors()) != 0 {
-		return previewResult{}, false, nil
+		return previewResult{}, true, fmt.Errorf("the mask does not parse: %s", parser.Errors()[0])
 	}
 	count := int64(1)
 	masks := 0
@@ -125,13 +128,88 @@ func previewMask(text string) (previewResult, bool, error) {
 			count = satMul(count, factor)
 		default:
 			// A number or any other node means this is not a mask program.
-			return previewResult{}, false, nil
+			return previewResult{}, true, fmt.Errorf("the mask program has an unsupported expression")
 		}
 	}
 	if masks == 0 {
+		// Braces that are not a mask are literal text (a dictionary line may
+		// contain {word}); fall through to the rule/word classification.
 		return previewResult{}, false, nil
 	}
 	return previewResult{count: count, over: count > previewLimit, unit: "entries"}, true, nil
+}
+
+// maskBracesBalanced reports whether every unescaped { has a matching } before
+// the end of the input. A backslash escapes the next byte, the same way the
+// words mask lexer treats it.
+func maskBracesBalanced(text string) bool {
+	open := false
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case '\\':
+			i++
+		case '{':
+			if open {
+				return false
+			}
+			open = true
+		case '}':
+			if !open {
+				return false
+			}
+			open = false
+		}
+	}
+	return !open
+}
+
+// maskDictionaryIndex reports whether a mask's character set uses a bare
+// digit, which the words lexer reads as a dictionary index. The repeat count
+// after the first unescaped '#' is not part of the character set, and an
+// escaped digit is a literal.
+func maskDictionaryIndex(text string) bool {
+	for i := 0; i < len(text); i++ {
+		if text[i] == '\\' {
+			i++
+			continue
+		}
+		if text[i] != '{' {
+			continue
+		}
+		start := i + 1
+		end := start
+		for ; end < len(text); end++ {
+			if text[end] == '\\' {
+				end++
+				continue
+			}
+			if text[end] == '}' {
+				break
+			}
+		}
+		body := text[start:end]
+		for j := 0; j < len(body); j++ {
+			if body[j] == '\\' {
+				j++
+				continue
+			}
+			if body[j] == '#' {
+				body = body[:j]
+				break
+			}
+		}
+		for j := 0; j < len(body); j++ {
+			if body[j] == '\\' {
+				j++
+				continue
+			}
+			if body[j] >= '0' && body[j] <= '9' {
+				return true
+			}
+		}
+		i = end
+	}
+	return false
 }
 
 // previewRules counts a rule file. A rule file is one rule per line; every word
