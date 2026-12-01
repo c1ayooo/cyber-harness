@@ -185,6 +185,12 @@ func (e *CollaborationExtension) deliver(ctx context.Context, msg protocols.Mess
 			TargetSessionID: target, Space: msg.SpaceID, TaskID: envelope.Target.TaskID,
 			Kind: kind, FeedbackID: envelope.ID,
 			FeedbackChain: append([]string(nil), envelope.Chain...), SourceTaskID: envelope.Source.TaskID,
+			// The official shape travels with the admitted input so routing and
+			// the handoff recorder read it from one place (4zrcin 38-06).
+			ContentType:   protocols.MessageContentType(msg),
+			ContentSchema: msg.ContentSchema,
+			RefMessages:   append([]string(nil), msg.Refs.Messages...),
+			RefNodes:      append([]string(nil), msg.Refs.Nodes...),
 		}
 		var route *sessionRoute
 		if target != "" {

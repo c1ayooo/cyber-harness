@@ -1824,6 +1824,34 @@ an upstream change on the new path.
   - Rollback: delete the two new files and the 4zrcin `internal/inboxhost`
     caller; the CLI `cyber-scan inbox` path is unaffected.
 
+- **the IOA message shape rides the inbox (2026-12-01, 4zrcin ticket 38-06)** —
+  the product envelope declares the official IOA shape (`content_type`,
+  `content_schema`, `refs.messages`, `refs.nodes`); until now the router kept
+  only the text and the local metadata lost the refs. `mailbox.Metadata` gains
+  the four optional fields (shape only, routing stays opaque), the IOA client
+  copies an admitted official message's shape onto the same metadata, and the
+  router's auto-recorded handoff forwards `refs` onto the official
+  `protocols.SendMessage` body, plus `content_schema` only when the source
+  declared `handoff` (the record body is the official handoff content; a
+  schema declared for another type does not describe it). The record's own
+  content type stays `handoff`: it is a routing record, not a retyped copy of
+  the product message; malformed refs are the official server's 422, not a
+  second validator here.
+  - hooks: `agent/inbox/message.go` (10), `exts/inbox/active.go` (6),
+    `exts/ioa/client/ioa.go` (6), `exts/ioa/client/subagent_handoff.go` (14)
+  - fork-added files in upstream packages: `agent/inbox/message_shape.go` (a
+    recursive clone of the JSON schema), `exts/ioa/client/message_shape.go`
+    (ref deduplication), `exts/ioa/client/message_shape_test.go`,
+    `agent/inbox/message_shape_test.go`; the fork-owned
+    `pkg/assembly/inbox_host.go` gains `AgentStatus()` so the control plane can
+    show the profile's live IOA binding/space
+  - Tests: `go test ./agent/inbox ./exts/inbox ./exts/ioa/client -run
+    'TestMetadata|TestIncomingOfficial|TestInboxHandoff' -count=1`;
+    `make check-fork STRICT=1`
+  - Rollback: drop the four metadata fields and the three hook blocks; the
+    recorder returns to referencing only the input message id, and the shape
+    stays a product-side ledger field.
+
 ## Superseded patches
 
 These commits were on `tianwu/fixes` and are intentionally **not** carried after

@@ -569,6 +569,12 @@ func (a *activeRuntime) recordHandoff(receipt *Receipt, target string) error {
 	message.Meta = mailbox.Metadata{
 		Kind: "inbox_handoff", MessageID: inputID, SourceSessionID: sourceSession,
 		Space: receipt.message.Meta.Space,
+		// The envelope's official shape follows the handoff record; the
+		// recorder decides which parts the wire body can carry.
+		ContentType:   receipt.message.Meta.ContentType,
+		ContentSchema: receipt.message.Meta.ContentSchema,
+		RefMessages:   append([]string(nil), receipt.message.Meta.RefMessages...),
+		RefNodes:      append([]string(nil), receipt.message.Meta.RefNodes...),
 		Record: &collaboration.Envelope{
 			Version: collaboration.Version, Event: collaboration.InboxRoute, ID: message.Message.Id, Status: "routed",
 			Source: collaboration.Address{NodeID: receipt.message.Meta.Sender, TaskID: sourceTask, SessionID: sourceSession},

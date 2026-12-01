@@ -51,10 +51,20 @@ type Metadata struct {
 	ReplySession    string                  `json:"reply_session,omitempty"`
 	ReplyMessage    string                  `json:"reply_message,omitempty"`
 	Record          *collaboration.Envelope `json:"record,omitempty"`
+	// IOA message shape (4zrcin 38-06): the declared content type, optional
+	// JSON Schema and official refs. Routing treats them as opaque; the IOA
+	// recorder forwards them onto the wire body instead of inventing a shape.
+	ContentType   string         `json:"content_type,omitempty"`
+	ContentSchema map[string]any `json:"content_schema,omitempty"`
+	RefMessages   []string       `json:"ref_messages,omitempty"`
+	RefNodes      []string       `json:"ref_nodes,omitempty"`
 }
 
 func (m Metadata) Clone() Metadata {
 	m.FeedbackChain = append([]string(nil), m.FeedbackChain...)
+	m.RefMessages = append([]string(nil), m.RefMessages...)
+	m.RefNodes = append([]string(nil), m.RefNodes...)
+	m.ContentSchema = cloneJSONMap(m.ContentSchema)
 	if m.Record != nil {
 		record := *m.Record
 		record.Chain = append([]string(nil), record.Chain...)
