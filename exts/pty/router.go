@@ -317,38 +317,7 @@ func (r *Router) monitor(ctx context.Context, streamID, sessionID string, offset
 	r.cancels[streamID] = cancel
 	r.mu.Unlock()
 
-	err := r.mgr.MonitorFrom(monitorCtx, sessionID, offset, r.monitorInterval, func(output []byte) {
-		if r.sessionForStream(streamID) == sessionID {
-			send(&ptypb.ProtocolMessage{Message: &ptypb.ProtocolMessage_Output{Output: &ptypb.Output{
-				StreamId: streamID, Data: output,
-			}}})
-		}
-	})
-	if err != nil {
-		cancel()
-		r.releaseStream(streamID)
-		r.sendError(send, streamID, err.Error())
-		return
-	}
-
-	go func() {
-		final, err := r.mgr.Wait(monitorCtx, sessionID, 0)
-		if err != nil {
-			return
-		}
-		r.mu.Lock()
-		if r.sessions[streamID] != sessionID {
-			r.mu.Unlock()
-			return
-		}
-		delete(r.sessions, streamID)
-		delete(r.cancels, streamID)
-		delete(r.resizers, sessionID)
-		r.mu.Unlock()
-		send(&ptypb.ProtocolMessage{Message: &ptypb.ProtocolMessage_Closed{Closed: &ptypb.Closed{
-			StreamId: streamID, Session: procbus.SessionToProto(&final),
-		}}})
-	}()
+	r.monitorStream(monitorCtx, cancel, streamID, sessionID, offset, send)
 }
 
 func (r *Router) releaseStream(streamID string) string {

@@ -83,7 +83,9 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 	extensions = append(extensions, webshellext.New(webshellext.Config{NodeID: cfg.DefaultNodeID}))
 	// The ops node executor (4zrcin ticket 35-05): one command on the same
 	// operator command channel as the webshell control path. Hidden from model
-	// discovery; absent assembly leaves the command unknown.
+	// discovery; absent assembly leaves the command unknown. Its dialer is
+	// direct (Config.Proxy empty) and does not borrow the model-tool egress
+	// endpoint, whose per-call lease an ops task never carries.
 	opsExtension := opsext.New(opsext.Config{})
 	extensions = append(extensions, opsExtension)
 	if session {
