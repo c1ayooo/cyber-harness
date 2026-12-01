@@ -60,6 +60,19 @@ cyber-scan config use work --project
 
 `model` 为必填字段，保存或激活 Profile 时校验。REPL `/provider` 查看当前配置，`/model` 仅选择当前会话下一次运行的模型；其他会话和已启动子任务保留各自快照。端点、凭据和 Provider 在文件或 Web 设置中修改。Web 模型列表使用当前编辑 Profile 的已保存凭据；端点不提供 `GET /models` 时保留手动模型输入。
 
+## 回合摘要（recap）
+
+```yaml
+recap:
+  enabled: false
+```
+
+标准会话在每个回合结束后可以生成一条展示用摘要（Web 显示在该轮回答下方，终端显示为 `✻ summary · elapsed`）。摘要是独立的一次模型请求（最多 256 tokens、15 秒预算），只进入事件流，不写回会话上下文，也不影响下一轮输入；请求失败或队列满时静默跳过。该请求不上报 usage，所以任何按 run 汇总的 token 分账都不包含它——控制面应在用量展示中如实标注这一点，不按 0 或估算补齐。
+
+| 配置项（`recap` 下） | 默认值 | 含义 |
+| --- | --- | --- |
+| `enabled` | `true` | `false` 时不装配 worker，回合结束不产生摘要；官方行为（默认）是启用 |
+
 ## 查看与检查
 
 ```sh

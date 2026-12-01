@@ -36,6 +36,7 @@ import (
 	observeext "github.com/chainreactors/cyber/exts/observe"
 	otelext "github.com/chainreactors/cyber/exts/otel"
 	proxyext "github.com/chainreactors/cyber/exts/proxy"
+	recapext "github.com/chainreactors/cyber/exts/recap"
 	sessionext "github.com/chainreactors/cyber/exts/session"
 	subagentext "github.com/chainreactors/cyber/exts/subagent"
 	tuiext "github.com/chainreactors/cyber/exts/tui"
@@ -274,7 +275,11 @@ func buildCyberScanProfile(config config) (*cyberScanProfile, error) {
 		values = append(values, ioaclient.NewConsole(ioaclient.ConsoleConfig{Space: config.IOA.Space, Endpoint: config.IOA.URL}))
 	}
 	if config.Session != nil {
-		// No recap worker (FORK.md #16): its unreported model call would skew per-run spend accounting.
+		// The recap worker follows the official profile unless `recap.enabled`
+		// turns it off; its summary event never enters the session context.
+		if config.Base.Recap {
+			values = append(values, recapext.New())
+		}
 		agentConfig := *config.Session
 		agentConfig.BaseSkills = append([]string{"cyber"}, agentConfig.BaseSkills...)
 		agentConfig.NodeName = nodeName

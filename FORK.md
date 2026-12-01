@@ -103,7 +103,7 @@ are registered without a budget (已决 24). Figures are added lines against
   - tests and docs: `aop/wire_test.go`
 - **#56 the arsenal install suite skips when GitHub is not usable**
   - tests and docs: `tools/arsenal/arsenal_tool_test.go`
-- **#15–#18 control-plane goal, recap off, external MCP, pluggable judges** — composition root
+- **#15–#18 control-plane goal, recap switch (default on), external MCP, pluggable judges** — composition root
   - moved to `pkg/assembly` (4zdesign/19 P6): `cmd/cyber-scan/config.go`, `cmd/cyber-scan/profile.go`
   - tests and docs: `docs/configuration.md`, `docs/user/tools.md`
 - **#17 external MCP servers**
@@ -688,23 +688,40 @@ an upstream change on the new path.
     rebuild the executor; old control planes never send the extension, so no
     data or ledger migration is involved.
 
-16. **Disable the recap worker in the reference scan profile** (2026-11-18)
-    `cmd/cyber-scan/profile.go`.
-    Root cause: `exts/recap` installs a worker that summarizes on every
-    `TurnEnded` event with an extra model call (`agent/recap/model.go`, max 256
-    tokens). That call's usage is not reported in the turn's token usage, so a
-    control plane that accounts per-run spend and pauses/exhausts on quota
-    silently undercounts it. 4zrcin reviews work through its decision log and
-    handoff receipts, not through recaps, so the reference scan profile no
-    longer appends `recapext.New()` and the import is gone. The `exts/recap`
-    package itself is unchanged, so embedders that want recaps can still
-    compose it explicitly.
-    Tests: `go test ./cmd/cyber-scan -run TestProfileDoesNotLinkRecapWorker`
-    pins that the reference binary no longer links the recap package;
-    `go test ./cmd/cyber-scan` and `go build ./...` cover the profile itself.
-    Rollback: re-add the `recapext` import and `recapext.New()` to the session
-    extension list in `cmd/cyber-scan/profile.go`; no configuration or stored
-    data is affected.
+16. **The recap worker is a configurable part of the reference scan profile, default on**
+    (2026-12-01, 4zrcin 38-09; supersedes the 2026-11-18 disable)
+    `pkg/assembly/recap.go` (new: section declaration and read),
+    `pkg/assembly/{profile.go,config.go,ioa_composition.go}`,
+    `pkg/assembly/{recap_profile_test.go,recap_config_test.go}`,
+    `docs/configuration.md`, `docs/user/sessions.md`.
+    Root cause of the change: the 2026-11-18 entry disabled `exts/recap` because
+    its per-turn summary model call does not report usage, and a control plane
+    that accounts per-run spend would silently undercount it. The operator's
+    2026-12-01 decision (4zrcin 38-09, 4zdesign/38 §0) adopts the official
+    collaboration stack as it ships: the worker is restored, display-only and
+    with its upstream 15-second budget, and the missing usage is stated honestly
+    in the control plane's usage breakdown instead of being estimated or
+    counted as zero. The switch exists because the accounting gap is real:
+    `recap.enabled` (section `recap`, default `true`) turns the worker off for a
+    node that would rather not spend the invisible calls; an absent section
+    assembles exactly the upstream graph (`recapext.New()` in the session
+    block). The worker itself, its 256-token request, its queue and its
+    budget are unchanged; it publishes a `types.Recap` extension event and
+    nothing enters the session context.
+    Tests: `go test ./pkg/assembly -run 'TestRecap'` — the section defaults to
+    enabled and rejects a non-boolean switch; the profile test publishes a
+    finished turn on the profile's own stream and pins one display-only recap
+    event and one model call with the switch on, and no call and no event with
+    `recap.enabled=false` (the old `go list -deps` guard asserted the package
+    was never linked; the switch makes that contract obsolete).
+    `go test ./agent/recap` still pins the unchanged worker itself: the
+    256-token request without tools or streaming, the 15-second deadline, the
+    non-blocking bounded queue and the display-only `types.Recap` publication.
+    `go test ./pkg/assembly` and `make check-fork STRICT=1` cover the rest.
+    Rollback: set `recap: {enabled: false}` in the node document (no rebuild),
+    or remove the `recapext` import and append plus the section declaration;
+    `exts/recap` is upstream and unaffected, and no configuration or stored data
+    changes shape.
 
 17. **Declare external MCP servers as operator configuration** (2026-11-18)
     `exts/mcp/config.go`, `exts/mcp/config_test.go`,
