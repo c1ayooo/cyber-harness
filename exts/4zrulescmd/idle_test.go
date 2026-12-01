@@ -2,6 +2,7 @@ package rulescmd
 
 import (
 	"context"
+	"io"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -32,6 +33,7 @@ type scanControl struct {
 	releaseOnce *sync.Once
 	result      chan bool
 	check       func() bool
+	panicOnRun  bool
 }
 
 func (c *scanControl) begin(check func() bool) (<-chan struct{}, chan struct{}, <-chan bool) {
@@ -56,9 +58,15 @@ func (c *scanControl) releaseNow() {
 	}
 }
 
-func (c *scanControl) run() {
+func (c *scanControl) setPanic() {
 	c.mu.Lock()
-	started, release, result, check := c.started, c.release, c.result, c.check
+	c.panicOnRun = true
+	c.mu.Unlock()
+}
+
+func (c *scanControl) run(ctx context.Context) {
+	c.mu.Lock()
+	started, release, result, check, panicOnRun := c.started, c.release, c.result, c.check, c.panicOnRun
 	c.mu.Unlock()
 	close(started)
 	ok := true
@@ -66,7 +74,13 @@ func (c *scanControl) run() {
 		ok = check()
 	}
 	result <- ok
-	<-release
+	select {
+	case <-release:
+	case <-ctx.Done():
+	}
+	if panicOnRun {
+		panic("idle scan panic")
+	}
 }
 
 type scanCommand struct{ control *scanControl }
@@ -75,8 +89,8 @@ func (s *scanCommand) Load(scope *extension.Scope) error {
 	return extension.Add(scope, coretool.Command{
 		Name:  "scan",
 		Usage: "scan",
-		Run: func(context.Context, *coretool.Execution) (any, error) {
-			s.control.run()
+		Run: func(ctx context.Context, _ *coretool.Execution) (any, error) {
+			s.control.run(ctx)
 			return nil, nil
 		},
 	})
@@ -209,5 +223,203 @@ func TestAPendingChangeAppliesBeforeTheNextBashScan(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("the bash scan did not finish")
+	}
+}
+
+// A panicking scan command still emits command.completed (the registry's defer
+// covers every exit), so the gate count returns to zero and the pending change
+// applies.
+func TestARulesPutIsAppliedAfterAScanCommandPanics(t *testing.T) {
+	dir := t.TempDir()
+	work := t.TempDir()
+	_, commands, control, bash := idleEnv(t, dir, work)
+	control.setPanic()
+	started, _, _ := control.begin(nil)
+	t.Cleanup(control.releaseNow)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		_, _ = bash.Execute(ctx, `{"command":"scan"}`)
+		close(done)
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("the scan command did not start through bash")
+	}
+	dictPath := filepath.Join(work, "words.txt")
+	writeFile(t, dictPath, "alpha\n")
+	out, err := runRules(t, commands, work, "put", "dicts", "pending", "--file", dictPath)
+	if err != nil {
+		t.Fatalf("rules put: %v (%s)", err, out)
+	}
+	if !strings.Contains(out, "pending:") {
+		t.Fatalf("rules put during the scan = %q; want pending", out)
+	}
+	control.releaseNow()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("the panicking scan did not return")
+	}
+	status, err := runRules(t, commands, work, "status")
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if !strings.Contains(status, "dicts/gen/pending.txt") || !strings.Contains(status, "applied") {
+		t.Fatalf("status after the panic = %q; want the change applied", status)
+	}
+}
+
+// A canceled scan command releases its count through the same defer.
+func TestARulesPutIsAppliedAfterAScanCommandIsCanceled(t *testing.T) {
+	dir := t.TempDir()
+	work := t.TempDir()
+	_, commands, control, bash := idleEnv(t, dir, work)
+	started, _, _ := control.begin(nil)
+	t.Cleanup(control.releaseNow)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		_, _ = bash.Execute(ctx, `{"command":"scan"}`)
+		close(done)
+	}()
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the scan command did not start through bash")
+	}
+	dictPath := filepath.Join(work, "words.txt")
+	writeFile(t, dictPath, "alpha\n")
+	out, err := runRules(t, commands, work, "put", "dicts", "pending", "--file", dictPath)
+	if err != nil {
+		t.Fatalf("rules put: %v (%s)", err, out)
+	}
+	if !strings.Contains(out, "pending:") {
+		t.Fatalf("rules put during the scan = %q; want pending", out)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the canceled scan did not return")
+	}
+	status, err := runRules(t, commands, work, "status")
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if !strings.Contains(status, "dicts/gen/pending.txt") || !strings.Contains(status, "applied") {
+		t.Fatalf("status after the cancel = %q; want the change applied", status)
+	}
+}
+
+// Two concurrent same-name scan commands use distinct operation keys; both
+// hold the gate, and the change applies only after both complete.
+type concurrentScan struct {
+	mu          sync.Mutex
+	started     int
+	ready       chan struct{}
+	readyOnce   *sync.Once
+	release     chan struct{}
+	releaseOnce *sync.Once
+}
+
+func newConcurrentScan() *concurrentScan {
+	return &concurrentScan{ready: make(chan struct{}), readyOnce: &sync.Once{}, release: make(chan struct{}), releaseOnce: &sync.Once{}}
+}
+
+func (c *concurrentScan) run() {
+	c.mu.Lock()
+	c.started++
+	if c.started == 2 {
+		c.readyOnce.Do(func() { close(c.ready) })
+	}
+	c.mu.Unlock()
+	<-c.release
+}
+
+func (c *concurrentScan) releaseNow() {
+	c.releaseOnce.Do(func() { close(c.release) })
+}
+
+type concurrentScanCommand struct{ control *concurrentScan }
+
+func (s *concurrentScanCommand) Load(scope *extension.Scope) error {
+	return extension.Add(scope, coretool.Command{
+		Name:  "scan",
+		Usage: "scan",
+		Run: func(context.Context, *coretool.Execution) (any, error) {
+			s.control.run()
+			return nil, nil
+		},
+	})
+}
+
+func concurrentEnv(t *testing.T, rulesDir, workDir string) (*coretool.CommandRegistry, *concurrentScan) {
+	t.Helper()
+	set := engines(t)
+	hooksRegistry := hooks.New()
+	commands := coretool.NewCommandRegistry()
+	fileService := filesext.New(files.Config{Directory: t.TempDir()})
+	toolRegistry := coretool.NewToolRegistry()
+	brick := rulesext.New(rulesconfig.Config{Dir: rulesDir})
+	control := newConcurrentScan()
+	setExtensions(t,
+		extension.Provided[telemetry.Logger](telemetry.NopLogger()),
+		extension.Provided[*engine.Set](set),
+		extension.Provided[*hooks.Registry](hooksRegistry),
+		toolRegistry,
+		fileService,
+		commands,
+		&concurrentScanCommand{control: control},
+		brick,
+		New(),
+	)
+	return commands, control
+}
+
+func TestConcurrentSameNameCommandsBothHoldTheGate(t *testing.T) {
+	dir, work := t.TempDir(), t.TempDir()
+	commands, control := concurrentEnv(t, dir, work)
+	t.Cleanup(control.releaseNow)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			defer wg.Done()
+			_, _ = commands.Run(context.Background(), []string{"scan"}, &coretool.Execution{
+				Dir: work, Stdout: io.Discard, Stderr: io.Discard,
+			})
+		}()
+	}
+	select {
+	case <-control.ready:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the two scan commands did not both start")
+	}
+	dictPath := filepath.Join(work, "words.txt")
+	writeFile(t, dictPath, "alpha\n")
+	out, err := runRules(t, commands, work, "put", "dicts", "pending", "--file", dictPath)
+	if err != nil {
+		t.Fatalf("rules put: %v (%s)", err, out)
+	}
+	if !strings.Contains(out, "pending:") {
+		t.Fatalf("rules put during two scans = %q; want pending", out)
+	}
+	control.releaseNow()
+	wait := make(chan struct{})
+	go func() { wg.Wait(); close(wait) }()
+	select {
+	case <-wait:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the two scan commands did not finish")
+	}
+	status, err := runRules(t, commands, work, "status")
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if !strings.Contains(status, "dicts/gen/pending.txt") || !strings.Contains(status, "applied") {
+		t.Fatalf("status after both scans = %q; want the change applied", status)
 	}
 }

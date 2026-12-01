@@ -68,10 +68,10 @@ are registered without a budget (已决 24). Figures are added lines against
 - **#5 exclude agent tools via CYBER_EXCLUDE_TOOLS**
   - moved to `pkg/assembly` (4zdesign/19 P6): `cmd/cyber-scan/cli.go`
 - **#6 native command invocation directories**
-  - hooks: `tools/gogo/gogo.go` (10), `tools/katana/katana.go` (7), `tools/neutron/neutron.go` (15), `tools/proton/command.go` (9), `tools/scan/command.go` (2), `tools/spray/spray.go` (2), `tools/toolargs/resolve.go` (15), `tools/zombie/zombie.go` (1)
+  - hooks: `tools/gogo/gogo.go` (10), `tools/katana/katana.go` (7), `tools/neutron/neutron.go` (15), `tools/proton/command.go` (9), `tools/scan/command.go` (11), `tools/spray/spray.go` (8), `tools/toolargs/resolve.go` (15), `tools/zombie/zombie.go` (1)
   - tests and docs: `tools/gogo/gogo_test.go`, `tools/neutron/neutron_test.go`, `tools/scan/command_test.go`
 - **the rules command keeps dictionary names (2026-12-01, 4zrcin 37 #07b)** — `-d <name>` and `scan --dict <name>` are dictionary names (built-in or instance), not file paths; the per-turn path resolver turned every relative value into the workdir path, so the spray layer's `pkg.Dicts` lookup missed and it tried to open the name as a file. The tools now restore a value the spray registry knows after resolution. `tools/toolargs/preserve.go` (fork-owned) is the shared helper; `tools/spray/additions_dicts.go` and `tools/scan/additions_dicts.go` supply the predicate. End-to-end proof: `exts/4zrulescmd` and 4zrcin's `scripts/acceptance/rules-dicts.sh`.
-  - hooks: `tools/scan/command.go` (1 added line), `tools/spray/spray.go` (1 added line)
+  - hooks: `tools/scan/command.go` (its 1 line is part of the file's 11 cumulative), `tools/spray/spray.go` (its 1 line is part of the file's 8 cumulative)
   - fork-owned files: `tools/toolargs/preserve.go`, `tools/toolargs/preserve_test.go`, `tools/spray/additions_dicts.go`, `tools/scan/additions_dicts.go`
   - tests and docs: `tools/scan/command_test.go` (the instance-dictionary probe case)
   - tests: `go test ./tools/toolargs ./tools/spray ./tools/scan ./exts/4zrulescmd`; the full engine gate and `make check-fork STRICT=1`.
@@ -1658,6 +1658,12 @@ an upstream change on the new path.
   - manifests: `go.mod`, `go.sum`
   - the pins in the #02/#04/#05/#11a entries above are the values at those tickets; a rollback starts from the current `go.mod` and goes back to the group before the ticket in question.
   - the merge combines the registered hooks only: `tools/scan/engine/set.go` still carries 15 added lines, and `tools/scan/engine/ports.go`, `tools/toolargs/preserve.go` stay fork-owned.
+
+- **the name-flag split and the tool seams (2026-12-01, 4zrcin 37 #30)** — `PreserveFlagValues`'s dictionary predicate was applied to every file flag, so a file whose name equals a built-in dictionary (`spray -f common`) was silently turned back into the name and the tool read the built-in dictionary; the rule-name flags (`-r`/`-R`/`--append-rule`, `scan --rule`) were still path-rewritten. The dictionary preserve now uses `-d`/`--dict` only; a second preserve with `namedRule` (`spraypkg.Rules`) keeps rule names; `./name` and absolute paths remain files. The spray/scan commands expose a package-level `runSprayArgs`/`executeScan` seam so the tool tests observe the args the real `Run` hands to the library. `tools/toolargs/preserve_test.go` covers nil/empty/repeated/`=`/next-flag/non-dictionary values.
+  - hooks: `tools/scan/command.go` (11 added cumulative; 2 preserve calls + the seam), `tools/spray/spray.go` (8 added cumulative; 2 preserve calls + the seam)
+  - fork-owned files: `tools/spray/additions_dicts.go`, `tools/scan/additions_dicts.go`, `tools/toolargs/preserve.go`, `tools/spray/additions_args_test.go`, `tools/scan/additions_args_test.go`
+  - tests: `go test -race ./tools/toolargs/... ./tools/spray/... ./tools/scan/... ./tools/zombie/... ./exts/4zrulescmd/... ./exts/4zrules/...`; `make check-fork STRICT=1`
+  - Rollback: restore the single preserve call with the full file-flag sets in both tools, remove `namedRule`/the rule calls and the two seams; the C1 regression returns.
 
 ## Superseded patches
 

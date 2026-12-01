@@ -194,8 +194,11 @@ func (e *Extension) Remove(ctx context.Context, kind, name string) (Verdict, err
 // default, or the built-in of that name when --builtin is set. An unknown name
 // is an error, not an empty answer.
 func (e *Extension) Get(kind, name string, builtin bool) (string, error) {
-	if _, err := generatedFilePathForKind(kind, name); err != nil {
-		return "", err
+	// The name is an identity, not a path: built-in fingerprint names may
+	// contain spaces or slashes, so the generated-file charset does not apply
+	// here. Only the kind must be one the node applies.
+	if !supportedKind(kind) {
+		return "", fmt.Errorf("%w: %s", ErrUnsupportedKind, kind)
 	}
 	if e.config.Dir == "" {
 		return "", ErrNotConfigured
@@ -274,6 +277,17 @@ func generatedFilePath(kind, name string) (string, error) {
 		return path + ".txt", nil
 	}
 	return "", ErrUnsupportedKind
+}
+
+// supportedKind says whether the node applies a kind at all; Get uses it
+// without applying the generated-file name charset.
+func supportedKind(kind string) bool {
+	for _, candidate := range kindCandidates() {
+		if candidate.ID == kind {
+			return true
+		}
+	}
+	return false
 }
 
 // generatedFilePathForKind validates the kind and name, returning the path

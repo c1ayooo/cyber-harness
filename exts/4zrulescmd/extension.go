@@ -178,19 +178,22 @@ func requireCount(positional []string, want int, name string) error {
 }
 
 func (e *Extension) kinds(out io.Writer) error {
+	state := e.runtime.Status()
 	for _, kind := range e.runtime.Kinds() {
-		fmt.Fprintf(out, "- %s (%s) builtin %d", kind.ID, strings.Join(kind.Extensions, ", "), kind.Builtin)
-		if len(kind.Names) > 0 {
-			fmt.Fprint(out, ":")
-			for _, name := range kind.Names {
-				fmt.Fprintf(out, " %s(%d)", name.Name, name.Lines)
+		fmt.Fprintf(out, "- %s (%s)", kind.ID, strings.Join(kind.Extensions, ", "))
+		if state.Available {
+			fmt.Fprintf(out, " builtin %d", kind.Builtin)
+			if len(kind.Names) > 0 {
+				fmt.Fprint(out, ":")
+				for _, name := range kind.Names {
+					fmt.Fprintf(out, " %s(%d)", name.Name, name.Lines)
+				}
+			} else if kind.Builtin > 0 {
+				fmt.Fprint(out, " (use get --builtin <name> for one entry)")
 			}
-		} else if kind.Builtin > 0 {
-			fmt.Fprint(out, " (use get --builtin <name> for one entry)")
 		}
 		fmt.Fprintln(out)
 	}
-	state := e.runtime.Status()
 	if !state.Available {
 		fmt.Fprintf(out, "unavailable: %s\n", state.Reason)
 	}
