@@ -447,6 +447,14 @@ func parse(path string, data []byte) (parsed, error) {
 		if err := yaml.Unmarshal(data, &fingers); err != nil {
 			return parsed{}, fmt.Errorf("parse %s: %w", path, err)
 		}
+		// A nameless or rule-less entry is not addressable: the console lists,
+		// overwrites and deletes fingerprints by name, and the engine matches
+		// by rule.
+		for i, finger := range fingers {
+			if finger == nil || strings.TrimSpace(finger.Name) == "" || len(finger.Rules) == 0 {
+				return parsed{}, fmt.Errorf("parse %s: fingerprint %d needs a name and a rule", path, i+1)
+			}
+		}
 		return parsed{fingers: fingers}, nil
 	case kindSprayRules, kindSprayCommon, kindExtract, kindProton, kindProtonFilters:
 		return parseSprayKind(kindOf(path), path, data)
