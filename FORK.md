@@ -1663,6 +1663,23 @@ an upstream change on the new path.
     `core/tool/operator.go` marker and its one call; the node's `!ops` command
     is unknown and the shell reports `node_unsupported`.
 
+- **PTY monitor final flush (2026-12-01, 4zrcin ticket 35-14)** — an ops file
+  transfer writes its progress and Done frames in one burst and the session
+  exits inside one monitor interval. The registry's `MonitorFrom` final drain
+  then races the router's `Wait` goroutine that deletes the stream mapping; the
+  drain's mapping check lost, so the client saw a stream that closed with no
+  result. The fix serializes monitor pushes and the end-of-stream flush through
+  one lock and sends the buffered tail before `Closed`.
+  - hooks: `exts/pty/router.go` (net negative: the inline monitor body is one
+    call to the fork-owned method).
+  - fork-owned new files: `exts/pty/monitor_stream.go` (the monitor and final
+    flush) and its test `exts/pty/monitor_stream_test.go` (a burst that ends the
+    session before the first poll must still arrive before `Closed`).
+  - Tests: `go test ./exts/pty -count=1`; `make check-fork STRICT=1`.
+  - Rollback: restore the inline `MonitorFrom` call and `Wait` goroutine in
+    `exts/pty/router.go`; delete the two new files. Terminal and file streams
+    return to dropping output that lands in the last interval.
+
 ## Superseded patches
 
 These commits were on `tianwu/fixes` and are intentionally **not** carried after
