@@ -175,7 +175,7 @@ require (
 	github.com/chainreactors/neutron/operators/full v0.1.1-0.20260704194031-f57d0a560e32 // indirect
 	github.com/chainreactors/parsers v0.0.0-20260608085142-3d2c51baa8fe // indirect
 	github.com/chainreactors/utils/cert v0.0.0-20260722180147-5b1816060721 // indirect
-	github.com/chainreactors/words v0.0.0-20260520145736-270600e60fb4 // indirect
+	github.com/chainreactors/words v0.0.0-20260520145736-270600e60fb4
 	github.com/charlievieth/fastwalk v1.0.14 // indirect
 	github.com/charmbracelet/bubbletea v1.3.10
 	github.com/charmbracelet/colorprofile v0.4.3 // indirect

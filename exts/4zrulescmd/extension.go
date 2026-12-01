@@ -34,6 +34,7 @@ Usage:
   rules put <kind> <name> [--file <path>]
   rules get <kind> <name> [--builtin]
   rules rm <kind> <name>
+  rules preview <kind> [--file <path>]
   rules status
 
 "rules kinds" is the authoritative list of the kinds this node applies; do not
@@ -42,13 +43,16 @@ never touches operator rules outside gen/. The command returns the node's
 verdict immediately: applied, pending (a scan is running; the change applies
 before the next scan call), or failed with the reason. The source block of a
 generated file is written beside it as <path>.json when the session identity is
-available. Read the full reference at ` + URI + `rules.md.`
+available. "rules preview" expands a mask, a rule file or a word list without
+writing anything, and caps the count at one million. Read the full reference at
+` + URI + `rules.md.`
 
 const quickReference = `### rules — inspect and extend the instance rule library
   rules kinds
   rules put <kind> <name> --file <path>   (writes <kind>/gen/<name><ext>)
   rules get <kind> <name> [--builtin]
   rules rm <kind> <name>
+  rules preview <kind> [--file <path>]    (mask / rule / word count, capped)
   rules status`
 
 // Extension contributes the command and mounts its reference document.
@@ -102,11 +106,12 @@ var _ extension.Extension = (*Extension)(nil)
 // verbs of the command. The kind list and the directory rules come from the
 // borrowed runtime, not from this file.
 const (
-	verbKinds  = "kinds"
-	verbPut    = "put"
-	verbGet    = "get"
-	verbRm     = "rm"
-	verbStatus = "status"
+	verbKinds   = "kinds"
+	verbPut     = "put"
+	verbGet     = "get"
+	verbRm      = "rm"
+	verbPreview = "preview"
+	verbStatus  = "status"
 )
 
 func (e *Extension) run(ctx context.Context, execution *coretool.Execution) (any, error) {
@@ -127,10 +132,12 @@ func (e *Extension) run(ctx context.Context, execution *coretool.Execution) (any
 		return e.get(execution.Args[1:], out)
 	case verbRm:
 		return e.remove(ctx, execution.Args[1:], out)
+	case verbPreview:
+		return e.preview(execution, execution.Args[1:], out)
 	case verbStatus:
 		return e.status(out)
 	default:
-		return nil, fmt.Errorf("unknown rules verb %q (use kinds, put, get, rm, status)", execution.Args[0])
+		return nil, fmt.Errorf("unknown rules verb %q (use kinds, put, get, rm, preview, status)", execution.Args[0])
 	}
 }
 
@@ -211,7 +218,7 @@ func (e *Extension) put(ctx context.Context, execution *coretool.Execution, args
 	if err := requireCount(positional, 2, "put <kind> <name>"); err != nil {
 		return nil, err
 	}
-	content, err := readContent(execution, opts.file)
+	content, err := readContent(execution, opts.file, "put")
 	if err != nil {
 		return nil, err
 	}
@@ -325,7 +332,7 @@ func verdictText(verdict rulesext.Verdict) string {
 
 // readContent reads the rule text from --file (relative to the session work
 // directory) or standard input, bounded to the generated-file limit.
-func readContent(execution *coretool.Execution, path string) ([]byte, error) {
+func readContent(execution *coretool.Execution, path, verb string) ([]byte, error) {
 	if path != "" {
 		full := path
 		if !filepath.IsAbs(full) {
@@ -345,7 +352,7 @@ func readContent(execution *coretool.Execution, path string) ([]byte, error) {
 		return data, nil
 	}
 	if execution.Stdin == nil {
-		return nil, fmt.Errorf("put needs --file <path> or content on standard input")
+		return nil, fmt.Errorf("%s needs --file <path> or content on standard input", verb)
 	}
 	data, err := io.ReadAll(io.LimitReader(execution.Stdin, rulesext.MaxGeneratedFileSize+1))
 	if err != nil {
@@ -355,7 +362,7 @@ func readContent(execution *coretool.Execution, path string) ([]byte, error) {
 		return nil, fmt.Errorf("standard input is larger than %d MiB", rulesext.MaxGeneratedFileSize>>20)
 	}
 	if len(data) == 0 {
-		return nil, fmt.Errorf("put needs --file <path> or content on standard input")
+		return nil, fmt.Errorf("%s needs --file <path> or content on standard input", verb)
 	}
 	return data, nil
 }
