@@ -176,7 +176,7 @@ func defaultConfigs() map[string]map[string][]byte {
 		"gogo": mergeConfigs(shared,
 			"fingerprinthub_web", "fingerprinthub_service",
 			"extract", "workflow", "neutron"),
-		"spray":  mergeConfigs(shared, "extract", "spray_rule", "spray_dict", "spray_common"),
+		"spray":  mergeConfigs(shared, "extract", "spray_rule", "spray_dict", "spray_common", "spray_proton", "found_keys"),
 		"zombie": mergeConfigs(shared, "zombie_common", "zombie_default", "zombie_rule", "zombie_template"),
 	}
 }

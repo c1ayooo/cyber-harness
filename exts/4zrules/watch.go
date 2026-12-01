@@ -85,6 +85,15 @@ type fileRecord struct {
 	names []string
 }
 
+// changes records which engine sets a pass moved. A fingerprint change needs
+// the sdk fingers engine reloaded; a POC change does not. Both have to reach
+// gogo, which keeps its own copies of what the engines held at Init, so the
+// pass hands over only what changed, once.
+type changes struct {
+	fingers bool
+	pocs    bool
+}
+
 // Counts is how many rules of each kind a node runs.
 type Counts struct {
 	Fingers int `json:"fingers"`
@@ -156,7 +165,7 @@ func (e *Extension) applyLocked(ctx context.Context, signature string, files map
 		e.writeStateLocked()
 		return
 	}
-	reload := false
+	var changed changes
 	var applied []string
 	for _, path := range sortedKeys(files) {
 		kind := kindOf(path)
@@ -182,12 +191,12 @@ func (e *Extension) applyLocked(ctx context.Context, signature string, files map
 		if err == nil {
 			read, err = parse(path, content)
 		}
-		e.takeOut(previous, &reload)
+		e.takeOut(previous, &changed)
 		if err == nil {
-			err = e.putIn(path, content, &read, &record, &reload)
+			err = e.putIn(path, content, &read, &record, &changed)
 		}
 		if err != nil {
-			e.refuse(previous, &record, err, &reload)
+			e.refuse(previous, &record, err, &changed)
 		} else {
 			applied = append(applied, path)
 		}
@@ -197,19 +206,54 @@ func (e *Extension) applyLocked(ctx context.Context, signature string, files map
 		if _, exists := files[path]; exists {
 			continue
 		}
-		e.takeOut(record, &reload)
+		e.takeOut(record, &changed)
 		delete(e.applied, path)
 	}
-	if reload {
+	fingersReloaded := false
+	if changed.fingers {
 		if err := e.set.Fingers.Reload(ctx); err != nil {
 			e.logger.Warnf("rules: reload fingers: %v", err)
 			e.failFingers(applied, err)
+		} else {
+			fingersReloaded = true
 		}
 	}
 	if e.set.Index != nil {
 		e.set.Index.BuildWithFingers(e.set.Fingers.Fingers(), e.set.Fingers.Aliases(), e.set.Neutron.Get())
 	}
+	e.handoffLocked(ctx, changed, fingersReloaded)
 	e.writeStateLocked()
+}
+
+// handoffLocked hands a changed set to the consumers that keep their own copy
+// of what the sdk engines hold: gogo (fingerprints and POCs) and zombie (rules
+// and templates). It is the single place these calls live; each failure is
+// logged and the pass continues. Ticket 20 turns this into a recorded,
+// retried hand-off.
+func (e *Extension) handoffLocked(ctx context.Context, changed changes, fingersReloaded bool) {
+	if fingersReloaded && e.set.Gogo != nil {
+		// Reload builds a new implementation inside the sdk engine; gogo
+		// recorded the old one at Init and keeps matching with it until it is
+		// handed the new one.
+		if err := e.set.Gogo.ReapplyFingers(); err != nil {
+			e.logger.Warnf("rules: gogo takes the reloaded fingerprints: %v", err)
+		}
+	}
+	if changed.pocs && e.set.Gogo != nil {
+		// gogo's exploit path selects from its own template map and walks its
+		// own chain executor, both built at Init; the index above is the sdk
+		// side of the same change.
+		if err := e.set.Gogo.ReapplyNeutron(); err != nil {
+			e.logger.Warnf("rules: gogo takes the changed POCs: %v", err)
+		}
+	}
+	if e.set.Zombie != nil && (changed.fingers || changed.pocs) {
+		// zombie reads its rule globals when it loads them: the pseudo-command
+		// reloads on every call, the SDK path (scan's zombie stage) does not.
+		if err := e.set.Zombie.ReloadRules(ctx); err != nil {
+			e.logger.Warnf("rules: zombie takes the changed rules: %v", err)
+		}
+	}
 }
 
 // parse reads a rule file the way the sdk's file provider does: a POC file is
@@ -244,7 +288,7 @@ func parse(path string, data []byte) (parsed, error) {
 
 // putIn adds one file's rules to the engines. A built-in of the same id or
 // name makes way for the instance one and comes back when the file goes.
-func (e *Extension) putIn(path string, content []byte, read *parsed, record *fileRecord, reload *bool) error {
+func (e *Extension) putIn(path string, content []byte, read *parsed, record *fileRecord, changed *changes) error {
 	record.source = string(content)
 	record.Parsed = len(read.pocs) + len(read.fingers) + len(read.dicts)
 	switch {
@@ -262,6 +306,7 @@ func (e *Extension) putIn(path string, content []byte, read *parsed, record *fil
 		if len(record.ids) == 0 {
 			return errors.New("no template has an id")
 		}
+		changed.pocs = true
 		if err := e.set.Neutron.RemovePocs(record.ids...); err != nil {
 			return err
 		}
@@ -280,7 +325,7 @@ func (e *Extension) putIn(path string, content []byte, read *parsed, record *fil
 	case len(read.fingers) > 0:
 		addCategoryTag(read.fingers, path)
 		record.names = namesOf(read.fingers)
-		*reload = true
+		changed.fingers = true
 		if err := e.set.Fingers.RemoveFingers(record.names...); err != nil {
 			return err
 		}
@@ -304,7 +349,7 @@ func (e *Extension) putIn(path string, content []byte, read *parsed, record *fil
 
 // takeOut removes what a loaded version holds and puts back the built-ins it
 // was covering.
-func (e *Extension) takeOut(record fileRecord, reload *bool) {
+func (e *Extension) takeOut(record fileRecord, changed *changes) {
 	if !record.Loaded {
 		return
 	}
@@ -315,6 +360,7 @@ func (e *Extension) takeOut(record fileRecord, reload *bool) {
 		return
 	}
 	if record.Kind == kindPOCs {
+		changed.pocs = true
 		if err := e.set.Neutron.RemovePocs(record.ids...); err != nil {
 			e.logger.Warnf("rules: remove POCs: %v", err)
 		}
@@ -323,7 +369,7 @@ func (e *Extension) takeOut(record fileRecord, reload *bool) {
 		}
 		return
 	}
-	*reload = true
+	changed.fingers = true
 	if err := e.set.Fingers.RemoveFingers(record.names...); err != nil {
 		e.logger.Warnf("rules: remove fingerprints: %v", err)
 	}
@@ -335,7 +381,7 @@ func (e *Extension) takeOut(record fileRecord, reload *bool) {
 // refuse records a file the engines would not take. When a version of it was
 // running, that version goes back in, from a fresh parse of its own text, so
 // a broken edit does not take a working rule out of the node.
-func (e *Extension) refuse(previous fileRecord, record *fileRecord, cause error, reload *bool) {
+func (e *Extension) refuse(previous fileRecord, record *fileRecord, cause error, changed *changes) {
 	record.State, record.Reason = stateFailed, cause.Error()
 	record.Loaded, record.ids, record.names, record.source = false, nil, nil, ""
 	if !previous.Loaded {
@@ -347,7 +393,7 @@ func (e *Extension) refuse(previous fileRecord, record *fileRecord, cause error,
 		e.logger.Warnf("rules: the previous version of %s no longer parses: %v", previous.Path, err)
 		return
 	}
-	if err := e.putIn(previous.Path, []byte(previous.source), &read, &back, reload); err != nil {
+	if err := e.putIn(previous.Path, []byte(previous.source), &read, &back, changed); err != nil {
 		e.logger.Warnf("rules: the previous version of %s could not be put back: %v", previous.Path, err)
 		return
 	}

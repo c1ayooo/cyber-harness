@@ -149,6 +149,26 @@ func templatesWithID(set *engine.Set, id string) []*sdktypes.Template {
 	return out
 }
 
+// neutronSnapshot reads the live neutron set under the brick lock: the brick
+// mutates the engines in place and they carry no lock of their own (production
+// relies on the scan-tool idle gate), while the watch goroutine can run between
+// a check() and the next read.
+func neutronSnapshot(brick *Extension, set *engine.Set) []*sdktypes.Template {
+	brick.mu.Lock()
+	defer brick.mu.Unlock()
+	return append([]*sdktypes.Template(nil), set.Neutron.Get()...)
+}
+
+func templatesWithIDLocked(brick *Extension, set *engine.Set, id string) []*sdktypes.Template {
+	var out []*sdktypes.Template
+	for _, tpl := range neutronSnapshot(brick, set) {
+		if tpl != nil && tpl.Id == id {
+			out = append(out, tpl)
+		}
+	}
+	return out
+}
+
 // firstBuiltInPOC names a POC the node started with.
 func firstBuiltInPOC(t *testing.T, set *engine.Set) (id, name string) {
 	t.Helper()
@@ -500,25 +520,25 @@ func TestAnInstancePocCoversABuiltInAndTheBuiltInComesBack(t *testing.T) {
 	dir := t.TempDir()
 	set, brick, _ := started(t, dir)
 	id, name := firstBuiltInPOC(t, set)
-	before := len(set.Neutron.Get())
+	before := len(neutronSnapshot(brick, set))
 	write(t, dir, "pocs/cover.yaml", pocNamed(id, "instance copy"))
 	check(brick)
-	got := templatesWithID(set, id)
+	got := templatesWithIDLocked(brick, set, id)
 	if len(got) != 1 || got[0].Info.Name != "instance copy" {
 		t.Fatalf("templates with the id while covered = %+v", got)
 	}
-	if got := len(set.Neutron.Get()); got != before {
+	if got := len(neutronSnapshot(brick, set)); got != before {
 		t.Fatalf("covering added a template: %d, want %d", got, before)
 	}
 	if err := os.Remove(filepath.Join(dir, "pocs", "cover.yaml")); err != nil {
 		t.Fatal(err)
 	}
 	check(brick)
-	got = templatesWithID(set, id)
+	got = templatesWithIDLocked(brick, set, id)
 	if len(got) != 1 || got[0].Info.Name != name {
 		t.Fatalf("templates with the id after the cover was removed = %+v; want the built-in %q back", got, name)
 	}
-	if got := len(set.Neutron.Get()); got != before {
+	if got := len(neutronSnapshot(brick, set)); got != before {
 		t.Fatalf("template count after the cover was removed = %d, want %d", got, before)
 	}
 }
@@ -650,5 +670,29 @@ func TestAnAddedFingerprintAndPOCAreSelectedByTheScanPipeline(t *testing.T) {
 	selected, _ = engine.SelectNeutronTemplates(set.Neutron, set.Index, opts)
 	if len(selected) != 1 {
 		t.Fatalf("the pipeline selected %d templates; the unbound POC must stay out", len(selected))
+	}
+}
+
+// A zombie call re-reads the rule globals every time it runs, so it has to hold
+// the engines like the other scan calls: otherwise the watcher applies a
+// change under a running brute. proton is not here — it builds its own scanner
+// from resource bytes and reads none of the engines this brick mutates.
+func TestZombieCallsAreHeldFromStartToCompletion(t *testing.T) {
+	registry := hooks.New()
+	brick := New(rulesconfig.Config{Dir: t.TempDir()})
+	load(t,
+		extension.Provided[telemetry.Logger](telemetry.NopLogger()),
+		extension.Provided[*engine.Set](&engine.Set{}),
+		extension.Provided[*hooks.Registry](registry),
+		brick,
+	)
+	call := &aop.ToolCall{Id: "z1", Name: "zombie"}
+	hooks.Notify(context.Background(), registry, toolhooks.Started, toolhooks.CallEvent{Call: call})
+	if got := held(brick); got != 1 {
+		t.Fatalf("zombie calls holding the engines = %d, want 1", got)
+	}
+	hooks.Notify(context.Background(), registry, toolhooks.Completed, toolhooks.Completion{Call: call})
+	if got := held(brick); got != 0 {
+		t.Fatalf("zombie calls holding the engines after completion = %d, want 0", got)
 	}
 }
