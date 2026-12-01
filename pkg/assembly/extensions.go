@@ -87,9 +87,12 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 	opsExtension := opsext.New(opsext.Config{})
 	extensions = append(extensions, opsExtension)
 	if session {
-		// The PTY bridge gains the SSH session source as one option on its
-		// existing brick; the source itself lives in the 4zops adapter.
-		extensions = append(extensions, ptyext.New(ptyext.WithOpener("ssh", opsExtension.TerminalOpener())))
+		// The PTY bridge gains the SSH terminal and file transfer sources as
+		// options on its existing brick; both live in the 4zops adapter.
+		extensions = append(extensions, ptyext.New(
+			ptyext.WithOpener("ssh", opsExtension.TerminalOpener()),
+			ptyext.WithOpener("file", opsExtension.FileOpener()),
+		))
 	}
 
 	// Honeypot signatures ride scan artifacts and captured HTTP flows as a
