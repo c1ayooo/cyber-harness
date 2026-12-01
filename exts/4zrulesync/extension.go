@@ -10,6 +10,7 @@
 package rulesync
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -39,7 +40,11 @@ const (
 	MaxFile = 16 << 20
 	// MaxSnapshot bounds the assembled snapshot held in memory for one push.
 	MaxSnapshot = 64 << 20
-	maxChunks   = 1024
+	// MaxPendingBatch bounds one reply's pending payload. A larger pending
+	// file is split across queries (Reply.more), so the 8 MiB AOP read limit
+	// stays untouched.
+	MaxPendingBatch = 4 << 20
+	maxChunks       = 1024
 )
 
 // Extension serves the rules sync namespace for one node.
@@ -47,6 +52,9 @@ type Extension struct {
 	mu      sync.Mutex
 	runtime rules.Sync
 	pushes  map[string]*pushBuffer
+	// outbox is the rest of the pending files after the batch just sent; the
+	// control plane queries until it is empty.
+	outbox [][]*PendingFile
 }
 
 type pushBuffer struct {
@@ -98,6 +106,7 @@ func (e *Extension) Close(context.Context) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.pushes = map[string]*pushBuffer{}
+	e.outbox = nil
 	return nil
 }
 
@@ -107,7 +116,8 @@ func (e *Extension) query(ctx context.Context) *Reply {
 		return e.failure(err.Error())
 	}
 	state := e.runtime.Refresh(ctx)
-	return e.reply(payloads.RulesDigest(files), state, nil, nil)
+	pending, more := e.takePending()
+	return e.reply(payloads.RulesDigest(files), state, pending, nil, more)
 }
 
 func (e *Extension) push(ctx context.Context, push *Push) *Reply {
@@ -191,7 +201,8 @@ func (e *Extension) push(ctx context.Context, push *Push) *Reply {
 		return e.failure("rules sync: assembled snapshot digest does not match the push digest")
 	}
 	removed := sortedNames(buffer.removed)
-	if err := e.writeSnapshot(files, buffer.replace, removed); err != nil {
+	overridden, err := e.writeSnapshot(files, buffer.replace, removed)
+	if err != nil {
 		e.drop(push.GetPushId())
 		return e.failure(err.Error())
 	}
@@ -201,7 +212,7 @@ func (e *Extension) push(ctx context.Context, push *Push) *Reply {
 	if err != nil {
 		return e.failure(err.Error())
 	}
-	pending, err := pendingGenFiles(written, files, buffer.removed)
+	pending, err := pendingGenFiles(written, files, buffer.removed, overridden)
 	if err != nil {
 		return e.failure(err.Error())
 	}
@@ -219,7 +230,59 @@ func (e *Extension) push(ctx context.Context, push *Push) *Reply {
 	if actual != payloads.RulesDigest(expected) {
 		return e.failure("rules sync: the node's library digest did not settle on the pushed digest")
 	}
-	return e.reply(actual, state, pending, &push.Chunk)
+	e.outbox = batchPending(pending)
+	batch, more := e.takePending()
+	return e.reply(actual, state, batch, &push.Chunk, more)
+}
+
+// takePending pops one bounded batch from the outbox.
+func (e *Extension) takePending() ([]*PendingFile, bool) {
+	if len(e.outbox) == 0 {
+		return nil, false
+	}
+	batch := e.outbox[0]
+	e.outbox = e.outbox[1:]
+	return batch, len(e.outbox) > 0
+}
+
+// batchPending splits whole pending files into reply-sized batches. A file
+// larger than one batch travels as several offset-carrying parts across
+// replies.
+func batchPending(files []*PendingFile) [][]*PendingFile {
+	const partSize = 1 << 20
+	var parts []*PendingFile
+	for _, file := range files {
+		data := file.GetData()
+		if len(data) == 0 {
+			parts = append(parts, &PendingFile{Path: file.GetPath()})
+			continue
+		}
+		for offset := 0; offset < len(data); offset += partSize {
+			end := offset + partSize
+			if end > len(data) {
+				end = len(data)
+			}
+			parts = append(parts, &PendingFile{
+				Path: file.GetPath(), Data: data[offset:end], Offset: int64(offset), TotalSize: int64(len(data)),
+			})
+		}
+	}
+	var batches [][]*PendingFile
+	var current []*PendingFile
+	bytes := 0
+	for _, part := range parts {
+		size := len(part.GetData())
+		if len(current) > 0 && bytes+size > MaxPendingBatch {
+			batches = append(batches, current)
+			current, bytes = nil, 0
+		}
+		current = append(current, part)
+		bytes += size
+	}
+	if len(current) > 0 {
+		batches = append(batches, current)
+	}
+	return batches
 }
 
 // assemble joins slices into whole files and checks every file's declared
@@ -253,38 +316,59 @@ func assemble(buffer *pushBuffer) (map[string][]byte, error) {
 // "gen/" that the snapshot does not name are removed), while "gen/" is
 // governed by tombstones: exactly the removed paths go, and unknown generated
 // files stay for Reply.pending.
-func (e *Extension) writeSnapshot(files map[string][]byte, replace bool, removed []string) error {
+func (e *Extension) writeSnapshot(files map[string][]byte, replace bool, removed []string) (map[string]bool, error) {
 	dir := e.runtime.Directory()
 	if dir == "" {
-		return fmt.Errorf("rules sync: the bricks rules directory is not configured")
+		return nil, fmt.Errorf("rules sync: the bricks rules directory is not configured")
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
+		return nil, err
 	}
+	existing, err := readDirectory(dir)
+	if err != nil {
+		return nil, err
+	}
+	removedSet := make(map[string]bool, len(removed))
+	for _, name := range removed {
+		removedSet[name] = true
+	}
+	overridden := map[string]bool{}
 	for _, name := range sortedNames(files) {
+		if current, ok := existing[name]; ok && bytes.Equal(current, files[name]) {
+			continue
+		}
+		if generatedPath(name) && !removedSet[name] {
+			if _, local := existing[name]; local {
+				// A remote executioner rewrote a generated rule the control
+				// plane also has: keep the node's version and return it as
+				// pending instead of silently overwriting it.
+				overridden[name] = true
+				continue
+			}
+		}
 		full := filepath.Join(dir, filepath.FromSlash(name))
 		prev, err := modificationTime(full)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := writeFileAtomic(full, files[name]); err != nil {
-			return err
+			return nil, err
 		}
 		moveForward(full, prev)
 	}
 	if !replace {
-		return nil
+		return overridden, nil
 	}
-	existing, err := readDirectory(dir)
+	existing, err = readDirectory(dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, name := range removed {
 		if _, exists := existing[name]; !exists {
 			continue
 		}
 		if err := os.Remove(filepath.Join(dir, filepath.FromSlash(name))); err != nil && !os.IsNotExist(err) {
-			return err
+			return nil, err
 		}
 	}
 	for _, name := range sortedNames(existing) {
@@ -297,22 +381,25 @@ func (e *Extension) writeSnapshot(files map[string][]byte, replace bool, removed
 			continue
 		}
 		if err := os.Remove(filepath.Join(dir, filepath.FromSlash(name))); err != nil && !os.IsNotExist(err) {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return overridden, nil
 }
 
 // pendingGenFiles lists the "gen/" files on the node that the snapshot did not
 // name and no tombstone removed: the remote-generated rules to return in
 // Reply.pending. Source sidecars are ordinary files under the same rule.
-func pendingGenFiles(existing, snapshot map[string][]byte, removed map[string]bool) ([]*PendingFile, error) {
+func pendingGenFiles(existing, snapshot map[string][]byte, removed, overridden map[string]bool) ([]*PendingFile, error) {
 	var pending []*PendingFile
 	for _, name := range sortedNames(existing) {
-		if _, known := snapshot[name]; known || !generatedPath(name) || removed[name] {
+		if !generatedPath(name) || removed[name] {
 			continue
 		}
-		pending = append(pending, &PendingFile{Path: name, Data: existing[name]})
+		if _, known := snapshot[name]; known && !overridden[name] {
+			continue
+		}
+		pending = append(pending, &PendingFile{Path: name, Data: existing[name], TotalSize: int64(len(existing[name]))})
 	}
 	return pending, nil
 }
@@ -324,12 +411,12 @@ func generatedPath(name string) bool {
 	return len(parts) >= 3 && parts[1] == "gen"
 }
 
-func (e *Extension) reply(digest string, state rules.State, pending []*PendingFile, chunk *int32) *Reply {
+func (e *Extension) reply(digest string, state rules.State, pending []*PendingFile, chunk *int32, more bool) *Reply {
 	report, err := json.Marshal(state)
 	if err != nil {
 		return e.failure(fmt.Sprintf("rules sync: encode state: %v", err))
 	}
-	reply := &Reply{Node: rules.DefaultNodeID(), Digest: digest, State: report, Pending: pending, Complete: chunk != nil}
+	reply := &Reply{Node: rules.DefaultNodeID(), Digest: digest, State: report, Pending: pending, Complete: chunk != nil, More: more}
 	if chunk != nil {
 		reply.Chunk = *chunk
 	}

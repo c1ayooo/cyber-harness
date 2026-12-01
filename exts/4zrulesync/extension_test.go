@@ -273,6 +273,88 @@ func TestAPushKeepsUnknownGeneratedFilesAndReturnsThem(t *testing.T) {
 	}
 }
 
+// A remote executioner rewriting a generated rule the control plane also has
+// is not overwritten: the node keeps its version and returns it as pending.
+func TestALocalRewriteOfAKnownGeneratedFileSurvivesAndReturns(t *testing.T) {
+	dir := t.TempDir()
+	mux, _ := syncEnv(t, dir)
+	local := filepath.Join(dir, "dicts", "gen", "shared.txt")
+	if err := os.MkdirAll(filepath.Dir(local), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(local, []byte("node version\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := map[string]string{"dicts/gen/shared.txt": "control version\n"}
+	digest := payloads.RulesDigest(toBytes(snapshot))
+	reply := dispatch(t, mux, &Request{Message: &Request_Push{Push: pushOf(digest, snapshot)}})
+	if reply.GetError() != "" {
+		t.Fatalf("push error = %q", reply.GetError())
+	}
+	if got := readFile(t, local); got != "node version\n" {
+		t.Fatalf("the local rewrite was overwritten: %q", got)
+	}
+	if len(reply.GetPending()) != 1 || reply.GetPending()[0].GetPath() != "dicts/gen/shared.txt" ||
+		string(reply.GetPending()[0].GetData()) != "node version\n" {
+		t.Fatalf("pending = %+v, want the local rewrite", reply.GetPending())
+	}
+	union := map[string]string{"dicts/gen/shared.txt": "node version\n"}
+	if want := payloads.RulesDigest(toBytes(union)); reply.GetDigest() != want {
+		t.Fatalf("reply digest = %q, want the on-disk version %q", reply.GetDigest(), want)
+	}
+}
+
+// A 16 MiB pending file travels in several reply batches; the control plane
+// queries until Reply.more clears, and the assembled bytes are complete.
+func TestLargePendingIsReturnedInBatches(t *testing.T) {
+	dir := t.TempDir()
+	mux, _ := syncEnv(t, dir)
+	body := strings.Repeat("z", 16<<20)
+	local := filepath.Join(dir, "dicts", "gen", "big.txt")
+	if err := os.MkdirAll(filepath.Dir(local), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(local, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := map[string]string{"dicts/gen/control.txt": "control\n"}
+	digest := payloads.RulesDigest(toBytes(snapshot))
+	reply := dispatch(t, mux, &Request{Message: &Request_Push{Push: pushOf(digest, snapshot)}})
+	if reply.GetError() != "" {
+		t.Fatalf("push error = %q", reply.GetError())
+	}
+	assembled := map[string][]byte{}
+	add := func(parts []*PendingFile) {
+		size := 0
+		for _, part := range parts {
+			size += len(part.GetData())
+		}
+		if size > MaxPendingBatch {
+			t.Fatalf("pending batch is %d bytes, over the %d-byte limit", size, MaxPendingBatch)
+		}
+		for _, part := range parts {
+			if int64(len(assembled[part.GetPath()])) != part.GetOffset() {
+				t.Fatalf("%s part arrives at offset %d, have %d", part.GetPath(), part.GetOffset(), len(assembled[part.GetPath()]))
+			}
+			assembled[part.GetPath()] = append(assembled[part.GetPath()], part.GetData()...)
+		}
+	}
+	add(reply.GetPending())
+	for batches := 1; reply.GetMore(); batches++ {
+		if batches > 32 {
+			t.Fatal("pending never cleared")
+		}
+		reply = dispatch(t, mux, &Request{Message: &Request_Query{Query: &Query{}}})
+		if reply.GetError() != "" {
+			t.Fatalf("query error = %q", reply.GetError())
+		}
+		add(reply.GetPending())
+	}
+	if got := string(assembled["dicts/gen/big.txt"]); got != body {
+		t.Fatalf("assembled %d bytes, want %d", len(got), len(body))
+	}
+}
+
 // A tombstone deletes exactly the named gen file; no unknown gen file may be
 // removed by the mirror alone.
 func TestATombstoneDeletesAComparisonGeneratedFile(t *testing.T) {
