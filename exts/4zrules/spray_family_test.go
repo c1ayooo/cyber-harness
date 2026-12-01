@@ -17,7 +17,10 @@ import (
 	"github.com/chainreactors/cyber/core/telemetry"
 	coretool "github.com/chainreactors/cyber/core/tool"
 	rulesconfig "github.com/chainreactors/cyber/exts/4zrules/config"
-	"github.com/chainreactors/cyber/tools/proton"
+	filesext "github.com/chainreactors/cyber/exts/files"
+	protonext "github.com/chainreactors/cyber/exts/proton"
+	"github.com/chainreactors/cyber/pkg/testutil/hosttest"
+	"github.com/chainreactors/cyber/tools/files"
 	protonres "github.com/chainreactors/cyber/tools/proton/resources"
 	"github.com/chainreactors/cyber/tools/scan/engine"
 	gogopkg "github.com/chainreactors/gogo/v2/pkg"
@@ -80,13 +83,23 @@ func runSprayFamily(t *testing.T, set *engine.Set, target string, extra ...strin
 	return strings.Split(text, "\n"), err
 }
 
-// runProton is the model-facing proton command with the engine's compiled
-// resource bytes, the same wiring the proton extension installs.
+// runProton is the model-facing proton command installed through the real
+// proton extension, with the engine's compiled resource bytes. The extension
+// owns the command construction; a test outside exts/proton must not call
+// tools/proton's constructor directly.
 func runProton(t *testing.T, workDir string, args ...string) string {
 	t.Helper()
-	command := proton.NewCommand(workDir, protonres.Config, telemetry.NopLogger(), "", nil)
+	registry := coretool.NewCommandRegistry()
+	tools := coretool.NewToolRegistry()
+	hosttest.Load(t, context.Background(),
+		hosttest.Capabilities(),
+		tools,
+		filesext.New(files.Config{Directory: t.TempDir()}),
+		registry,
+		protonext.New(protonext.Config{Directory: workDir, Rules: protonres.Config}),
+	)
 	var out bytes.Buffer
-	_, err := command.Run(context.Background(), &coretool.Execution{
+	_, err := registry.Run(context.Background(), append([]string{"proton"}, args...), &coretool.Execution{
 		Command: "proton",
 		Args:    args,
 		Dir:     workDir,
