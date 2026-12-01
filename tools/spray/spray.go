@@ -65,6 +65,10 @@ func (c *Command) QuickReference() string {
     spray -l urls.txt --finger --crawl`
 }
 
+// runSprayArgs is spraycore.RunWithArgs; a package variable so a test can observe
+// the args this command hands to the spray library on the real tool path.
+var runSprayArgs = spraycore.RunWithArgs
+
 func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any, err error) {
 	defer telemetry.RecoverAsError("spray", &err)
 	args := execution.Args
@@ -86,6 +90,8 @@ func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any
 	}
 	defer release()
 	args = c.ResolvePaths(ctx, execution, sprayFileFlags)
+	args = toolargs.PreserveFlagValues(execution.Args, args, sprayDictionaryFlags, namedDictionary)
+	args = toolargs.PreserveFlagValues(execution.Args, args, sprayRuleFlags, namedRule)
 	var buf bytes.Buffer
 	jsonOut := toolargs.BoolFlagEnabled(args, "-j") || toolargs.BoolFlagEnabled(args, "--json")
 	if c.engine != nil {
@@ -130,7 +136,7 @@ func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any
 			writeResult(execution.Stdout, r, jsonOut)
 		},
 	}
-	if err := spraycore.RunWithArgs(ctx, withDefaultScannerFlags(args), runOpts); err != nil {
+	if err := runSprayArgs(ctx, withDefaultScannerFlags(args), runOpts); err != nil {
 		fmt.Fprint(execution.Stdout, buf.String())
 		return nil, fmt.Errorf("spray: %w", err)
 	}

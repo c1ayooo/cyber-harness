@@ -72,6 +72,9 @@ func (p *AgentPool) registerAgentNamespaces(mux *aop.NamespaceMux, agent *remote
 	if err := registerTrafficReplies(mux, agent); err != nil {
 		return err
 	}
+	if err := registerRulesSyncReplies(mux, agent); err != nil {
+		return err
+	}
 	if err := mux.Register(&aop.ProtocolMessage{}, func(_ context.Context, envelope *aop.Envelope, message protobuf.Message, _ aop.SendFunc) error {
 		value, err := namespaceMessage[*aop.ProtocolMessage](message)
 		if err != nil {

@@ -3,6 +3,8 @@ package assembly
 import (
 	"github.com/chainreactors/cyber/core/extension"
 	rulesext "github.com/chainreactors/cyber/exts/4zrules"
+	rulescmd "github.com/chainreactors/cyber/exts/4zrulescmd"
+	rulessync "github.com/chainreactors/cyber/exts/4zrulesync"
 	"github.com/chainreactors/cyber/exts/gateway"
 	protonext "github.com/chainreactors/cyber/exts/proton"
 	scannerext "github.com/chainreactors/cyber/exts/scanner"
@@ -18,6 +20,8 @@ func Engines(input EnginesInput, workDir string) ([]extension.Extension, []gatew
 	extensions := []extension.Extension{
 		scannerext.New(input.Scanner, workDir),
 		rulesext.New(input.Rules),
+		rulessync.New(),
+		rulescmd.New(),
 		protonext.New(protonext.Config{Directory: workDir}),
 	}
 	extensions = append(extensions, discovery...)

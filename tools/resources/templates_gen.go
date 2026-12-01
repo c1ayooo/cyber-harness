@@ -187,6 +187,8 @@ func parser(key string) []byte {
 		return loadYAMLFile("spray/common.yaml")
 	case "spray_dict":
 		return loadRawFiles("spray/dict")
+	case "spray_proton":
+		return recuLoadPoc("spray/proton")
 	case "extract":
 		return loadYAMLFile("extract.yaml")
 	case "zombie_common":
@@ -235,7 +237,7 @@ func main() {
 		needs = []string{
 			"http", "socket", "fingerprinthub_web", "fingerprinthub_service",
 			"port", "extract", "workflow", "neutron",
-			"spray_rule", "spray_dict", "spray_common",
+			"spray_rule", "spray_dict", "spray_common", "spray_proton", "found_keys",
 			"zombie_common", "zombie_default", "zombie_rule", "zombie_template",
 		}
 	} else {
