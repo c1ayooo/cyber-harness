@@ -21,10 +21,10 @@ require (
 	github.com/chainreactors/proton v0.3.3-0.20260707162538-471f99ea6131
 	github.com/chainreactors/proxyclient v1.1.1-0.20260728110701-74504679dc47
 	github.com/chainreactors/proxyclient/extra v0.0.0-20260527160727-36cf133952c3
-	github.com/chainreactors/sdk v0.3.4-0.20261201013037-7e1e612b6e67
-	github.com/chainreactors/sdk/gogo v0.0.0-20261201013037-7e1e612b6e67
-	github.com/chainreactors/sdk/spray v0.0.0-20261201013037-7e1e612b6e67
-	github.com/chainreactors/sdk/zombie v0.0.0-20261201013037-7e1e612b6e67
+	github.com/chainreactors/sdk v0.3.4-0.20261201014217-d0f55ab35de7
+	github.com/chainreactors/sdk/gogo v0.0.0-20261201014217-d0f55ab35de7
+	github.com/chainreactors/sdk/spray v0.0.0-20261201014217-d0f55ab35de7
+	github.com/chainreactors/sdk/zombie v0.0.0-20261201014217-d0f55ab35de7
 	github.com/chainreactors/spray v1.3.3-0.20261201010828-4643f0fa8078
 	github.com/chainreactors/tui/console v0.0.0-20260712082522-2ba36ad7841f
 	github.com/chainreactors/tui/readline v0.0.0-20261010062516-bb32632d1a4e
@@ -175,7 +175,7 @@ require (
 	github.com/chainreactors/neutron/operators/full v0.1.1-0.20260704194031-f57d0a560e32 // indirect
 	github.com/chainreactors/parsers v0.0.0-20260608085142-3d2c51baa8fe // indirect
 	github.com/chainreactors/utils/cert v0.0.0-20260722180147-5b1816060721 // indirect
-	github.com/chainreactors/words v0.0.0-20260520145736-270600e60fb4 // indirect
+	github.com/chainreactors/words v0.0.0-20260520145736-270600e60fb4
 	github.com/charlievieth/fastwalk v1.0.14 // indirect
 	github.com/charmbracelet/bubbletea v1.3.10
 	github.com/charmbracelet/colorprofile v0.4.3 // indirect
@@ -393,10 +393,10 @@ replace (
 	github.com/chainreactors/proton => github.com/c1ayooo/proton v0.3.3-0.20260707162538-471f99ea6131
 	github.com/chainreactors/proxyclient => github.com/c1ayooo/proxyclient v1.1.1-0.20260728110701-74504679dc47
 	github.com/chainreactors/proxyclient/extra => github.com/c1ayooo/proxyclient/extra v0.0.0-20260527160727-36cf133952c3
-	github.com/chainreactors/sdk => github.com/c1ayooo/4zgears v0.3.4-0.20261201013037-7e1e612b6e67
-	github.com/chainreactors/sdk/gogo => github.com/c1ayooo/4zgears/gogo v0.0.0-20261201013037-7e1e612b6e67
-	github.com/chainreactors/sdk/spray => github.com/c1ayooo/4zgears/spray v0.0.0-20261201013037-7e1e612b6e67
-	github.com/chainreactors/sdk/zombie => github.com/c1ayooo/4zgears/zombie v0.0.0-20261201013037-7e1e612b6e67
+	github.com/chainreactors/sdk => github.com/c1ayooo/4zgears v0.3.4-0.20261201014217-d0f55ab35de7
+	github.com/chainreactors/sdk/gogo => github.com/c1ayooo/4zgears/gogo v0.0.0-20261201014217-d0f55ab35de7
+	github.com/chainreactors/sdk/spray => github.com/c1ayooo/4zgears/spray v0.0.0-20261201014217-d0f55ab35de7
+	github.com/chainreactors/sdk/zombie => github.com/c1ayooo/4zgears/zombie v0.0.0-20261201014217-d0f55ab35de7
 	github.com/chainreactors/spray => github.com/c1ayooo/spray v1.3.3-0.20261201010828-4643f0fa8078
 	github.com/chainreactors/tui/console => github.com/c1ayooo/tui/console v0.0.0-20260712082522-2ba36ad7841f
 	github.com/chainreactors/tui/readline => github.com/c1ayooo/tui/readline v0.0.0-20261010062516-bb32632d1a4e
