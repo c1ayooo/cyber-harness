@@ -1670,6 +1670,8 @@ an upstream change on the new path.
   - tests: `go test -race ./tools/toolargs/... ./tools/spray/... ./tools/scan/... ./tools/zombie/... ./exts/4zrulescmd/... ./exts/4zrules/...`; `make check-fork STRICT=1`
   - Rollback: restore the single preserve call with the full file-flag sets in both tools, remove `namedRule`/the rule calls and the two seams; the C1 regression returns.
 
+- **the brick refuses a nameless or rule-less fingerprint (2026-12-01, 4zrcin 37 #36b)** — `exts/4zrules`'s `parse` (fork-owned) now rejects an entry whose name is empty or whose `rule` list is empty, with the reason `fingerprint N needs a name and a rule`; the shell's `Put`, upload and import already refused the same sample, and the parity table now checks it on both sides. The change is inside the fork-owned `exts/4zrules` package (no upstream file changed, no hook budget). Test: `go test ./exts/4zrules -run TestAFingerprintNeedsANameAndARule`.
+
 ## Superseded patches
 
 These commits were on `tianwu/fixes` and are intentionally **not** carried after
