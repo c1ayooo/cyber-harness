@@ -248,6 +248,31 @@ file whose directory is excluded; it is removed, and `.gitignore` is upstream ag
     `go test ./agent/subagent/sessionexec ./exts/4zsubagentops ./pkg/web/service -run 'TestInstances|TestStopForSession|TestList|TestKill|TestUnknown|TestSubagentOps' -count=1`.
     Rollback: remove the assembly line, then the namespace registers nowhere
     and the console face reports the node unavailable.
+- **#58 the skill store follows the skill directories (2026-12-02, 4zrcin 39
+  #03)** — the skill library snapshots its directories once at graph load, so
+  an uploaded skill needed a restart to reach the next turn. The fork-owned
+  `exts/4zskillswatch` brick polls the library's own inputs (profile workdir's
+  `.cyber/skills` / `.agent/skills` plus the CLI skill paths, reported by
+  `Reloader.WatchRoots`), settles a 500 ms debounce over bursts, re-runs the
+  library's scan and `Store.Replace`s the base set. The scan and the directory
+  set stay owned by `exts/skills` (`exts/skills/reload.go`, fork-owned): the
+  architecture test pins `agent/skills` installation — `NewStore`/`LoadFrom` —
+  to that package, so the watcher borrows the `Reloader` handle the library
+  publishes instead of calling `skills.LoadFrom` itself. Bundle contributions
+  are resource handles and survive every replace; a failed scan keeps the
+  previous contents and logs the diagnostics instead of silently emptying the
+  list. Installed for every product assembly (capture recipes included) right
+  after the base set. Spec: 4zdesign/39 §5.
+  - hooks: `exts/skills/library.go` (3)
+  - fork-owned files: `exts/skills/reload.go`,
+    `exts/4zskillswatch/extension.go`, `exts/4zskillswatch/extension_test.go`,
+    `pkg/assembly/extensions.go` (watcher registration)
+  - tests: `go test ./exts/skills ./exts/4zskillswatch -count=1`;
+    `make check-fork STRICT=1`
+  - Rollback: remove the `Provide[Reloader]` hook in
+    `exts/skills/library.go`, the watcher registration line in
+    `pkg/assembly/extensions.go`, and delete the two fork-owned files; the
+    skill store is a load-time snapshot again.
 - **the audit skills ride ordinary nodes (2026-11-30, 4zrcin ticket 34 #02)** —
   cyber-audit's three skill documents — workflow, tool usage, report contract —
   become built-in skills of every scan node, capture recipes included:

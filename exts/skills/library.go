@@ -38,6 +38,11 @@ func (e *Library) Load(scope *extension.Scope) error {
 	if err := extension.Provide[*skills.Store](scope, e.store); err != nil {
 		return err
 	}
+	// The hot-reload brick borrows the library's own scan through this handle
+	// (4zrcin 39 号 §5): agent/skills installation stays in this package.
+	if err := extension.Provide[Reloader](scope, e); err != nil {
+		return err
+	}
 	projectDirs := e.config.ProjectDirs
 	if projectDirs == nil {
 		projectDirs = []skills.SkillDir{

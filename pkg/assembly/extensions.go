@@ -12,6 +12,7 @@ import (
 	"github.com/chainreactors/cyber/core/extension"
 	auditskillsext "github.com/chainreactors/cyber/exts/4zauditskills"
 	honeyext "github.com/chainreactors/cyber/exts/4zhoney"
+	skillswatch "github.com/chainreactors/cyber/exts/4zskillswatch"
 	loopext "github.com/chainreactors/cyber/exts/agent"
 	arsenalext "github.com/chainreactors/cyber/exts/arsenal"
 	"github.com/chainreactors/cyber/exts/gateway"
@@ -59,6 +60,11 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 		return nil, err
 	}
 	extensions = append(extensions, judge.Behind...)
+	// The skill watcher keeps the store in step with the skill directories
+	// (4zrcin 39 号): an uploaded skill reaches the next turn without a
+	// restart. It borrows the library's own scan (Reloader), so it re-scans
+	// exactly what the first load scanned; bundles survive replaces.
+	extensions = append(extensions, skillswatch.New(skillswatch.Config{}))
 	engines, passiveBindings := Engines(EnginesInput{
 		SkipEngines: config.SkipEngines, Scanner: config.Scanner, Rules: config.Rules, Recon: config.Recon, ReconCredentials: config.ReconCredentials,
 	}, workDir)
