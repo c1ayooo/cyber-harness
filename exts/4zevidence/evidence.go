@@ -211,7 +211,11 @@ func (e *Extension) fileAccess(ctx context.Context, event toolhooks.FileEvent) (
 		WorkDir: event.Directory, Size: event.Size, Bytes: int64(len(event.Data)),
 		Timestamp: timestamppb.Now(),
 	}
-	access.Error = event.Err.Error()
+	// Err is nil on a completed write; dereferencing it panicked the hook on
+	// every successful in-band write, so the sidecar never shipped.
+	if event.Err != nil {
+		access.Error = event.Err.Error()
+	}
 	e.emit(ctx, access, event.Operation, encoded)
 	return struct{}{}, nil
 }

@@ -11,10 +11,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"testing"
 
 	aop "github.com/chainreactors/cyber/aop"
+	filepb "github.com/chainreactors/cyber/aop/file"
 	operationpb "github.com/chainreactors/cyber/aop/operation"
 	"github.com/chainreactors/cyber/core/artifactsync"
 	coreevents "github.com/chainreactors/cyber/core/events"
@@ -200,5 +202,75 @@ func TestArtifactsOnlyKindShipsChangedFiles(t *testing.T) {
 	}
 	if payloads != 1 {
 		t.Fatalf("carrier sidecars = %d, want 1", payloads)
+	}
+}
+
+// A successful in-band write (FileEvent.Err == nil) used to dereference the
+// nil error and panic the file.access hook: every write-tool edit log-panicked
+// and shipped no sidecar (found by 4zrcin's real-harness integration test,
+// which saw "hook file.access/4zevidence: handler panicked" on every
+// successful write). A failed write keeps carrying its error text in the
+// recorded access — that is the only behavior the nil check may change.
+func TestFileAccessShipsSuccessfulWriteAndKeepsFailureText(t *testing.T) {
+	caseDir := t.TempDir()
+	stream := coreevents.New()
+	var events []*aop.Event
+	sub := stream.Observe(func(event *aop.Event) { events = append(events, event) })
+	defer sub.Cancel()
+
+	e := &Extension{
+		events:    stream,
+		file:      defaultFileOptions(),
+		snapshots: map[string]Snapshot{},
+	}
+	ctx := context.Background()
+	ref := &operationpb.Ref{OperationId: "op-1"}
+	target := filepath.Join(caseDir, "proof.txt")
+
+	// Success: Err is nil for a completed write; the hook used to panic here.
+	content := "successful-write-bytes"
+	e.fileAccess(ctx, toolhooks.FileEvent{
+		Operation: ref, Op: filepb.AccessOp_ACCESS_OP_WRITE,
+		Path: target, Directory: caseDir, Data: []byte(content), Size: int64(len(content)),
+	})
+	if len(events) == 0 {
+		t.Fatal("a successful in-band write shipped no event")
+	}
+	access := &filepb.Access{}
+	if err := events[0].GetExtension().UnmarshalTo(access); err != nil {
+		t.Fatalf("the event payload is not a file access: %v", err)
+	}
+	if access.Error != "" {
+		t.Fatalf("a successful write recorded an error: %q", access.Error)
+	}
+	var shipped *artifactsync.Payload
+	for _, ext := range events[0].GetExtensions() {
+		if payload, ok := artifactsync.Parse(ext); ok {
+			shipped = &payload
+		}
+	}
+	if shipped == nil || shipped.Path != "proof.txt" {
+		t.Fatalf("the write's artifact sidecar is missing or mispathed: %+v", shipped)
+	}
+	data, err := base64.StdEncoding.DecodeString(shipped.Data)
+	if err != nil || string(data) != content {
+		t.Fatalf("sidecar bytes mismatch: %q err=%v", shipped.Data, err)
+	}
+
+	// Failure: the error text rides the recorded access, unchanged.
+	e.fileAccess(ctx, toolhooks.FileEvent{
+		Operation: ref, Op: filepb.AccessOp_ACCESS_OP_WRITE,
+		Path: target, Directory: caseDir, Data: []byte("partial"), Size: 7,
+		Err: errors.New("disk full"),
+	})
+	if len(events) < 2 {
+		t.Fatal("a failed write published no event")
+	}
+	access = &filepb.Access{}
+	if err := events[1].GetExtension().UnmarshalTo(access); err != nil {
+		t.Fatalf("the failure event payload is not a file access: %v", err)
+	}
+	if access.Error != "disk full" {
+		t.Fatalf("the write error text was lost: %q", access.Error)
 	}
 }
