@@ -8,12 +8,15 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 )
 
-// Case-seed limits mirror the evidence sidecar's (one 8 MiB file, a 64 MiB
-// request): a control plane that believes it delivered the inputs must not
-// silently ship more than the node accepts.
+// Case-seed limits: the byte budget (one 8 MiB file, 64 MiB per request) is
+// the real boundary — it has to carry a whole default project's case (36
+// built-in knowledge-base entries plus identity, run inputs, the archived
+// brief and skills), and it still bounds any runaway packing. The file count
+// is sized so a default project fits; a control plane that believes it
+// delivered the inputs must not silently ship more than the node accepts.
 const (
 	MaxSeedFileBytes = 8 << 20
-	MaxSeedFiles     = 16
+	MaxSeedFiles     = 1024
 	MaxSeedBytes     = 64 << 20
 )
 

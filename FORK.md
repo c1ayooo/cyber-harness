@@ -1051,7 +1051,7 @@ an upstream change on the new path.
     and before the turn runs: parent directories created, files written atomically (temp +
     rename), mode masked to permission bits (default 0600). Safety: absolute paths, `..`
     segments and existing symlinked ancestors are refused; a seed without a workspace fails
-    the turn; limits mirror artifactsync (8 MiB per file, 16 files / 64 MiB per request).
+    the turn; limits: 8 MiB per file, 1024 files / 64 MiB per request (the file count carries a default project's 44-file case; the byte budget is the real boundary).
     A malformed payload rejects the turn at `RunTurn` ("FAILED_PRECONDITION") instead of
     silently dropping the inputs. An absent extension changes nothing.
     Tests: `go test ./agent/session -run 'TestTurnCaseSeed|TestApplyCaseSeed' -count=1`

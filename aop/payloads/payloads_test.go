@@ -2,6 +2,8 @@ package payloads
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/types/known/anypb"
@@ -137,4 +139,30 @@ func mustJSON(v any) []byte {
 		panic(err)
 	}
 	return raw
+}
+
+// 一个默认项目的案例目录自带 36 条内置知识库（每条一个文件），加上身份、
+// 输入清单、任务书归档与技能共 44 个文件——旧的 16 文件上限让每一次派发
+// 到不共享目录的节点都失败。文件数的边界要装得下一个默认项目；真正的
+// 预算是字节（单文件 8 MiB、合计 64 MiB）。MaxSeedFiles+1 仍拒绝。
+func TestCaseSeedExtensionCarriesADefaultProject(t *testing.T) {
+	files := make([]CaseSeedFile, 44)
+	for i := range files {
+		files[i] = CaseSeedFile{Path: fmt.Sprintf(".zrcin/kb/entry-%02d.json", i), Mode: 0o600, Data: []byte("{}")}
+	}
+	ext, err := CaseSeedExtension(files)
+	if err != nil {
+		t.Fatalf("a default project's 44 seed files exceed the file limit: %v", err)
+	}
+	decoded, err := ParseCaseSeed(ext)
+	if err != nil || len(decoded) != 44 {
+		t.Fatalf("round trip = %d files, err=%v, want 44", len(decoded), err)
+	}
+	over := make([]CaseSeedFile, MaxSeedFiles+1)
+	for i := range over {
+		over[i] = CaseSeedFile{Path: fmt.Sprintf("f-%04d", i), Data: []byte("x")}
+	}
+	if _, err := CaseSeedExtension(over); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%d-file limit", MaxSeedFiles)) {
+		t.Fatalf("MaxSeedFiles+1 files: err=%v, want the file-limit refusal", err)
+	}
 }

@@ -17,10 +17,10 @@ import (
 const (
 	// SeedFileLimit mirrors artifactsync's per-file cap.
 	SeedFileLimit = 8 << 20
-	// SeedFilesLimit is above the artifacts batch cap: a seed carries the whole
-	// case context (knowledge-base copies alone can be dozens of files), while
-	// the byte caps still bound the transfer.
-	SeedFilesLimit = 256
+	// SeedFilesLimit matches the control plane's MaxSeedFiles: the file count
+	// carries a whole default project's case, and the byte caps remain the
+	// real boundary of the transfer.
+	SeedFilesLimit = 1024
 	SeedTotalLimit = 64 << 20
 )
 
