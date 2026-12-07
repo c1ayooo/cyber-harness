@@ -189,3 +189,39 @@ func TestHubStorePreservesReconKeyOnEmptyPushedSection(t *testing.T) {
 		t.Fatalf("an emptied section did not preserve the stored key: %v", recon)
 	}
 }
+
+// mcp 与 search 段随共享文档下发：Web 传输的节点，生效扩展段就是 Hub 下发
+// 的那一份（ResolveDistributedRuntime 整份换掉节点自己的 Extensions）——
+// 声明缺失时节点自己的配置被换掉，MCP 服务与搜索凭据永远到不了执行者。
+func TestSharedCodecCarriesMCPAndSearchSections(t *testing.T) {
+	codec := SharedConfigCodec()
+	document := map[string]any{
+		"mcp": map[string]any{
+			"mcpServers": map[string]any{
+				"fixture": map[string]any{"command": "uvx", "args": []any{"fixture-mcp"}},
+			},
+		},
+		"search": map[string]any{"tavily_keys": "tv-test"},
+	}
+	value, err := codec.ParseDocument(document)
+	if err != nil {
+		t.Fatalf("shared codec rejected the mcp/search sections: %v", err)
+	}
+	mcp := value.GetExtensions()["mcp"].GetFields()
+	if mcp["mcpServers"] == nil {
+		t.Fatalf("mcp section did not survive the shared codec: %v", value.GetExtensions())
+	}
+	if value.GetExtensions()["search"].GetFields()["tavily_keys"].GetStringValue() != "tv-test" {
+		t.Fatalf("search section did not survive the shared codec: %v", value.GetExtensions())
+	}
+	roots := map[string]bool{}
+	for _, key := range SharedRootKeys() {
+		roots[key] = true
+	}
+	if !roots["mcp"] || !roots["search"] {
+		t.Fatalf("SharedRootKeys missed the mcp/search sections: %v", roots)
+	}
+	if !roots["tavily"] || !roots["duckduckgo"] {
+		t.Fatalf("SharedRootKeys missed the gateway search sections: %v", roots)
+	}
+}
