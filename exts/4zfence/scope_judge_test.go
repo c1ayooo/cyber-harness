@@ -3,6 +3,8 @@ package fence
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -440,5 +442,38 @@ func TestGlobalDenyListOutranksGlobalAllowList(t *testing.T) {
 	})
 	if !allowed.Judged || allowed.Action != scoperules.ActionRecord {
 		t.Fatalf("allow-only host must still record: %+v", allowed)
+	}
+}
+
+// 实例红线的域名禁访必须真的拦下明文 HTTP：refuseGlobal 过去只回判定
+// 不带 Refusal，代理靠 decision.Refusal 短路请求，nil 就照常转发——判定
+// 说 block、目标却收到了 200（真实 cyber-scan 复现）。修复后判定自带
+// 合成 403（error=scope_rules_refused，带全局规则 id 与理由），代理照常
+// 应用判定方交来的拒绝响应。
+func TestJudgeScopeRequestGlobalDomainBanCarriesRefusal(t *testing.T) {
+	judge, _, collected := scopeRuntime(t)
+	if err := testFence.scopes.SetRules("sess-g", []byte(`{"enabled":true,"default_action":"record","rules":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := testFence.globals.SetRules("sess-g", []byte(`{"enabled_domains":true,"domains":[{"id":"d1","host":"127.0.0.2/32"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	decision := judge.JudgeScopeRequest(scopeRequest("sess-g", scopeCall(t, "flow-ban", "GET", "http://127.0.0.2:18082/tw")))
+	if !decision.Judged || decision.Action != scoperules.ActionBlock || decision.RuleID != "global:d1" {
+		t.Fatalf("decision = %+v", decision)
+	}
+	if decision.Refusal == nil {
+		t.Fatal("global domain ban refused without a refusal response: the proxy forwards the request")
+	}
+	if decision.Refusal.StatusCode != http.StatusForbidden {
+		t.Fatalf("refusal status = %d, want 403", decision.Refusal.StatusCode)
+	}
+	if !strings.Contains(string(decision.Refusal.Body), "scope_rules_refused") ||
+		!strings.Contains(string(decision.Refusal.Body), "d1") ||
+		!strings.Contains(string(decision.Refusal.Body), "全局禁访域名 d1") {
+		t.Fatalf("refusal body = %q", decision.Refusal.Body)
+	}
+	if len(collected()) != 1 {
+		t.Fatalf("global refusal published %d events, want one Decision", len(collected()))
 	}
 }

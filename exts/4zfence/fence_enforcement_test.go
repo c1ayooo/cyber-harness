@@ -112,6 +112,13 @@ func rtJudgeHub(t *testing.T, rules string) *proxy.Hub {
 // comes back so a test can subscribe to the capture surface before the first
 // request.
 func rtJudgeHubWith(t *testing.T, rules string, exempt func(string) bool) (*proxy.Hub, *hooks.Registry) {
+	hub, _, registry := rtJudgeHubFence(t, rules, exempt)
+	return hub, registry
+}
+
+// rtJudgeHubFence is rtJudgeHubWith plus the fence extension itself, so a test
+// can set instance-level red lines (globals) beside the project rules.
+func rtJudgeHubFence(t *testing.T, rules string, exempt func(string) bool) (*proxy.Hub, *Extension, *hooks.Registry) {
 	t.Helper()
 	installStores(t)
 	stream := events.New()
@@ -152,7 +159,7 @@ func rtJudgeHubWith(t *testing.T, rules string, exempt func(string) bool) (*prox
 	// type is only borrowed here to pin the relay-mode capture state.
 	hub := endpoint.(*proxy.Hub)
 	hub.SetCapture(true, false)
-	return hub, registry
+	return hub, e, registry
 }
 
 func rtAttributed(t *testing.T, hub *proxy.Hub) *url.URL {
@@ -352,3 +359,36 @@ func TestLeaseAuthGatesIngress(t *testing.T) {
 
 var _ = json.Marshal
 var _ = fmt.Sprintf
+
+// 实例红线的域名禁访拦下明文 HTTP：判定方交出合成 403（拒绝响应），代理
+// 应用它——目标没有收到请求，客户端拿到 403，refusal 正文点名全局规则。
+func TestGlobalDomainBanRefusesPlainTextHTTP(t *testing.T) {
+	l := rtListen(t)
+	host, _, _ := net.SplitHostPort(l.addr)
+	hub, fence, _ := rtJudgeHubFence(t, rtRulesFor(host), nil)
+	if err := fence.globals.SetRules("sess-rt", []byte(`{"enabled_domains":true,"domains":[{"id":"gd-1","host":"`+host+`"}]}`)); err != nil {
+		t.Fatalf("global rules: %v", err)
+	}
+	proxyURL := rtAttributed(t, hub)
+
+	client := &http.Client{
+		Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL), DisableKeepAlives: true},
+		Timeout:   5 * time.Second,
+	}
+	before := l.hits()
+	resp, err := client.Get("http://" + l.addr + "/tw-honey")
+	if err != nil {
+		t.Fatalf("request through hub: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("banned-domain status = %d body=%q, want 403", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	if !strings.Contains(string(body), "scope_rules_refused") || !strings.Contains(string(body), "gd-1") {
+		t.Fatalf("refusal body = %q", body)
+	}
+	if l.hits() != before {
+		t.Fatal("the banned request reached the target")
+	}
+}

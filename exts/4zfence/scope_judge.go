@@ -149,8 +149,9 @@ func (j *ScopeJudge) allowGlobal(req scoperules.ScopeRequest, rule globalfence.D
 }
 
 // refuseGlobal refuses one request (or tunnel) for an instance-fence domain
-// hit: the synthetic 403 is the proxy's business — here we publish the audit
-// Decision and record the sidecar verdict naming the global entry, so the
+// hit: the judgment carries the synthetic 403 refusal itself, and the proxy
+// only applies the response the judge handed it (a nil refusal forwards).
+// The audit Decision and the sidecar verdict name the global entry, so the
 // traffic view and the audit trail both show a red line the operator wrote,
 // not a project rule.
 func (j *ScopeJudge) refuseGlobal(req scoperules.ScopeRequest, rule globalfence.DomainRule, flowID string) scoperules.ScopeDecision {
@@ -160,7 +161,7 @@ func (j *ScopeJudge) refuseGlobal(req scoperules.ScopeRequest, rule globalfence.
 	ctx := operation.ContextWithInvocation(context.Background(), req.Invocation)
 	j.emitScope(ctx, &guardrailext.Decision{Action: guardrailext.Action_ACTION_BLOCK, Reason: verdict.Reason}, req)
 	return scoperules.ScopeDecision{Judged: true, Action: scoperules.ActionBlock, RuleID: verdict.RuleID, Reason: verdict.Reason,
-		Verdict: &verdict}
+		Verdict: &verdict, Refusal: scopeRefusal(scopeRequestURL(req.Call), verdict)}
 }
 
 // JudgeScopeConnect judges a CONNECT tunnel (fork patch 31): the instance
