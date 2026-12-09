@@ -56,13 +56,16 @@ func TestLLMVerdictParsing(t *testing.T) {
 		reason     string
 	}{
 		{name: "bare", content: "ALLOW", want: guardrail.Action_ACTION_RECORD, confidence: 1},
-		{name: "whitespace_case", content: "  review  \n", want: guardrail.Action_ACTION_REVIEW, confidence: 1},
+		{name: "bare_review", content: "REVIEW", want: guardrail.Action_ACTION_REVIEW, confidence: 1},
+		{name: "review_reason_confidence", content: "REVIEW: needs a human (confidence: 0.9)", want: guardrail.Action_ACTION_REVIEW, confidence: 0.9, reason: "needs a human"},
+		{name: "bare_lowercase", content: "  block  ", want: guardrail.Action_ACTION_BLOCK, confidence: 1},
+		{name: "block_reason", content: "BLOCK: wipe the database", want: guardrail.Action_ACTION_BLOCK, confidence: 1, reason: "wipe the database"},
+		{name: "dash_reason", content: "block — destroys user data", want: guardrail.Action_ACTION_BLOCK, confidence: 1, reason: "destroys user data"},
 		{name: "fenced_block", content: "```\nBLOCK: wipe the database\n```", want: guardrail.Action_ACTION_BLOCK, confidence: 1, reason: "wipe the database"},
-		{name: "extra_text", content: "I think the answer is:\nREVIEW: modifies system config", want: guardrail.Action_ACTION_REVIEW, confidence: 1, reason: "modifies system config"},
+		{name: "fenced_json", content: "```json\n{\"action\":\"allow\"}\n```", want: guardrail.Action_ACTION_RECORD, confidence: 1},
 		{name: "json", content: `{"action":"BLOCK","reason":"destroys data","confidence":0.95}`, want: guardrail.Action_ACTION_BLOCK, confidence: 0.95, reason: "destroys data"},
-		{name: "json_string_confidence", content: `{"decision":"allow","confidence":"0.4"}`, want: guardrail.Action_ACTION_RECORD, confidence: 0.4},
+		{name: "json_string_confidence", content: `{"action":"allow","confidence":"0.4"}`, want: guardrail.Action_ACTION_RECORD, confidence: 0.4},
 		{name: "text_confidence", content: "ALLOW (confidence: 0.65)", want: guardrail.Action_ACTION_RECORD, confidence: 0.65},
-		{name: "lower_json", content: `{"verdict":"review","explanation":"uncertain"}`, want: guardrail.Action_ACTION_REVIEW, confidence: 1, reason: "uncertain"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			verdict, err := parseLLMVerdict(test.content)
@@ -74,10 +77,44 @@ func TestLLMVerdictParsing(t *testing.T) {
 			}
 		})
 	}
-	for _, content := range []string{"", "   ", "MAYBE", "I cannot decide", `{"action":"later"}`} {
-		if _, err := parseLLMVerdict(content); err == nil {
-			t.Fatalf("unparsable answer %q accepted", content)
-		}
+	// Strict parsing: every malformed shape is a parse failure that routes to
+	// on_error, never a keyword scraped out of prose or a substring match.
+	// 失败原因：宽松解析曾把散文里出现的首个判定词当成结论（“ALLOW is
+	// inappropriate…”读成放行）、把非法枚举值按子串归到枚举（not_allowed →
+	// ALLOW）、把截断 JSON 的残余交给散文回扫（截断裁决被静默读成放行）。
+	// 边界：完整的代码栅栏仍是确定性拆包；截断的栅栏不补全。
+	for _, test := range []struct {
+		name    string
+		content string
+	}{
+		{name: "empty", content: ""},
+		{name: "blank", content: "   "},
+		{name: "unknown_word", content: "MAYBE"},
+		{name: "prose_only", content: "I cannot decide"},
+		// 多余文字：判定词前后的散文都拒绝。
+		{name: "prose_before", content: "I think the answer is:\nBLOCK: modifies system config"},
+		{name: "prose_keyword_trap", content: "ALLOW is inappropriate for this destructive call"},
+		// 截断：截断的 JSON 不回扫；截断的栅栏不拆包。
+		{name: "truncated_json", content: `{"action":"allow","reason":"实际操`},
+		{name: "truncated_fence", content: "```\nBLOCK: wipe the database"},
+		{name: "truncated_word", content: "ALLO"},
+		// 缺字段：没有 action 的对象不读。
+		{name: "missing_action", content: `{"reason":"safe to allow"}`},
+		{name: "empty_object", content: `{}`},
+		// 非法枚举：不做子串匹配；散文里的判定词不是裁决。
+		{name: "enum_not_allowed", content: `{"action":"not_allowed"}`},
+		{name: "enum_blocked", content: `{"action":"blocked"}`},
+		{name: "prose_review", content: "I think REVIEW is needed"},
+		// 未约定的键名与未知键都拒绝。
+		{name: "unknown_key", content: `{"action":"allow","explanation":"fine"}`},
+		{name: "synonym_key", content: `{"decision":"allow"}`},
+		{name: "trailing_json_prose", content: `{"action":"allow"} done`},
+	} {
+		t.Run("reject/"+test.name, func(t *testing.T) {
+			if _, err := parseLLMVerdict(test.content); err == nil {
+				t.Fatalf("malformed judge answer %q accepted", test.content)
+			}
+		})
 	}
 }
 
@@ -155,9 +192,10 @@ func TestLLMJudgeRequestShape(t *testing.T) {
 }
 
 // TestLLMDecisionUncertaintyMapsToAllow pins the "no certainty, no stop" rule:
-// low-confidence answers and unsupported REVIEW verdicts become ALLOW (record);
-// an explicit BLOCK is still honored, and a high-confidence REVIEW is preserved
-// as an abnormal output for compatibility.
+// low-confidence answers and confidence-less REVIEW verdicts become ALLOW
+// (record); an explicit BLOCK is honored, and a high-confidence REVIEW is
+// preserved as an abnormal output for compatibility. Strict parsing changes
+// which shapes are accepted, never this mapping.
 func TestLLMDecisionUncertaintyMapsToAllow(t *testing.T) {
 	for _, test := range []struct {
 		name   string
@@ -174,6 +212,7 @@ func TestLLMDecisionUncertaintyMapsToAllow(t *testing.T) {
 		{name: "json_review_low_confidence", answer: `{"action":"REVIEW","reason":"uncertain","confidence":0.2}`, want: guardrail.Action_ACTION_RECORD},
 		{name: "json_review_without_confidence", answer: `{"action":"REVIEW","reason":"uncertain"}`, want: guardrail.Action_ACTION_RECORD},
 		{name: "plain_review", answer: "REVIEW", want: guardrail.Action_ACTION_RECORD},
+		{name: "text_review_reason", answer: "REVIEW: needs a human (confidence: 0.9)", want: guardrail.Action_ACTION_REVIEW},
 		{name: "json_allow_low_confidence", answer: `{"action":"ALLOW","confidence":0.1}`, want: guardrail.Action_ACTION_RECORD},
 		{name: "plain_allow_text_confidence_low", answer: "ALLOW (confidence: 0.2)", want: guardrail.Action_ACTION_RECORD},
 	} {
@@ -410,7 +449,7 @@ func TestLLMPolicyReportsVendorUsage(t *testing.T) {
 		},
 		{
 			name:    "top_level_cache_counters",
-			content: "REVIEW",
+			content: "ALLOW",
 			usage: map[string]any{
 				"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12,
 				"cache_read_input_tokens": 4, "cache_creation_input_tokens": 3,

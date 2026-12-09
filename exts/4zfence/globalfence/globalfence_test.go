@@ -352,3 +352,90 @@ func TestStoreBuiltinSwitches(t *testing.T) {
 		t.Fatal("a dropped session kept its switches")
 	}
 }
+
+// Set 级判定入口（4zrcin engine-3）：外壳在登记候选资产前按项目的实例红线
+// 复核，手里只有 WireSet 转出来的 Set，没有会话。判定必须不依赖 Store。
+// 边界：缺席的 Set（nil）与空 Set 都不打中——三条 enabled 开关的零值是关，
+// 「缺席的开关读作开」只属于 builtin_enabled（Parse 的工厂默认）。
+func TestSetLevelJudge(t *testing.T) {
+	set, err := Parse([]byte(validSet))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rule, hit := set.JudgeCommand("rm -rf / --no-preserve-root"); !hit || rule.ID != "gf-1" || rule.Action != ActionDeny {
+		t.Fatalf("set command deny = %+v hit=%v", rule, hit)
+	}
+	if rule, hit := set.JudgeCommand("curl https://example.test"); !hit || rule.Action != ActionReview {
+		t.Fatalf("set command review = %+v hit=%v", rule, hit)
+	}
+	if _, hit := set.JudgeCommand("gogo -i 10.0.0.1"); hit {
+		t.Fatal("set judge hit an unmatched command")
+	}
+	if rule, hit := set.DomainHit("www.gov.cn"); !hit || rule.ID != "gf-10" {
+		t.Fatalf("set domain deny = %+v hit=%v", rule, hit)
+	}
+	if _, hit := set.DomainHit("notgov.cn"); hit {
+		t.Fatal("set domain hit outside the deny list")
+	}
+	allowSet, err := Parse([]byte(`{"enabled_allow_domains": true, "allow_domains": [{"id": "ga-1", "host": "dns.alidns.com"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rule, hit := allowSet.AllowDomainHit("sub.dns.alidns.com"); !hit || rule.ID != "ga-1" {
+		t.Fatalf("set allow-domain = %+v hit=%v", rule, hit)
+	}
+	if _, hit := allowSet.AllowDomainHit("example.test"); hit {
+		t.Fatal("set allow hit a name not on the list")
+	}
+	// 空 Set 与缺席 Set：三入口都不打中，行为一致。
+	empty := new(Set)
+	if _, hit := empty.JudgeCommand("rm -rf /"); hit {
+		t.Fatal("empty set judged a command")
+	}
+	if _, hit := empty.DomainHit("gov.cn"); hit {
+		t.Fatal("empty set judged a domain")
+	}
+	if _, hit := empty.AllowDomainHit("dns.alidns.com"); hit {
+		t.Fatal("empty set judged an allow domain")
+	}
+	var absent *Set
+	if _, hit := absent.JudgeCommand("rm -rf /"); hit {
+		t.Fatal("nil set judged a command")
+	}
+	if _, hit := absent.DomainHit("gov.cn"); hit {
+		t.Fatal("nil set judged a domain")
+	}
+	if _, hit := absent.AllowDomainHit("dns.alidns.com"); hit {
+		t.Fatal("nil set judged an allow domain")
+	}
+	// 禁用的列表不打中：与 Store 的开关语义一致。
+	disabled, err := Parse([]byte(validSet))
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabled.EnabledCommands, disabled.EnabledDomains = false, false
+	if _, hit := disabled.JudgeCommand("rm -rf /"); hit {
+		t.Fatal("disabled command list judged")
+	}
+	if _, hit := disabled.DomainHit("gov.cn"); hit {
+		t.Fatal("disabled domain list judged")
+	}
+}
+
+// Store 的三个同名方法改为委托后行为不变：未注册会话与空 Set 结果一致。
+func TestStoreDelegatesToSet(t *testing.T) {
+	store := NewStore()
+	if err := store.SetRules("sess-d", []byte(validSet)); err != nil {
+		t.Fatal(err)
+	}
+	if rule, hit := store.JudgeCommand("sess-d", "rm -rf /"); !hit || rule.ID != "gf-1" {
+		t.Fatalf("store delegate = %+v hit=%v", rule, hit)
+	}
+	// 未注册会话（nil Set）不打中；空 Set 也不打中——两者没有差别。
+	if _, hit := store.JudgeCommand("sess-missing", "rm -rf /"); hit {
+		t.Fatal("unknown session judged")
+	}
+	if _, hit := new(Set).JudgeCommand("rm -rf /"); hit {
+		t.Fatal("empty set judged via store shape")
+	}
+}

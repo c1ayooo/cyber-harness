@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/chainreactors/cyber/aop"
 	toolhooks "github.com/chainreactors/cyber/core/tool/hooks"
@@ -442,8 +443,8 @@ func llmContentText(raw json.RawMessage) string {
 	return ""
 }
 
-// llmVerdict is the normalized parsed answer. The LLM prompt asks for only
-// ALLOW/BLOCK; REVIEW is kept for compatibility with abnormal model output and
+// llmVerdict is the normalized parsed answer of a strict parse. The judge
+// prompt asks for exactly one line, ALLOW or BLOCK with an optional reason;
 // confidenceKnown records whether the model actually stated a confidence.
 type llmVerdict struct {
 	action          guardrail.Action
@@ -453,13 +454,41 @@ type llmVerdict struct {
 }
 
 var (
-	llmVerdictWord       = regexp.MustCompile(`(?i)\b(ALLOW|REVIEW|BLOCK)\b`)
-	llmConfidencePattern = regexp.MustCompile(`(?i)\bconfidence\b\s*[:=]?\s*(0(?:\.\d+)?|1(?:\.0+)?)`)
+	llmVerdictWord       = regexp.MustCompile(`(?i)^(allow|review|block)\b`)
+	llmConfidencePattern = regexp.MustCompile(`(?i)\bconfidence\b\s*[:=]\s*(0(?:\.\d+)?|1(?:\.0+)?)\s*\)?\s*$`)
 )
 
-// parseLLMVerdict accepts four shapes, in order: a bare three-way token, a
-// markdown-fenced token, extra text around the token, and a JSON object such as
-// {"action":"block","reason":"...","confidence":0.9}. Case is ignored.
+// stripCodeFence unwraps a complete fenced reply (```json … ```). This is a
+// deterministic unwrap, not a repair: the payload still goes through the
+// strict parse unchanged. A reply cut off at MaxTokens has no closing fence
+// and is left alone on purpose — completing it would invent a verdict the
+// model never gave, and the strict parser then routes it to on_error like any
+// other incomplete answer.
+func stripCodeFence(text string) string {
+	t := strings.TrimSpace(text)
+	if len(t) <= 6 || !strings.HasPrefix(t, "```") || !strings.HasSuffix(t, "```") {
+		return t
+	}
+	t = strings.TrimSpace(t[3 : len(t)-3])
+	if !strings.HasPrefix(t, "{") {
+		// Drop the opening fence's language tag line (```json).
+		if _, rest, ok := strings.Cut(t, "\n"); ok {
+			t = strings.TrimSpace(rest)
+		}
+	}
+	return t
+}
+
+// parseLLMVerdict accepts exactly two shapes and nothing else: the text form
+// the prompt asks for (one verdict word — the three-way enum allow, review,
+// block — with an optional same-line reason and an optional trailing
+// confidence clause) and a strict JSON object with only the keys
+// action, reason and confidence. It never scans prose for a decision keyword:
+// the first verdict word in explanatory text can be the opposite of the
+// model's conclusion, and a truncated JSON would otherwise hand its remainder
+// to that scan. A missing action, an unknown key, a value outside the enum or
+// any wording around the answer is a parse failure that routes to on_error
+// through the provider-failure path — the failure default is unchanged.
 func parseLLMVerdict(content string) (llmVerdict, error) {
 	text := stripCodeFence(strings.TrimSpace(content))
 	if text == "" {
@@ -471,90 +500,133 @@ func parseLLMVerdict(content string) (llmVerdict, error) {
 	if verdict, ok := parseLLMVerdictText(text); ok {
 		return verdict, nil
 	}
-	return llmVerdict{}, errors.New("judge answer does not contain ALLOW, REVIEW or BLOCK")
+	return llmVerdict{}, errors.New("judge answer is not a bare verdict line or a strict verdict object")
 }
 
-func stripCodeFence(text string) string {
-	if !strings.HasPrefix(text, "```") {
-		return text
-	}
-	if index := strings.IndexByte(text, '\n'); index >= 0 {
-		text = text[index+1:]
-	} else {
-		text = strings.TrimPrefix(text, "```")
-	}
-	if index := strings.LastIndex(text, "```"); index >= 0 {
-		text = text[:index]
-	}
-	return strings.TrimSpace(text)
-}
-
+// parseLLMVerdictJSON requires a complete single object; keys outside
+// {action, reason, confidence} (including the looser synonyms the old parser
+// accepted) or a duplicate key reject the answer. The action must be an exact
+// enum member — substring matching turned "not_allowed" into ALLOW.
 func parseLLMVerdictJSON(text string) (llmVerdict, bool) {
-	var object map[string]any
-	if err := json.Unmarshal([]byte(text), &object); err != nil || object == nil {
+	if !strings.HasPrefix(text, "{") || !strings.HasSuffix(text, "}") {
+		return llmVerdict{}, false
+	}
+	decoder := json.NewDecoder(strings.NewReader(text))
+	if tok, err := decoder.Token(); err != nil || tok != json.Delim('{') {
 		return llmVerdict{}, false
 	}
 	verdict := llmVerdict{confidence: 1}
-	found := false
-	for key, value := range object {
-		switch strings.ToLower(strings.TrimSpace(key)) {
-		case "action", "decision", "verdict":
-			if text, ok := value.(string); ok {
-				if action, ok := verdictAction(text); ok {
-					verdict.action, found = action, true
-				}
+	seen := map[string]bool{}
+	for decoder.More() {
+		tok, err := decoder.Token()
+		if err != nil {
+			return llmVerdict{}, false
+		}
+		key, ok := tok.(string)
+		if !ok || seen[key] {
+			return llmVerdict{}, false
+		}
+		seen[key] = true
+		switch key {
+		case "action":
+			var value string
+			if decoder.Decode(&value) != nil {
+				return llmVerdict{}, false
 			}
-		case "reason", "explanation":
-			if text, ok := value.(string); ok {
-				verdict.reason = text
+			action, ok := verdictAction(value)
+			if !ok {
+				return llmVerdict{}, false
 			}
+			verdict.action = action
+		case "reason":
+			var value string
+			if decoder.Decode(&value) != nil {
+				return llmVerdict{}, false
+			}
+			verdict.reason = strings.TrimSpace(value)
 		case "confidence":
+			var value any
+			if decoder.Decode(&value) != nil {
+				return llmVerdict{}, false
+			}
 			switch number := value.(type) {
 			case float64:
 				verdict.confidence, verdict.confidenceKnown = clampConfidence(number), true
 			case string:
-				if parsed, err := strconv.ParseFloat(number, 64); err == nil {
-					verdict.confidence, verdict.confidenceKnown = clampConfidence(parsed), true
+				parsed, err := strconv.ParseFloat(number, 64)
+				if err != nil {
+					return llmVerdict{}, false
 				}
+				verdict.confidence, verdict.confidenceKnown = clampConfidence(parsed), true
+			default:
+				return llmVerdict{}, false
 			}
+		default:
+			return llmVerdict{}, false
 		}
 	}
-	return verdict, found
-}
-
-func parseLLMVerdictText(text string) (llmVerdict, bool) {
-	match := llmVerdictWord.FindStringSubmatchIndex(text)
-	if match == nil {
+	if tok, err := decoder.Token(); err != nil || tok != json.Delim('}') {
 		return llmVerdict{}, false
 	}
-	action, ok := verdictAction(text[match[2]:match[3]])
+	if _, err := decoder.Token(); err != io.EOF {
+		return llmVerdict{}, false
+	}
+	if verdict.action == guardrail.Action_ACTION_UNSPECIFIED {
+		return llmVerdict{}, false
+	}
+	return verdict, true
+}
+
+// parseLLMVerdictText accepts one line: the verdict word at the start, an
+// optional separator plus reason, and an optional trailing confidence clause.
+// Anything before the word, a second line, or a word that is not the whole
+// answer's verdict rejects the text.
+func parseLLMVerdictText(text string) (llmVerdict, bool) {
+	if strings.ContainsAny(text, "\r\n") {
+		return llmVerdict{}, false
+	}
+	line := text
+	confidence := 1.0
+	confidenceKnown := false
+	// A trailing confidence clause is metadata, not part of the reason.
+	if match := llmConfidencePattern.FindStringSubmatchIndex(line); match != nil {
+		if parsed, err := strconv.ParseFloat(line[match[2]:match[3]], 64); err == nil {
+			confidence, confidenceKnown = clampConfidence(parsed), true
+			// Drop the clause together with the parenthesis it may close.
+			line = strings.TrimRight(strings.TrimSpace(line[:match[0]]), " \t()[],;:：-—")
+		}
+	}
+	match := llmVerdictWord.FindStringSubmatchIndex(line)
+	if match == nil || match[0] != 0 {
+		return llmVerdict{}, false
+	}
+	action, ok := verdictAction(line[match[2]:match[3]])
 	if !ok {
 		return llmVerdict{}, false
 	}
-	reason := strings.TrimSpace(text[match[3]:])
-	reason = strings.TrimLeft(reason, ":：-— \t")
-	if newline := strings.IndexAny(reason, "\r\n"); newline >= 0 {
-		reason = reason[:newline]
-	}
-	confidence := 1.0
-	confidenceKnown := false
-	if match := llmConfidencePattern.FindStringSubmatch(text); match != nil {
-		if parsed, err := strconv.ParseFloat(match[1], 64); err == nil {
-			confidence, confidenceKnown = clampConfidence(parsed), true
+	reason := line[match[3]:]
+	if trimmed := strings.TrimLeft(reason, " \t"); trimmed != "" {
+		// The reason must be introduced by a separator ("BLOCK: …"), not bare
+		// trailing prose the prompt never asked for. Decode the first rune:
+		// slicing a multibyte separator's first byte would miss it.
+		first, _ := utf8.DecodeRuneInString(trimmed)
+		if !strings.ContainsRune(":：-—", first) {
+			return llmVerdict{}, false
 		}
-		// A trailing confidence clause is metadata, not part of the reason.
-		reason = llmConfidencePattern.ReplaceAllString(reason, "")
-		reason = strings.Trim(reason, " \t()[],;:：-—")
+		reason = strings.TrimSpace(strings.TrimLeft(trimmed, ":：-—"))
+	} else {
+		reason = ""
 	}
-	return llmVerdict{action: action, confidence: confidence, confidenceKnown: confidenceKnown, reason: strings.TrimSpace(reason)}, true
+	return llmVerdict{action: action, confidence: confidence, confidenceKnown: confidenceKnown, reason: reason}, true
 }
 
+// verdictAction accepts exactly the three enum members of the whole verdict
+// vocabulary (allow, review, block); case is ignored, substrings are not
+// ("blocked" and "not_allowed" are failures). REVIEW stays a legal answer:
+// decision() maps a confidence-less REVIEW to uncertainty (record) and keeps
+// an explicit high-confidence REVIEW for hybrid escalation and safe mode.
 func verdictAction(text string) (guardrail.Action, bool) {
-	word := strings.ToUpper(strings.TrimSpace(text))
-	if index := llmVerdictWord.FindStringIndex(word); index != nil {
-		word = word[index[0]:index[1]]
-	}
-	switch word {
+	switch strings.ToUpper(strings.TrimSpace(text)) {
 	case "ALLOW":
 		return guardrail.Action_ACTION_RECORD, true
 	case "REVIEW":

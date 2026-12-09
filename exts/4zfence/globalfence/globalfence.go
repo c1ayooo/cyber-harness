@@ -367,13 +367,13 @@ func (s *Store) BuiltinSwitches(sessionID string) (enabled bool, disabled map[st
 	return set.BuiltinEnabled, set.disabledRows
 }
 
-// JudgeCommand matches one command's text against the session's enabled
-// pattern list. hit is false when nothing matches — including when the list
-// is disabled or the session never registered one.
-func (s *Store) JudgeCommand(sessionID, text string) (CommandRule, bool) {
-	s.storeMu.RLock()
-	set := s.storeSets[sessionID]
-	s.storeMu.RUnlock()
+// JudgeCommand matches one command's text against this set's enabled pattern
+// list. It is the session-free entry (4zrcin engine-3): the shell re-checks a
+// candidate asset against the project's instance red line holding only the
+// WireSet, no session. hit is false when nothing matches — including when the
+// list is disabled, the set is empty, or the set is nil (an unknown session
+// and an empty set therefore read identically).
+func (set *Set) JudgeCommand(text string) (CommandRule, bool) {
 	if set == nil || !set.EnabledCommands || text == "" {
 		return CommandRule{}, false
 	}
@@ -389,10 +389,7 @@ func (s *Store) JudgeCommand(sessionID, text string) (CommandRule, bool) {
 // address) falls under. Matching delegates to the project fence's host
 // matcher, so a domain row and a scope-rule host column always mean the same
 // thing.
-func (s *Store) DomainHit(sessionID, host string) (DomainRule, bool) {
-	s.storeMu.RLock()
-	set := s.storeSets[sessionID]
-	s.storeMu.RUnlock()
+func (set *Set) DomainHit(host string) (DomainRule, bool) {
 	if set == nil || !set.EnabledDomains || host == "" {
 		return DomainRule{}, false
 	}
@@ -408,10 +405,7 @@ func (s *Store) DomainHit(sessionID, host string) (DomainRule, bool) {
 // default-allow list (fork patch 37): infrastructure the executor may always
 // reach. Checked after the deny list — a red line wins — and before the
 // project fence, so one instance-level decision covers every project.
-func (s *Store) AllowDomainHit(sessionID, host string) (DomainRule, bool) {
-	s.storeMu.RLock()
-	set := s.storeSets[sessionID]
-	s.storeMu.RUnlock()
+func (set *Set) AllowDomainHit(host string) (DomainRule, bool) {
 	if set == nil || !set.EnabledAllowDomains || host == "" {
 		return DomainRule{}, false
 	}
@@ -421,6 +415,33 @@ func (s *Store) AllowDomainHit(sessionID, host string) (DomainRule, bool) {
 		}
 	}
 	return DomainRule{}, false
+}
+
+// JudgeCommand matches one command's text against the session's enabled
+// pattern list. hit is false when nothing matches — including when the list
+// is disabled or the session never registered one.
+func (s *Store) JudgeCommand(sessionID, text string) (CommandRule, bool) {
+	s.storeMu.RLock()
+	set := s.storeSets[sessionID]
+	s.storeMu.RUnlock()
+	return set.JudgeCommand(text)
+}
+
+// DomainHit reports the first deny-list entry the host falls under.
+func (s *Store) DomainHit(sessionID, host string) (DomainRule, bool) {
+	s.storeMu.RLock()
+	set := s.storeSets[sessionID]
+	s.storeMu.RUnlock()
+	return set.DomainHit(host)
+}
+
+// AllowDomainHit reports whether the host names an entry on the instance's
+// default-allow list.
+func (s *Store) AllowDomainHit(sessionID, host string) (DomainRule, bool) {
+	s.storeMu.RLock()
+	set := s.storeSets[sessionID]
+	s.storeMu.RUnlock()
+	return set.AllowDomainHit(host)
 }
 
 // InheritSessionRules copies the parent session's fence to the child slot

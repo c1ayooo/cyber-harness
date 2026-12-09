@@ -104,8 +104,8 @@ func TestHybridEscalationTable(t *testing.T) {
 
 // TestHybridDoesNotEscalateUncertainLLMAnswers exercises the real llmPolicy
 // against a fake OpenAI server plus a fake JEV double: low-confidence or
-// unsupported answers must become a final ALLOW and must never consume a JEV
-// review.
+// confidence-less answers must become a final ALLOW and must never consume a
+// JEV review.
 func TestHybridDoesNotEscalateUncertainLLMAnswers(t *testing.T) {
 	for _, answer := range []string{
 		"ALLOW",
@@ -132,7 +132,9 @@ func TestHybridDoesNotEscalateUncertainLLMAnswers(t *testing.T) {
 }
 
 // TestHybridEscalatesExplicitHighConfidenceReview keeps the documented JEV
-// escalation path for an explicit, confident REVIEW.
+// escalation path for an explicit, confident REVIEW; strict verdict parsing
+// accepts REVIEW as a first-class answer, so the seam stays reachable from
+// real judge output.
 func TestHybridEscalatesExplicitHighConfidenceReview(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, llmAnswer(`{"action":"REVIEW","reason":"maybe","confidence":0.9}`))
