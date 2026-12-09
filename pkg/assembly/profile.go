@@ -28,6 +28,7 @@ import (
 	zsession "github.com/chainreactors/cyber/exts/4zsession"
 	sidequestionext "github.com/chainreactors/cyber/exts/4zsidequestion"
 	subagentopsext "github.com/chainreactors/cyber/exts/4zsubagentops"
+	wafslowdownext "github.com/c1ayooo/4zcontrol/extension/wafslowdown"
 	guardrailext "github.com/chainreactors/cyber/exts/guardrail"
 	inboxext "github.com/chainreactors/cyber/exts/inbox"
 	ioaclient "github.com/chainreactors/cyber/exts/ioa/client"
@@ -281,6 +282,14 @@ func buildCyberScanProfile(config config) (*cyberScanProfile, error) {
 		agentConfig.NodeName = nodeName
 		agentConfig = sessionext.ConfigFromOption(config.Option, agentConfig)
 		agentConfig.TurnDecorators = append(agentConfig.TurnDecorators, judge.Fence.TurnDecorators()...)
+		// The WAF outbound slowdown (4zrcin waf-slowdown): its decorator reads
+		// the per-turn pacing payload, and the same instance subscribes the
+		// tool.before pacing — one instance, both seams. A composition that
+		// builds no session runtime never reaches this, and the gates table
+		// stays empty without payloads.
+		slowdown := wafslowdownext.New()
+		agentConfig.TurnDecorators = append(agentConfig.TurnDecorators, slowdown.TurnDecorator())
+		values = append(values, slowdown)
 		zsession.Decorate(&agentConfig)
 		values = append(values, sessionext.New(agentConfig))
 		if !toolExcluded("subagent") {

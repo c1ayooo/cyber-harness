@@ -460,6 +460,12 @@ file whose directory is excluded; it is removed, and `.gitignore` is upstream ag
   - Rollback: delete the two hook calls and the assembly line; old nodes answer
     `UNSUPPORTED_NAMESPACE` and the control plane records "node does not support
     rule sync", with the protocol files left unused.
+- **the WAF outbound slowdown rides the session (2026-12-09, 4zrcin waf-slowdown)** — the second WAF phase: after the operator's 继续 resolves a WAF stop, the shell's dispatch attaches a `4zrcin.WafSlowdown` pacing payload (the project `waf_policy`'s `slowdown_ms`; nothing rides when it is unset) to the resumed turn, and the node serialises that session's outbound tool calls behind the minimum interval. All engine-side pieces are fork-owned files: the payload in `aop/payloads/wafslowdown.go` (JSON-in-Any, both namespaces), the pacing extension in the `4zcontrol` module's `extension/wafslowdown` (tool.before pacing on a `wafpolicy.Gate`, child-session inheritance, per-turn carried state — absence clears), and two composition lines in `pkg/assembly/profile.go`. No upstream Go file carries a hook; the protocol only gains a payload type URL.
+  - assembly: `pkg/assembly/profile.go` (fork-owned) — `wafslowdownext.New()` in the session values and its `TurnDecorator` on `agentConfig.TurnDecorators`
+  - manifests: `go.mod` (`require github.com/c1ayooo/4zcontrol` + `replace ../4zcontrol`)
+  - tests: `aop/payloads/wafslowdown_test.go`; the extension's behavior tests live in the `4zcontrol` checkout (`extension/wafslowdown/wafslowdown_test.go`, fake clock)
+  - Tests: `go test ./aop/payloads ./pkg/assembly -count=1`; `make check-fork STRICT=1`; in `4zcontrol`: `go test ./extension/wafslowdown ./wafpolicy`
+  - Rollback: drop the two composition lines and the go.mod require; the payload type goes unrecognized and turns run unpaced, exactly as before.
 
 ### Upstream files moved into fork-owned packages
 

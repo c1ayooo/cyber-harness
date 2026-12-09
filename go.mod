@@ -171,6 +171,7 @@ require (
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
 	github.com/bradfitz/gomemcache v0.0.0-20260422231931-4d751bb6e37c // indirect
 	github.com/buger/jsonparser v1.1.2 // indirect
+	github.com/c1ayooo/4zcontrol v0.0.0
 	github.com/c1ayooo/4zops v0.0.0
 	github.com/c1ayooo/4zwebshell v0.0.0
 	github.com/carapace-sh/carapace-shlex v1.1.1 // indirect
@@ -417,3 +418,5 @@ replace (
 replace github.com/c1ayooo/4zwebshell => ../4zwebshell
 
 replace github.com/c1ayooo/4zops => ../4zops
+
+replace github.com/c1ayooo/4zcontrol => ../4zcontrol

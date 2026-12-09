@@ -40,6 +40,7 @@ const (
 	EgressProxyExtensionURL    = "type.googleapis.com/" + NamespaceCurrent + ".EgressProxy"
 	TrafficVerdictExtensionURL = "type.googleapis.com/" + NamespaceCurrent + ".TrafficVerdict"
 	ArtifactExtensionURL       = "type.googleapis.com/" + NamespaceCurrent + ".Artifact"
+	WafSlowdownExtensionURL    = "type.googleapis.com/" + NamespaceCurrent + ".WafSlowdown"
 )
 
 // ExtensionURLs lists both namespaces for one payload, oldest first — the
@@ -62,6 +63,7 @@ var (
 	ScopeRulesURLs  = ExtensionURLs("ScopeRules")
 	GlobalFenceURLs = ExtensionURLs("GlobalFence")
 	EgressProxyURLs = ExtensionURLs("EgressProxy")
+	WafSlowdownURLs = ExtensionURLs("WafSlowdown")
 )
 
 // HoneypotVerdictURLs is the honeypot sidecar's namespace list (its shape
