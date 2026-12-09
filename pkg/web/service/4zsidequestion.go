@@ -24,9 +24,10 @@ import (
 // from memory (subagentops: 10s) but a side question waits for a model.
 const sideQuestionTimeout = 120 * time.Second
 
-// registerSideQuestionNamespace finishes forwarded side-question replies; the
-// one-line call site lives in agents_mux.go beside the other namespaces.
-func (p *AgentPool) registerSideQuestionNamespace(mux *aop.NamespaceMux, agent *remoteAgent) error {
+// registerSideQuestionReplies finishes forwarded side-question replies. It is
+// reached through registerForkReplies (rulessync.go): agents_mux.go is at its
+// per-file hook budget, so the fork registers later namespaces from one line.
+func registerSideQuestionReplies(mux *aop.NamespaceMux, agent *remoteAgent) error {
 	return mux.Register(&sidequestion.ProtocolMessage{}, func(_ context.Context, envelope *aop.Envelope, message protobuf.Message, _ aop.SendFunc) error {
 		value, err := namespaceMessage[*sidequestion.ProtocolMessage](message)
 		if err != nil {

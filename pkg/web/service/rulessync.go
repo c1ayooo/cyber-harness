@@ -109,6 +109,15 @@ func routeNodeRulesSync(s *Service, ctx context.Context, envelope *aop.Envelope,
 
 // registerRulesSyncReplies accepts the node's rules sync replies on the agent
 // stream and completes the waiting forwarder.
+// registerForkReplies is the one hook agents_mux.go spends on the reply
+// namespaces the 4z fork added after rules sync.
+func registerForkReplies(mux *aop.NamespaceMux, agent *remoteAgent) error {
+	if err := registerSideQuestionReplies(mux, agent); err != nil {
+		return err
+	}
+	return registerRulesSyncReplies(mux, agent)
+}
+
 func registerRulesSyncReplies(mux *aop.NamespaceMux, agent *remoteAgent) error {
 	return mux.Register(&rulesync.ProtocolMessage{}, func(_ context.Context, envelope *aop.Envelope, message protobuf.Message, _ aop.SendFunc) error {
 		value, err := namespaceMessage[*rulesync.ProtocolMessage](message)
