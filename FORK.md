@@ -1817,6 +1817,84 @@ an upstream change on the new path.
     `exts/pty/router.go`; delete the two new files. Terminal and file streams
     return to dropping output that lands in the last interval.
 
+59. **`fix(fence): strict verdict parsing for the LLM judge`** (2026-12-09,
+    4zrcin engine-1/1b)
+    The judge answer must be a bare one-line verdict or a complete strict
+    JSON object; the three-way enum (allow, review, block) matches exactly,
+    never by substring. Truncated replies, surrounding prose, missing fields
+    and out-of-enum values route to the existing on_error failure default,
+    which is unchanged. Cause: the lenient parser scraped the first verdict
+    word out of prose, read `not_allowed` as ALLOW through substring
+    matching, and handed a truncated JSON's remainder to that same prose
+    scan — a truncated or mis-worded verdict could be silently read as a
+    release. `decision()`'s uncertainty mapping (confidence-less REVIEW →
+    record; explicit high-confidence REVIEW kept for hybrid escalation and
+    safe mode) is untouched.
+    - fork-owned files only: `exts/4zfence/policy/policy_llm.go`; tests
+      `exts/4zfence/policy/policy_llm_test.go`,
+      `exts/4zfence/policy/policy_hybrid_test.go`. No upstream hook.
+    - Tests: `go test ./exts/4zfence/... ./exts/guardrail -count=1`.
+    - Rollback: restore the lenient parser and the substring
+      `verdictAction`; the malformed-answer failures above return.
+
+60. **`feat(fence): session-free instance red line judges on the Set`**
+    (2026-12-09, 4zrcin engine-3)
+    `(*Set).JudgeCommand(text)` / `(*Set).DomainHit(host)` /
+    `(*Set).AllowDomainHit(host)` are the exported judges; the Store's three
+    same-named methods look up the session's Set and delegate, behavior
+    unchanged (a missing session and an empty Set both hit nothing). Cause:
+    the shell re-checks candidate assets against the project's instance red
+    line holding only the WireSet — it has no session, so the per-session
+    methods were unreachable for it.
+    - fork-owned files only: `exts/4zfence/globalfence/globalfence.go`; test
+      `exts/4zfence/globalfence/globalfence_test.go`. No upstream hook.
+    - Tests: `go test ./exts/4zfence/globalfence -count=1`.
+    - Rollback: inline the match loops back into the Store methods and drop
+      the Set-level exports.
+
+61. **`feat(session): the operator side question answers from a snapshot`**
+    (2026-12-09, 4zrcin engine-2-impl)
+    One question about a running session's current context, answered by one
+    tool-less completion over a read-only message snapshot: no main-line
+    writes, no turn interruption, no model failover chain. The input budget
+    is window − output reserve − guard (borrowed from ARTEX sidequestion
+    request.go); over budget, tool results are elided oldest first with a
+    visible placeholder and the count rides in the answer; still over budget
+    is the typed ErrSideQuestionBudget. History is caller-supplied and
+    stateless; the main system prompt is re-derived through
+    Runtime.resolveSystemPrompt. Budget ownership (per-run quota) stays
+    with the control plane. Namespace refusals carry structured codes the
+    control plane branches on instead of matching message text (2026-12-09,
+    4zrcin sideq-s2): the extension maps `errors.Is` sentinels onto
+    SIDE_QUESTION_BUDGET / SIDE_QUESTION_OUTPUT_LIMIT (typed
+    ErrSideQuestionOutputLimit) / SIDE_QUESTION_NO_PROVIDER (typed
+    ErrSideQuestionNoProvider, both no-provider preconditions) /
+    SIDE_QUESTION_FAILED, the hub forwards the code verbatim and maps REST
+    statuses (404/400/413/422/409/500), the shell classifies by code. The
+    answer reply after a hub timeout is one wasted model call, not a leak
+    (comment at the reply site). Handler-level table test covers all six
+    refusal branches.
+    - fork-owned new files: `agent/session/sidequestion.go`,
+      `agent/session/sidequestion_test.go`, `exts/4zsidequestion/`
+      (namespace binding and its `extension_test.go`,
+      `proto/types/4zsidequestion.proto` generated to
+      `exts/4zsidequestion/4zsidequestion.pb.go`),
+      `pkg/web/service/4zsidequestion.go` (forward + REST face:
+      `POST /api/sessions/{sessionID}/side-question`), its test
+      `pkg/web/service/4zsidequestion_test.go`; composition rows in
+      `pkg/assembly/profile.go` (fork-owned).
+    - hooks: `pkg/web/service/application_dispatch.go` (+3, cumulative 9),
+      `pkg/web/service/agents_mux.go` (+3, cumulative 20),
+      `pkg/web/hubapp/app.go` (+2).
+    - Tests: `go test ./agent/session ./pkg/web/service ./exts/4zsidequestion -count=1`;
+      `make check-fork STRICT=1` (run in the composed cm/int checkout with the
+      sibling replace checkouts present: hooks ok, none over budget, none
+      unregistered).
+    - Rollback: drop the two dispatch/mux hook rows and the hubapp extension,
+      delete the fork-owned files; the seam disappears without an upstream
+      behavior change.
+
+
 ## Superseded patches
 
 These commits were on `tianwu/fixes` and are intentionally **not** carried after

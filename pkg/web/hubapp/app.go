@@ -105,7 +105,8 @@ func App(ctx context.Context, args []string, stdout, stderr io.Writer, override 
 			ConfigAPI: managementapi.ConfigOptions{Sections: codec.Sections}, RuntimeLLM: store.RuntimeLLM,
 			Scans: &webservice.ScanServiceConfig{MaxConcurrent: opts.MaxScans, ScanTimeout: time.Duration(opts.ScanTimeout) * time.Second},
 		},
-		Extensions: []extension.Extension{ioaserver.NewBrowser(ioaservice.Config{AccessKey: key})},
+		// 4z fork: the side-question REST face rides the hub composition (4zsidequestion.go in pkg/web/service).
+		Extensions: append([]extension.Extension{ioaserver.NewBrowser(ioaservice.Config{AccessKey: key})}, webservice.NewSideQuestionRoutes()),
 	}
 	if override != nil {
 		override(&config)

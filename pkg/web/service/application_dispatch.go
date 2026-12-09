@@ -13,7 +13,8 @@ import (
 	filepb "github.com/chainreactors/cyber/aop/file"
 	ptypb "github.com/chainreactors/cyber/aop/pty"
 	types "github.com/chainreactors/cyber/core/types"
-	subagentops "github.com/chainreactors/cyber/exts/4zsubagentops" // 4z fork: the subagent ops namespace forwards like guardrail's.
+	sidequestion "github.com/chainreactors/cyber/exts/4zsidequestion" // 4z fork: the side-question namespace forwards like guardrail's.
+	subagentops "github.com/chainreactors/cyber/exts/4zsubagentops"   // 4z fork: the subagent ops namespace forwards like guardrail's.
 	scanpb "github.com/chainreactors/cyber/pkg/web/scan"
 	protobuf "google.golang.org/protobuf/proto"
 )
@@ -381,6 +382,7 @@ func (s *Service) serveApplication(connection *aopconn.Connection, registerNames
 		// 4z fork: subagent ops also routes per session; the handler lives in 4zsubagentops.go.
 		{enabled: s.agents != nil, prototype: &subagentops.ProtocolMessage{}, handler: s.handleSubagentops(ctx, &workers, send, fail)},
 		{enabled: s.agents != nil, prototype: &jev.ProtocolMessage{}, handler: handleJEV},
+		{enabled: s.agents != nil, prototype: &sidequestion.ProtocolMessage{}, handler: s.handleSideQuestion(ctx, &workers, send, fail)}, // 4z fork: side question routes per session (4zsidequestion.go).
 		{enabled: true, prototype: &filepb.ProtocolMessage{}, handler: handleFile},
 		{enabled: s.api.Scans != nil, prototype: &scanpb.ScanProtocolMessage{}, handler: handleScan},
 		{enabled: s.agents != nil, prototype: &ptypb.ProtocolMessage{}, handler: handlePTY},

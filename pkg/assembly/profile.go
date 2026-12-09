@@ -26,6 +26,7 @@ import (
 	evidenceext "github.com/chainreactors/cyber/exts/4zevidence"
 	fenceext "github.com/chainreactors/cyber/exts/4zfence"
 	zsession "github.com/chainreactors/cyber/exts/4zsession"
+	sidequestionext "github.com/chainreactors/cyber/exts/4zsidequestion"
 	subagentopsext "github.com/chainreactors/cyber/exts/4zsubagentops"
 	guardrailext "github.com/chainreactors/cyber/exts/guardrail"
 	inboxext "github.com/chainreactors/cyber/exts/inbox"
@@ -287,6 +288,9 @@ func buildCyberScanProfile(config config) (*cyberScanProfile, error) {
 			// The operator console's subagent ops face rides the same borrow:
 			// the namespace exists wherever the subagent tools do.
 			values = append(values, subagentopsext.NewProtocol())
+			// The side-question seam rides the same borrow: the namespace
+			// exists wherever executable sessions do (4zrcin engine-2).
+			values = append(values, sidequestionext.NewProtocol())
 		}
 		values = append(values, sessionext.NewProtocol())
 		values = append(values, guardrailext.NewProtocol())

@@ -30,6 +30,9 @@ func namespaceMessage[T protobuf.Message](message protobuf.Message) (T, error) {
 }
 
 func (p *AgentPool) registerAgentNamespaces(mux *aop.NamespaceMux, agent *remoteAgent) error {
+	if err := p.registerSideQuestionNamespace(mux, agent); err != nil { // 4z fork: side question replies finish their forward task (4zsidequestion.go).
+		return err
+	}
 	if err := mux.Register(&subagentops.ProtocolMessage{}, func(_ context.Context, envelope *aop.Envelope, message protobuf.Message, _ aop.SendFunc) error {
 		value, err := namespaceMessage[*subagentops.ProtocolMessage](message)
 		if err != nil {
