@@ -1,21 +1,21 @@
 # 4zrcin fork of cyber-harness
 
-4zrcin uses the Hub and scan node from the `tianwu/fixes` branch of
+4zrcin uses the Hub and scan node from the `master` branch of
 [c1ayooo/cyber-harness](https://github.com/c1ayooo/cyber-harness), the
 maintained fork of
 [chainreactors/cyber-harness](https://github.com/chainreactors/cyber-harness).
-The fork's `master` has been fast-forwarded to the same content as upstream's.
+The maintained `master` is based on `upstream/master` with the 4z patches
+merged in. `tianwu/fixes` is no longer followed.
 
 ## Remotes and branches
 
 | Remote | Branch | Role |
 |---|---|---|
 | `upstream` | `master` | Upstream source |
-| `origin` | `tianwu/fixes` | Maintained 4zrcin fork |
+| `origin` | `master` | Maintained 4zrcin fork |
 
-The local `master` tracks `upstream/master` without local patches. Its
-checkout may lag the upstream commit already integrated into `tianwu/fixes`.
-The maintained fork uses merge commits and fast-forward updates.
+The maintained `master` integrates upstream by merging `upstream/master` into
+it. It uses merge commits and fast-forward updates where possible.
 
 `4zdesign/NN` names an archived process document in [c1ayooo/4zdesign](https://github.com/c1ayooo/4zdesign), under `4zrcin/NN-….md`.
 
@@ -28,9 +28,9 @@ patches. For refactored code, compare the affected behavior and its tests.
 ```sh
 git fetch origin
 git fetch upstream
-git rev-list --left-right --count upstream/master...origin/tianwu/fixes
-git cherry upstream/master origin/tianwu/fixes
-git worktree add -b chore/harness-sync ../harness-sync origin/tianwu/fixes
+git rev-list --left-right --count upstream/master...origin/master
+git cherry upstream/master origin/master
+git worktree add -b chore/harness-sync ../harness-sync origin/master
 git -C ../harness-sync merge upstream/master
 ```
 
@@ -39,8 +39,7 @@ test protects. If upstream supersedes a patch, keep the upstream implementation
 and record the replacement in [Superseded patches](#superseded-patches).
 During review, compare the worktree with both parents and run the tests for
 the touched contracts. Run the affected package tests before updating
-`tianwu/fixes`. Publish approved changes as a fast-forward of the remote fork
-branch.
+`origin/master`. Publish approved changes to the remote fork branch.
 
 ## Local patches
 
@@ -654,7 +653,7 @@ an upstream change on the new path.
     no schema, stored credentials or project data are migrated. The same
     OpenCode patch was validated on `codex/opencode-session` and this rebased
     `codex/upstream-sync-20261112` worktree. Publication consolidates the #200
-    base and test-fixture corrections into the sole maintained patch branch,
+    base and test-fixture corrections into the then-maintained patch branch,
     `tianwu/fixes`, using the checked remote-tip lease described above.
 
 11. **Scanner test resource and Windows manifest alignment** (2026-11-12)
@@ -1062,9 +1061,10 @@ an upstream change on the new path.
     `TW_*` env vars → `ZRCIN_*`, the per-project `.tw` metadata directory →
     `.zrcin`, theme utility prefix `tw-*` → `zrcin-*`). This file's prose and
     the `cmd/tw-gate` sync command were updated to match; the fork module
-    (`github.com/c1ayooo/cyber`), the branch name (`tianwu/fixes`) and the
-    legacy `tianwu.*` type URLs stay as they are — patch 20 keeps both
-    extension namespaces recognized. Patch numbers 22/23 are reserved for the
+    (`github.com/c1ayooo/cyber`) stayed as it was, while the legacy branch name
+    (`tianwu/fixes`) and `tianwu.*` type URLs were left as legacy names —
+    patch 20 keeps both extension namespaces recognized. Patch numbers 22/23
+    are reserved for the
     control plane's embedding work (webhost `Listener`, 4zdesign/03 §11 P5); 24
     is the egress proxy.
 

@@ -92,7 +92,7 @@ llm:
 
 ## 构建与嵌入
 
-天吴集成使用本 fork 的 `tianwu/fixes` 分支。上游同步和协议兼容检查见 [Fork 维护说明](FORK.md)。
+天吴集成使用本 fork 的 `master` 分支（基于上游 `master` 合入 4z 改动）。上游同步和协议兼容检查见 [Fork 维护说明](FORK.md)。
 
 ### 准备源码
 

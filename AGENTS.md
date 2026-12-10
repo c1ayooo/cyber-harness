@@ -24,7 +24,8 @@ Prefer deletion over new abstractions. Review the producer, consumers, serializa
 This repository is the 4zrcin fork of cyber-harness. It is upstream plus pure
 additions; the rules below keep it that way. Upstream is
 [chainreactors/cyber-harness](https://github.com/chainreactors/cyber-harness);
-the maintained branch is `tianwu/fixes`. Before changing code, read the patch
+the maintained branch is `master`, based on `upstream/master` with 4z patches
+merged in. Before changing code, read the patch
 registry in `FORK.md` — its "Local patches" section says whether an upstream
 file already carries a fork hook — the extension mechanism in
 `docs/developer/extensions.md`, which is how the 4z blocks are assembled, and
