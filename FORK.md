@@ -151,6 +151,14 @@ are registered without a budget (已决 24). Figures are added lines against
 - **#45 the collaboration prompt states the send gate** — a SendDisabled option lets the prompt state that ioa send is refused instead of teaching a call the tool entry rejects; the fork assembly sets it (4zdesign/26 D6–D7). The disabled text lives in fork-added files in the same package; ioa read and the inbox guidance stay untouched
   - hooks: `exts/ioa/client/collaboration.go` (6)
   - tests and docs: `exts/ioa/client/prompt_send_disabled_test.go`
+- **4zops connection registration tools** — `ops_register` / `ops_list` run on the
+  participant API with the turn's own identity, so the control plane seals the
+  credential and owns the `model` source. Assembly gates the pair behind the
+  `ops` optional-tool group alongside `github`.
+  - hooks: `pkg/assembly/extensions.go` (import + one optional group)
+  - fork-owned files: `4zops/ops/uri.go`, `4zops/ops/tool/*`
+  - tests: `cd ../4zops && go test -count=1 ./ops/...`; `go build ./pkg/assembly ./cmd/harness`
+  - Rollback: drop the import, the `optionalToolEnabled(..., "ops")` block; nodes stop exposing the two tools.
 - **fork notes**
   - tests and docs: `README.md`, `README_CN.md`
 - **dependencies** — the chainreactors modules resolve to the c1ayooo forks; the audit module follows patch 24

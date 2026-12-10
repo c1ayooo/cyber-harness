@@ -106,6 +106,34 @@ func TestControlPlaneExemptionIsPlatformPlumbing(t *testing.T) {
 	}
 }
 
+func TestControlPlaneExemptionCoversTheProductAPIBase(t *testing.T) {
+	// 4zrcin's local host serves the Hub on one loopback port and the console
+	// API on another; session tools call the console base, so that endpoint is
+	// platform plumbing too. Failure mode: every /agent/... bookkeeping call
+	// was judged and captured (Authorization header included) because only the
+	// Hub endpoint matched.
+	t.Setenv("ZRCIN_CONTROL_PLANE_URL", "http://127.0.0.1:8090")
+	exempt := ControlPlaneExemption("http://127.0.0.1:18766")
+	for _, u := range []string{
+		"http://127.0.0.1:8090/agent/p-1/api/facts?intent=in_1&kind=playbook",
+		"http://127.0.0.1:8090/runs/r_1/events/tail",
+		"http://127.0.0.1:18766/aop/x",
+	} {
+		if !exempt(u) {
+			t.Fatalf("platform endpoint judged: %s", u)
+		}
+	}
+	for _, u := range []string{
+		"http://127.0.0.1:8091/agent/p-1/api/facts", // another loopback port
+		"http://localhost:8090/agent/p-1/api/facts", // another spelling
+		"http://127.0.0.1:8090.evil.test/x",
+	} {
+		if exempt(u) {
+			t.Fatalf("target endpoint exempt: %s", u)
+		}
+	}
+}
+
 func TestScopeRequestPassiveReadsFetchDest(t *testing.T) {
 	call := func(arguments string) *aop.ToolCall {
 		return &aop.ToolCall{Arguments: &aop.EncodedValue{Data: []byte(arguments)}}

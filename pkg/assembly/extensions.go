@@ -6,6 +6,8 @@ import (
 	"slices"
 
 	opsext "github.com/c1ayooo/4zops/extension"
+	githubtool "github.com/c1ayooo/4zops/github/tool"
+	opstool "github.com/c1ayooo/4zops/ops/tool"
 	webshellext "github.com/c1ayooo/4zwebshell/extension"
 	"github.com/chainreactors/cyber/agent"
 	"github.com/chainreactors/cyber/agent/prompt"
@@ -94,6 +96,15 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 	// endpoint, whose per-call lease an ops task never carries.
 	opsExtension := opsext.New(opsext.Config{})
 	extensions = append(extensions, opsExtension)
+	if optionalToolEnabled(config.OptionalTools, "github") {
+		extensions = append(extensions, githubtool.NewFromEnv())
+	}
+	// Connection registration is a model tool on the same participant surface
+	// webshell_register uses; the control plane seals the credential and owns
+	// the source, so a turn cannot read it back or choose its provenance.
+	if optionalToolEnabled(config.OptionalTools, "ops") {
+		extensions = append(extensions, opstool.NewFromEnv())
+	}
 	if session {
 		// The PTY bridge gains the SSH terminal and file transfer sources as
 		// options on its existing brick; both live in the 4zops adapter.
