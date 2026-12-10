@@ -290,6 +290,12 @@ func isTimeoutError(err error) bool {
 
 func (c *Command) buildClient(proxyURL, caPath string, req *Request) (*http.Client, error) {
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
+	// --tlsv1[.0-.3] lowers (or raises) the handshake floor; it is a minimum,
+	// so a server offering a newer version still handshakes. The zero value
+	// keeps the 1.2 default.
+	if req.TLSMinVersion != 0 {
+		tlsConfig.MinVersion = req.TLSMinVersion
+	}
 	switch {
 	case req.Insecure:
 		tlsConfig.InsecureSkipVerify = true
@@ -566,8 +572,7 @@ func outputWriter(req *Request, workDir string, stdout io.Writer) (io.Writer, fu
 	if req.Output == "" || req.Output == "-" {
 		return stdout, func() {}, nil
 	}
-	path := resolvePath(workDir, req.Output)
-	file, err := os.Create(path)
+	file, err := createFile(workDir, req.Output)
 	if err != nil {
 		return nil, nil, fmt.Errorf("curl: (23) Failed to create %q: %w", req.Output, err)
 	}
@@ -625,7 +630,7 @@ func openASCIITrace(path, workDir string, stdout, stderr io.Writer) (*asciiTrace
 	if path == "%" {
 		return &asciiTrace{w: stderr}, nil
 	}
-	file, err := os.Create(resolvePath(workDir, path))
+	file, err := createFile(workDir, path)
 	if err != nil {
 		return nil, fmt.Errorf("curl: (23) Failed to create trace-ascii %q: %w", path, err)
 	}
@@ -920,6 +925,11 @@ func headerValue(headers []*traffic.Header, name string) string {
 // resolvePath anchors a relative file path at the tool's working directory,
 // matching how the other scanners treat file arguments.
 func resolvePath(workDir, path string) string {
+	// The curl-shaped command accepts the POSIX null device even when hosted
+	// on Windows, just as the embedded shell's redirection handler does.
+	if path == "/dev/null" {
+		return os.DevNull
+	}
 	if path == "" || filepath.IsAbs(path) || workDir == "" {
 		return path
 	}

@@ -1,0 +1,96 @@
+syntax = "proto3";
+
+package cyber.z4rulesync;
+
+option go_package = "github.com/chainreactors/cyber/exts/4zrulesync;rulesync";
+
+// FileSlice is one byte range of an instance rule file. A small file is one
+// slice at offset 0; a file larger than a message is split, and the node
+// concatenates the slices in offset order before the digest check.
+message FileSlice {
+  // Slash path relative to the rules directory (for example
+  // "dicts/gen/paths.txt"). ".node/" is reserved for the node's own report
+  // and is never part of a snapshot.
+  string path = 1;
+  int64 offset = 2;
+  bytes data = 3;
+  // The complete file's size; every slice carries it so a truncated stream is
+  // caught before the digest check.
+  int64 total_size = 4;
+}
+
+// Query asks for the node's current library digest and brick state.
+message Query {}
+
+// Push carries one chunk of a full instance-library snapshot. Chunks of one
+// push share push_id and carry chunk [0, chunks); the last one completes the
+// transfer. The node writes nothing until every chunk arrived and the
+// assembled snapshot matches digest.
+message Push {
+  string push_id = 1;
+  int32 chunk = 2;
+  int32 chunks = 3;
+  // The digest of the complete snapshot; the node recomputes and refuses a
+  // mismatch. It is the same value on every chunk.
+  string digest = 4;
+  repeated FileSlice files = 5;
+  // replace mirrors the control plane's operator area into the node: files
+  // under the rules directory that are absent from the snapshot are removed
+  // (".node/" excepted, "gen/" handled by tombstones). The control plane
+  // always sends true today.
+  bool replace = 6;
+  // removed lists "gen/" paths the control plane deleted. The node deletes
+  // exactly these and keeps any other "gen/" file it holds (a rule generated
+  // remotely and not yet returned); those travel back in Reply.pending.
+  repeated string removed = 7;
+}
+
+message Request {
+  oneof message {
+    Query query = 1;
+    Push push = 2;
+  }
+}
+
+// PendingFile is reserved for the generated rules a remote node has not yet
+// returned to the control plane (ticket 16). This ticket never fills it: the
+// field exists so the reply shape does not change when 16 lands.
+message PendingFile {
+  string path = 1;
+  bytes data = 2;
+  // A file larger than one reply is split; offset and total_size let the
+  // control plane assemble the batches in order. A small file is offset 0
+  // with total_size == len(data).
+  int64 offset = 3;
+  int64 total_size = 4;
+}
+
+// Reply is the node's answer to a Query or the final chunk of a Push.
+message Reply {
+  // The node's identity (its node id, as the brick reports it).
+  string node = 1;
+  // The digest of the node's instance library as it is on disk, ".node/"
+  // excluded. It equals the pushed digest once the snapshot landed.
+  string digest = 2;
+  // The brick's state report, byte-for-byte the shape of state.json.
+  bytes state = 3;
+  // Reserved for ticket 16; empty here.
+  repeated PendingFile pending = 4;
+  // The node's refusal (a bad path, an oversize snapshot, a digest mismatch).
+  // Empty when the request was accepted.
+  string error = 5;
+  // chunk acknowledges the accepted chunk; complete marks the final reply of
+  // a push that carried a snapshot.
+  int32 chunk = 6;
+  bool complete = 7;
+  // more marks that the node still holds pending files after this batch; the
+  // control plane queries again until it clears.
+  bool more = 8;
+}
+
+message ProtocolMessage {
+  oneof message {
+    Request request = 1;
+    Reply reply = 2;
+  }
+}

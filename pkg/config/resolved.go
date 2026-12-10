@@ -49,6 +49,10 @@ func Get[T any](r *Resolved, key string) (T, error) {
 // Every declared section is validated, including sections omitted by the user.
 func (r *Sections) ResolveValues(file, cli Values, lookup func(string) (string, bool)) (*Resolved, error) {
 	r.Seal()
+	// The composition's DocumentMigration hook rewrites legacy sections first (migrateDocument).
+	if r.DocumentMigration != nil {
+		migrateDocument(r.DocumentMigration, file, cli)
+	}
 	result := &Resolved{cli: CloneValues(cli), values: Values{}, typed: map[string]any{}, sources: map[string]string{}}
 	for _, input := range []Values{file, cli} {
 		for key := range input {

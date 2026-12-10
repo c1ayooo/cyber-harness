@@ -52,6 +52,12 @@ type Runtime struct {
 	wg               sync.WaitGroup
 	operations       sync.WaitGroup
 	maxPending       int
+
+	// startedAt is the session's creation time, not the current wall clock:
+	// the system prompt is rebuilt at the start of every run, and a clock
+	// reading in it changed the system bytes on every wake and invalidated the
+	// provider's prefix cache. Current time belongs in the new user turn.
+	startedAt time.Time
 }
 
 type Config struct {
@@ -76,6 +82,10 @@ type Config struct {
 	PrimarySessionID      string
 	PromptResolver        prompt.Resolver
 	PromptTarget          prompt.Target
+	// Request decorators (seam G1, decorators.go), run in order by
+	// OpenAOPSession and RunAOPTurn; an error rejects the request. Empty keeps upstream behavior.
+	OpenSessionDecorators []OpenSessionDecorator
+	TurnDecorators        []RunTurnDecorator
 	// CommandName identifies the command-focused worker session (e.g. a
 	// single-command run); empty for a general conversational session.
 	CommandName string
@@ -270,10 +280,16 @@ func (rt *Runtime) resolveSystemPrompt(ctx context.Context, config *agent.Config
 		return "", nil
 	}
 	hostname, _ := os.Hostname()
+	now := rt.startedAt
+	if now.IsZero() {
+		// Test/legacy Runtime values have no creation time. One call still gets a
+		// real clock; production runtimes are initialized in New.
+		now = time.Now()
+	}
 	input := prompt.Context{Target: rt.promptTarget, Agent: prompt.AgentContext{
 		NodeName: rt.nodeName, CommandName: rt.commandName,
 		OS: runtime.GOOS, Arch: runtime.GOARCH, Hostname: hostname,
-		Now: time.Now(), Windows: runtime.GOOS == "windows",
+		Now: now, Windows: runtime.GOOS == "windows",
 		LoadedSkills: append([]prompt.LoadedSkill(nil), rt.loadedSkills...),
 	}}
 	if config != nil {

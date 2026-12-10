@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -12,8 +13,9 @@ import (
 )
 
 type OpenAIProvider struct {
-	config *ProviderConfig
-	client *http.Client
+	config             *ProviderConfig
+	client             *http.Client
+	auxiliarySessionID string
 }
 
 func NewOpenAIProvider(cfg *ProviderConfig) (*OpenAIProvider, error) {
@@ -21,7 +23,7 @@ func NewOpenAIProvider(cfg *ProviderConfig) (*OpenAIProvider, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &OpenAIProvider{config: cfg, client: client}, nil
+	return &OpenAIProvider{config: cfg, client: client, auxiliarySessionID: "cyber-aux-" + rand.Text()}, nil
 }
 
 func (p *OpenAIProvider) Name() string {
@@ -59,7 +61,7 @@ func (p *OpenAIProvider) ChatCompletion(ctx context.Context, req *ChatCompletion
 	captureFrame(ctx, RawFrame{Provider: p.Name(), Protocol: ProviderOpenAI, Direction: "request", Transport: "http", Payload: bodyBytes, MediaType: "application/json"})
 
 	data, err := (&apiRequest{client: p.client, timeout: req.timeout(p.config.Timeout)}).do(
-		ctx, "POST", p.completionEndpoint(), bodyBytes, p.setAuthHeaders,
+		ctx, "POST", p.completionEndpoint(), bodyBytes, p.requestHeaders(ctx, req),
 	)
 	if err != nil {
 		captureAPIErrorFrame(ctx, p.Name(), ProviderOpenAI, err)
@@ -85,7 +87,7 @@ func (p *OpenAIProvider) ChatCompletionStream(ctx context.Context, req *ChatComp
 	}
 
 	events, err := streamSSE(ctx, p.client, req.timeout(p.config.Timeout),
-		p.completionEndpoint(), bodyBytes, p.setAuthHeaders, p.Name(), ProviderOpenAI,
+		p.completionEndpoint(), bodyBytes, p.requestHeaders(ctx, req), p.Name(), ProviderOpenAI,
 		true,
 		func(_ string, data []byte) ([]ChatCompletionStreamEvent, error) {
 			return parseOpenAIStreamChunk(data)
@@ -98,12 +100,12 @@ func (p *OpenAIProvider) ChatCompletionStream(ctx context.Context, req *ChatComp
 }
 
 func (p *OpenAIProvider) completionEndpoint() string {
-	base := strings.TrimSuffix(p.config.BaseURL, "/")
+	base := strings.TrimSuffix(strings.TrimRight(p.config.BaseURL, "/"), "/chat/completions")
 	return base + "/chat/completions"
 }
 
 func (p *OpenAIProvider) modelsEndpoint() string {
-	base := strings.TrimSuffix(p.config.BaseURL, "/")
+	base := strings.TrimSuffix(strings.TrimRight(p.config.BaseURL, "/"), "/chat/completions")
 	return base + "/models"
 }
 
@@ -112,7 +114,7 @@ func (p *OpenAIProvider) modelsEndpoint() string {
 // so the settings UI can offer a picklist instead of a free-text field.
 func (p *OpenAIProvider) ListModels(ctx context.Context) ([]string, error) {
 	data, err := (&apiRequest{client: p.client, timeout: timeoutFromConfig(p.config.Timeout)}).do(
-		ctx, "GET", p.modelsEndpoint(), nil, p.setAuthHeaders,
+		ctx, "GET", p.modelsEndpoint(), nil, p.requestHeaders(ctx, nil),
 	)
 	if err != nil {
 		return nil, err
@@ -132,12 +134,6 @@ func (p *OpenAIProvider) ListModels(ctx context.Context) ([]string, error) {
 		}
 	}
 	return ids, nil
-}
-
-func (p *OpenAIProvider) setAuthHeaders(req *http.Request) {
-	if p.config.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+p.config.APIKey)
-	}
 }
 
 // --- OpenAI wire format ---
@@ -401,6 +397,7 @@ func openAIMessageToAOP(msg *openAIResponseMessage) *aop.Message {
 func parseOpenAIResponse(data []byte) (*ChatCompletionResponse, error) {
 	var raw struct {
 		ID      string `json:"id"`
+		Model   string `json:"model"`
 		Choices []struct {
 			Message      openAIResponseMessage `json:"message"`
 			FinishReason string                `json:"finish_reason"`
@@ -414,7 +411,7 @@ func parseOpenAIResponse(data []byte) (*ChatCompletionResponse, error) {
 	if raw.Error != nil {
 		return nil, raw.Error
 	}
-	result := &ChatCompletionResponse{ID: raw.ID, Usage: raw.Usage.toProto()}
+	result := &ChatCompletionResponse{ID: raw.ID, Model: raw.Model, Usage: raw.Usage.toProto()}
 	for _, choice := range raw.Choices {
 		msg := choice.Message
 		result.Choices = append(result.Choices, Choice{

@@ -245,7 +245,9 @@ func (e *Extension) fileAccess(ctx context.Context, event toolhooks.FileEvent) (
 
 func (e *Extension) flowCompleted(ctx context.Context, event toolhooks.FlowEvent) (struct{}, error) {
 	// Hub gives this boundary an owned, hydrated copy after FlowStore commit.
-	e.emit(ctx, event.Flow, event.Operation)
+	// A judged request additionally carries its scope-rule verdict sidecar
+	// (registered fork hook; patches 21/30/33).
+	e.emitWithSidecars(ctx, event.Flow, event.Operation, verdictSidecar(event.Flow.GetId()))
 	return struct{}{}, nil
 }
 

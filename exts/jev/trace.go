@@ -106,13 +106,14 @@ func reflexDefinition(id string, r Reflex) *ReflexDefinition {
 }
 func (e *Extension) libraryView() *GetLibraryResponse {
 	lib := e.snapshot()
+	mode, learning := e.knobsNow()
 	status := "ready"
-	if e.config.Mode == "off" {
+	if mode == "off" {
 		status = "off"
 	} else if e.client == nil {
 		status = "unavailable"
 	}
-	out := &GetLibraryResponse{Mode: e.config.Mode, Status: status, Revision: digest(lib), Learning: e.config.Learning}
+	out := &GetLibraryResponse{Mode: mode, Status: status, Revision: digest(lib), Learning: learning}
 	ids := make([]string, 0, len(lib.Claims))
 	for id := range lib.Claims {
 		ids = append(ids, id)

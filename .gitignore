@@ -45,6 +45,10 @@ community.yaml
 /.buildcheck/
 /cmd/cyber-scan/assets/
 /cmd/cyber-scan/bundle_generated_*.go
+# The scan assembly moved to pkg/assembly (4zrcin 4zdesign/19 P6); the generated
+# bundle assets and platform embed declarations follow it.
+/pkg/assembly/assets/
+/pkg/assembly/bundle_generated_*.go
 /cmd/audit/internal/toolchain/assets/
 /cmd/audit/internal/toolchain/bundle_generated_*.go
 # operator scan outputs dumped at repo root (screenshots, IP lists, app dumps, findings/reports)

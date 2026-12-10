@@ -22,11 +22,14 @@ else
 WINDOWS :=
 endif
 
+# The output suffix follows the Go target, not the host: a cross build for
+# windows/amd64 writes .exe even when make itself runs on Linux. The NPM
+# selection below stays host-based.
+TARGET_OS := $(shell $(GO) env GOOS)
+EXE := $(if $(filter windows,$(TARGET_OS)),.exe,)
 ifeq ($(WINDOWS),1)
-EXE := .exe
 NPM ?= npm.cmd
 else
-EXE :=
 NPM ?= npm
 endif
 
@@ -69,7 +72,7 @@ endif
 
 # Tool payloads are independent of scanner template embedding.
 ARSENAL_EMBED ?= 0
-ARSENAL_CONFIG ?= cmd/cyber-scan/bundle.yaml
+ARSENAL_CONFIG ?= pkg/assembly/bundle.yaml
 AUDIT_ARSENAL_CONFIG ?= cmd/audit/bundle.yaml
 ARSENAL_GOOS := $(shell $(GO) env GOOS)
 ARSENAL_GOARCH := $(shell $(GO) env GOARCH)
@@ -110,7 +113,7 @@ endif
 RECORD_PREFIX := $(if $(CYBER_RECORD_PREFIX),$(CYBER_RECORD_PREFIX),$(PROJECT_ROOT)/.cache/native/record/$(RECORD_PLATFORM)_$(RECORD_ARCH))
 RECORD_BUILD_ENV := CGO_LDFLAGS="-L$(RECORD_PREFIX)/lib $(RECORD_EXTRA_LDFLAGS)"
 
-.PHONY: help prepare frontend proto-gen standard agent full record record-native web-build web-run web all clean harness harness-llm check-architecture embed-resources ldflags
+.PHONY: help prepare frontend proto-gen standard agent full record record-native web-build web-run web all clean harness harness-llm check-architecture check-fork embed-resources resources ldflags engine scan
 
 help:
 	@echo "cyber-scan build targets:"
@@ -122,6 +125,7 @@ help:
 	@echo "  make web              Build cyber-harness and start the Web UI"
 	@echo "  make frontend         Build only web/frontend into web/static"
 	@echo "  make embed-arsenal    Download tools and generate target-specific embedding"
+	@echo "  make resources        Regenerate embedded rules from TEMPLATES_DIR and fail on a diff vs the committed outputs"
 	@echo "  make record-native    Install the recorder SDK"
 	@echo "  make proto-gen        Regenerate all AOP and Cyber protobuf bindings"
 	@echo "  make harness          Run user scenarios against the real application process"
@@ -129,11 +133,15 @@ help:
 	@echo "  make check-architecture  Run static repository and dependency guards"
 	@echo "  make ldflags          Print the -ldflags the build targets use"
 	@echo "  make all              Build cyber-scan, agent and cyber-harness"
+	@echo "  make engine           Build cyber-harness for the 4zrcin shell (forwarded harness target)"
+	@echo "  make scan             Build cyber-scan for the 4zrcin shell (forwarded harness target)"
 	@echo ""
 	@echo "Variables:"
 	@echo "  EMBED=1               Generate and embed resources instead of loading them"
 	@echo "  ARSENAL_EMBED=1       Embed tools selected by ARSENAL_CONFIG"
 	@echo "  BIN_DIR=path          Binary output directory (default: $(BIN_DIR))"
+	@echo "  TEMPLATES_DIR=path    Rules checkout for make resources (default: the tools/templates submodule)"
+	@echo "  TAGS=tags             Tag string the 4zrcin shell forwards (see 4zdesign/19 §7)"
 	@echo "  WEB_ADDR=host:port    Web listen address (default: $(WEB_ADDR))"
 	@echo "  WEB_TOKEN=token       Optional fixed Web access token"
 
@@ -154,6 +162,12 @@ harness-llm-subagent:
 check-architecture:
 	$(GO) test -count=1 ./core/extension ./core/registry ./exts
 
+# Red line 1's machine check (4zdesign/19 §1): upstream-file changes must be
+# registered in FORK.md and stay within the hook budget. Report mode until
+# the E3/E4 overages close; make check-fork STRICT=1 enforces.
+check-fork:
+	./scripts/check-fork.sh $(if $(STRICT),--strict,)
+
 prepare:
 	mkdir -p "$(BIN_DIR)"
 
@@ -162,9 +176,27 @@ prepare:
 embed-resources:
 	$(GO) generate ./tools/resources ./tools/proton/resources
 
+# `resources` is the regeneration gate the `embed-resources` prerequisite
+# lacks: it reruns the two go:generate directives against a rules-repo
+# checkout (TEMPLATES_DIR, the pinned tools/templates submodule by default)
+# and then fails if the outputs differ from the committed ones. embed-resources
+# only generates; resources generates and compares. Both recipes run from
+# their own package directory, so the caller-supplied checkout is passed
+# absolute — the directives' relative -t defaults would not resolve otherwise.
+TEMPLATES_DIR ?= tools/templates
+
+resources:
+	@if [ ! -d "$(TEMPLATES_DIR)/fingers" ]; then \
+		echo "规则仓检出缺失，先运行 git submodule update --init tools/templates，或用 TEMPLATES_DIR= 指向一个检出"; \
+		exit 1; \
+	fi
+	cd tools/resources && $(GO) run ./templates_gen.go -t $(abspath $(TEMPLATES_DIR)) -o template.go
+	cd tools/proton/resources && $(GO) run ../../resources/templates_gen.go -t $(abspath $(TEMPLATES_DIR)) -o template.go -need found_keys,found_spray,found_filter_ext,found_filter_dir
+	git diff --exit-code -- tools/resources tools/proton/resources || { echo "规则仓与已提交的产物不一致：确认是有意的改动后提交产物，否则检查 TEMPLATES_DIR"; exit 1; }
+
 .PHONY: embed-arsenal arsenal-spec
 embed-arsenal arsenal-spec:
-	GOOS=$(shell $(GO) env GOHOSTOS) GOARCH=$(shell $(GO) env GOHOSTARCH) $(GO) run github.com/chainreactors/crtm/cmd/crtm-bundle -config "$(ARSENAL_CONFIG)" -target "$(ARSENAL_GOOS)/$(ARSENAL_GOARCH)" -output cmd/cyber-scan -package main $(if $(filter arsenal-spec,$@),-metadata-only)
+	GOOS=$(shell $(GO) env GOHOSTOS) GOARCH=$(shell $(GO) env GOHOSTARCH) $(GO) run github.com/chainreactors/crtm/cmd/crtm-bundle -config "$(ARSENAL_CONFIG)" -target "$(ARSENAL_GOOS)/$(ARSENAL_GOARCH)" -output pkg/assembly -package assembly $(if $(filter arsenal-spec,$@),-metadata-only)
 
 .PHONY: audit embed-audit audit-arsenal-spec
 embed-audit audit-arsenal-spec:
@@ -224,6 +256,21 @@ web: full
 	"$(FULL_BIN)" --addr "$(WEB_ADDR)" $(if $(strip $(WEB_TOKEN)),--token "$(WEB_TOKEN)",)
 
 all: standard agent full
+
+# The 4zrcin shell forwards its `harness`/`scan` targets here
+# (4zdesign/19 §7 build convergence): the recipes are the shell Makefile's old
+# ones copied verbatim — same tag strings, same output file names — with the
+# output directory (BIN_DIR) and tag string (TAGS) handed in by the caller.
+TARGET_OS := $(shell $(GO) env GOOS)
+TAGS ?= forceposix emptytemplates noembed osusergo full sqlite $(if $(filter windows,$(TARGET_OS)),,netgo)
+
+engine:
+	$(GO) build -tags "$(TAGS)" -o "$(BIN_DIR)/cyber-harness$(EXE)" ./cmd/cyber-harness
+	@echo "Built harness edition: $(BIN_DIR)/cyber-harness$(EXE)"
+
+scan: $(EMBED_PREREQ) prepare
+	$(GO) build -tags "$(filter-out full,$(TAGS))$(if $(filter 1,$(ARSENAL_EMBED)), arsenal_embed,)" -o "$(BIN_DIR)/cyber-scan$(EXE)" ./cmd/cyber-scan
+	@echo "Built scan edition: $(BIN_DIR)/cyber-scan$(EXE)"
 
 clean:
 	rm -f "$(STANDARD_BIN)" "$(FULL_BIN)" "$(RECORD_BIN)" "$(AGENT_BIN)"

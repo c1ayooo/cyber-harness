@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"github.com/chainreactors/cyber/core/telemetry"
-	types "github.com/chainreactors/cyber/core/types"
 	"strings"
 	"sync"
 	"time"
@@ -125,7 +124,8 @@ func (s *State) Reload(ctx context.Context, config ProviderConfig, logger teleme
 	s.owned = append(s.owned, p)
 	s.mu.Unlock()
 	revision := s.install(p, *resolved, Health{State: HealthConfigured, CheckedAt: time.Now()})
-	health := Probe(ctx, *resolved, logger)
+	// Activation gets the full request budget, not the 5s liveness window: see probe.
+	health := probe(ctx, *resolved, logger, llmProbeTimeout)
 	s.mu.Lock()
 	if s.revision == revision {
 		s.health = health
@@ -152,12 +152,19 @@ func (s *State) Update(ctx context.Context, config ProviderConfig, logger teleme
 	}
 	s.mu.RLock()
 	revision := s.revision
+	// Replacing a live provider is degradation-safe (a failed probe keeps the
+	// previous client); activating the first one has no fallback. See probe.
+	activating := s.provider == nil
 	s.mu.RUnlock()
 	p, resolved, err := initProvider(config, logger)
 	if err != nil {
 		return err
 	}
-	health := Probe(ctx, *resolved, logger)
+	timeout := startupLLMProbeTimeout
+	if activating {
+		timeout = llmProbeTimeout
+	}
+	health := probe(ctx, *resolved, logger, timeout)
 	if err := ctx.Err(); err != nil {
 		closeIdleConnections(p)
 		return err
@@ -267,40 +274,14 @@ func initProvider(provCfg ProviderConfig, logger telemetry.Logger) (Provider, *P
 	return llmProvider, resolved, nil
 }
 
+// startupLLMProbeTimeout bounds Update's fast replacement probe; activation uses
+// the full request budget. The why lives with probe in probe_budget.go.
 const startupLLMProbeTimeout = 5 * time.Second
 
+// Probe runs one connectivity test with the short liveness budget. It is the
+// check a live configuration change must pass before it replaces the client.
 func Probe(ctx context.Context, provCfg ProviderConfig, logger telemetry.Logger) Health {
-	if logger == nil {
-		logger = telemetry.NopLogger()
-	}
-	health := Health{State: HealthConfigured, CheckedAt: time.Now()}
-	probeCtx, cancel := context.WithTimeout(ctx, startupLLMProbeTimeout)
-	defer cancel()
-
-	result, err := TestLLM(probeCtx, &types.LLMProbeRequest{
-		Provider: provCfg.Provider,
-		BaseUrl:  provCfg.BaseURL,
-		ApiKey:   provCfg.APIKey,
-		Model:    provCfg.Model,
-		Proxy:    provCfg.Proxy,
-	}, "")
-	if err != nil {
-		health.State = HealthFailed
-		health.Error = err.Error()
-		logger.Warnf("%s", telemetry.StartupLine("fail", "llm", fmt.Sprintf("%s · %s", llmConfigLabel(provCfg.Provider, provCfg.Model), err.Error())))
-		return health
-	}
-	health.LatencyMs = result.LatencyMs
-	if !result.Ok {
-		health.State = HealthFailed
-		health.Error = result.Error
-		logger.Warnf("%s", telemetry.StartupLine("fail", "llm", fmt.Sprintf("%s · %dms · %s", llmConfigLabel(result.Provider, result.Model), result.LatencyMs, result.Error)))
-		return health
-	}
-
-	health.State = HealthReady
-	logger.Infof("%s", telemetry.StartupOK("llm", fmt.Sprintf("%s · %dms", llmConfigLabel(result.Provider, result.Model), result.LatencyMs)))
-	return health
+	return probe(ctx, provCfg, logger, startupLLMProbeTimeout)
 }
 
 func llmConfigLabel(providerName, model string) string {

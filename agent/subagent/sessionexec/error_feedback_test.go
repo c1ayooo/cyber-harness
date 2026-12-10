@@ -74,7 +74,7 @@ func TestBackgroundCompletionReportsErrorWithoutResult(t *testing.T) {
 		t.Run(string(mode), func(t *testing.T) {
 			ib := inbox.NewBuffered(8)
 			defer ib.Close()
-			tool := &Tool{runs: make(map[string]*subagent.Run)}
+			tool := &Tool{runs: make(map[string]*subagent.Run), started: make(map[string]time.Time)}
 			task := &subagent.Run{Mode: mode, Detail: &types.DelegationDetail{AgentName: "worker", Task: "task"}}
 			closed := tool.track("child", task, agent.Config{Inbox: ib})
 			closed(session.Outcome{Started: true, Err: errors.New("child failed before producing output")})

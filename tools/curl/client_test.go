@@ -3,6 +3,7 @@ package curl
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +47,7 @@ func TestGetWritesBody(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	out, _, err := run(t, []string{srv.URL}, "", "")
+	out, _, err := run(t, []string{"-k", srv.URL}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +107,7 @@ func TestDefaultBrowserHeaders(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, _, err := run(t, []string{srv.URL}, "", ""); err != nil {
+	if _, _, err := run(t, []string{"-k", srv.URL}, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if ua := got.Get("User-Agent"); !strings.Contains(ua, "Chrome/") {
@@ -233,6 +235,72 @@ func TestFollowRedirect(t *testing.T) {
 	}
 }
 
+// --tlsv1[.0-.3] sets the handshake floor. A server capped at TLS 1.2 proves
+// the floor is applied: the default client still connects, --tlsv1.3 must fail.
+// (Lowering below 1.2 is covered by the transport wiring test, because Go no
+// longer serves TLS 1.0/1.1.)
+func TestTLSVersionFlagRaisesHandshakeFloor(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("capped"))
+	}))
+	srv.TLS = &tls.Config{MaxVersion: tls.VersionTLS12}
+	srv.StartTLS()
+	defer srv.Close()
+
+	if out, _, err := run(t, []string{"-k", srv.URL}, "", ""); err != nil || out != "capped" {
+		t.Fatalf("default floor output=%q err=%v", out, err)
+	}
+	if _, _, err := run(t, []string{"-k", "--tlsv1.3", srv.URL}, "", ""); err == nil {
+		t.Fatalf("--tlsv1.3 accepted a TLS 1.2-only server")
+	}
+}
+
+func TestTLSVersionFlagWiresTransport(t *testing.T) {
+	cases := map[string]uint16{
+		"":          tls.VersionTLS12, // client default
+		"--tlsv1.1": tls.VersionTLS11,
+		"--tlsv1.2": tls.VersionTLS12,
+		"--tlsv1.3": tls.VersionTLS13,
+	}
+	for flag, want := range cases {
+		args := []string{"https://example.test/"}
+		if flag != "" {
+			args = append([]string{flag}, args...)
+		}
+		req, err := Parse(args)
+		if err != nil {
+			t.Fatalf("%s parse: %v", flag, err)
+		}
+		client, err := New().buildClient("", "", req)
+		if err != nil {
+			t.Fatalf("%s client: %v", flag, err)
+		}
+		transport, ok := client.Transport.(*http.Transport)
+		if !ok || transport.TLSClientConfig == nil {
+			t.Fatalf("%s: no TLS transport", flag)
+		}
+		if got := transport.TLSClientConfig.MinVersion; got != want {
+			t.Errorf("%s MinVersion = %#x, want %#x", flag, got, want)
+		}
+	}
+}
+
+func TestTLSVersionFlagsParse(t *testing.T) {
+	cases := map[string]uint16{
+		"--tlsv1":   tls.VersionTLS10,
+		"--tlsv1.0": tls.VersionTLS10,
+		"--tlsv1.1": tls.VersionTLS11,
+		"--tlsv1.2": tls.VersionTLS12,
+		"--tlsv1.3": tls.VersionTLS13,
+	}
+	for flag, want := range cases {
+		req, err := Parse([]string{flag, "https://example.test/"})
+		if err != nil || req.TLSMinVersion != want {
+			t.Errorf("%s = %#x, err=%v; want %#x", flag, req.TLSMinVersion, err, want)
+		}
+	}
+}
+
 func TestOutputToFile(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("saved")) }))
 	defer srv.Close()
@@ -245,6 +313,105 @@ func TestOutputToFile(t *testing.T) {
 	if err != nil || string(data) != "saved" {
 		t.Fatalf("file content = %q err %v", data, err)
 	}
+}
+
+// Writing an output file must create a missing parent directory instead of
+// failing the whole command (observed on 2026-11-20: curl -o /tmp/f.json ->
+// curl: (23)). A relative path lands under the working directory and an
+// absolute one is written where it says, on every platform. Only on Windows
+// is a POSIX path such as /tmp/f.json rooted but not absolute, so only there
+// does it land under the working directory: that is the third case. Off
+// Windows the same argument names the machine's real /tmp, which a test must
+// not write.
+func TestOutputToMissingScratchDirectory(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("scratch")) }))
+	defer srv.Close()
+
+	t.Run("relative", func(t *testing.T) {
+		dir := t.TempDir()
+		if _, err := os.Stat(filepath.Join(dir, "tmp")); !os.IsNotExist(err) {
+			t.Fatalf("fixture precondition: scratch dir already exists")
+		}
+		if _, _, err := run(t, []string{"-o", "tmp/f.json", srv.URL}, "", dir); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "tmp", "f.json"))
+		if err != nil || string(data) != "scratch" {
+			t.Fatalf("scratch content = %q err %v", data, err)
+		}
+	})
+
+	t.Run("absolute", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "scratch", "nested", "f.json")
+		if _, _, err := run(t, []string{"-o", path, srv.URL}, "", dir); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != "scratch" {
+			t.Fatalf("absolute content = %q err %v", data, err)
+		}
+	})
+
+	t.Run("posix-rooted", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			t.Skip("/tmp/f.json is absolute off Windows and is written where it says")
+		}
+		dir := t.TempDir()
+		if _, err := os.Stat(filepath.Join(dir, "tmp")); !os.IsNotExist(err) {
+			t.Fatalf("fixture precondition: scratch dir already exists")
+		}
+		if _, _, err := run(t, []string{"-o", "/tmp/f.json", srv.URL}, "", dir); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "tmp", "f.json"))
+		if err != nil || string(data) != "scratch" {
+			t.Fatalf("scratch content = %q err %v", data, err)
+		}
+	})
+}
+
+// The cookie jar takes the same three paths as the output file; see
+// TestOutputToMissingScratchDirectory for why.
+func TestCookieJarToMissingScratchDirectory(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "srv", Value: "1"})
+	}))
+	defer srv.Close()
+
+	t.Run("relative", func(t *testing.T) {
+		dir := t.TempDir()
+		if _, _, err := run(t, []string{"-c", "tmp/jar.txt", srv.URL}, "", dir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "tmp", "jar.txt")); err != nil {
+			t.Fatalf("cookie jar not written: %v", err)
+		}
+	})
+
+	t.Run("absolute", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "scratch", "nested", "jar.txt")
+		if _, _, err := run(t, []string{"-c", path, srv.URL}, "", dir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("cookie jar not written: %v", err)
+		}
+	})
+
+	t.Run("posix-rooted", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			t.Skip("/tmp/jar.txt is absolute off Windows and is written where it says")
+		}
+		dir := t.TempDir()
+		if _, _, err := run(t, []string{"-c", "/tmp/jar.txt", srv.URL}, "", dir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "tmp", "jar.txt")); err != nil {
+			t.Fatalf("cookie jar not written: %v", err)
+		}
+	})
 }
 
 func TestCookieRoundTrip(t *testing.T) {

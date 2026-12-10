@@ -157,6 +157,15 @@ func RunWebSocketWithCapabilities(ctx context.Context, newProfile func(profile.R
 						return reloadStatus(current)
 					}
 				}
+				if mode, learning, onlySwitch := cfg.JEVSwitchChange(currentConfig, nextConfig); configured && onlySwitch {
+					if target, ok := current.(interface{ SetJEVSwitch(string, string) error }); ok {
+						if err := target.SetJEVSwitch(mode, learning); err != nil {
+							return &types.ReloadResult{Error: err.Error()}, nil
+						}
+						currentOption, currentConfig = nextOption, nextConfig
+						return reloadStatus(current)
+					}
+				}
 				// Rebuilding a profile for a model/API update cancels live runs and
 				// drops their in-memory transcript. Delegate to the provider owner;
 				// active turns keep their provider snapshot and later turns use the

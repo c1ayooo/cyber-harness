@@ -3,6 +3,7 @@ package aop_test
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -25,6 +26,13 @@ type interopFixture struct {
 func TestInteropFixtureMatchesProtoBinaryAndProtoJSON(t *testing.T) {
 	path := filepath.Join("..", "web", "frontend", "cyber-ui", "packages", "aop", "fixtures", "interop.json")
 	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		// The fixture is the frontend package's own output, and that package
+		// is not part of this repository: without its checkout beside the
+		// module there is nothing to interoperate against, which is a skip
+		// with its reason, not a module that fails on a clean clone.
+		t.Skipf("interop fixture %s is absent: it ships with the web/frontend/cyber-ui checkout", path)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

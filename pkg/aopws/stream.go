@@ -39,6 +39,12 @@ type Stream struct {
 	writeMu   sync.Mutex
 	closeOnce sync.Once
 	done      chan struct{}
+
+	// stateMu guards the close plan (first local failure wins; see close.go).
+	stateMu   sync.Mutex
+	failure   CloseReason
+	failed    bool
+	peerClose bool
 }
 
 func New(ctx context.Context, conn *websocket.Conn, options Options) (*Stream, error) {
@@ -78,6 +84,7 @@ func New(ctx context.Context, conn *websocket.Conn, options Options) (*Stream, e
 func (s *Stream) Recv() (*aop.Envelope, error) {
 	_, data, err := s.conn.ReadMessage()
 	if err != nil {
+		s.noteReadError(err)
 		return nil, err
 	}
 	if s.pongTimeout > 0 {
@@ -124,23 +131,23 @@ func (s *Stream) Send(envelope *aop.Envelope) error {
 	default:
 	}
 	if err := s.renewWriteDeadline(); err != nil {
-		return err
+		return s.wrote(err)
 	}
 	writer, err := s.conn.NextWriter(frame)
 	if err != nil {
-		return err
+		return s.wrote(err)
 	}
 	for len(data) > 0 {
 		fragment := data[:min(len(data), writeFragmentBytes)]
 		if _, err := writer.Write(fragment); err != nil {
-			return err
+			return s.wrote(err)
 		}
 		data = data[len(fragment):]
 		if err := s.renewWriteDeadline(); err != nil {
-			return err
+			return s.wrote(err)
 		}
 	}
-	return writer.Close()
+	return s.wrote(writer.Close())
 }
 
 const writeFragmentBytes = 32 << 10
@@ -159,6 +166,10 @@ func (s *Stream) Close() error {
 	var err error
 	s.closeOnce.Do(func() {
 		close(s.done)
+		// Tell the peer why this side is going away; best effort (see close.go).
+		if reason, send := s.closePlan(); send {
+			_ = s.conn.WriteControl(websocket.CloseMessage, reason.frame(), time.Now().Add(closeFrameTimeout))
+		}
 		err = s.conn.Close()
 	})
 	return err
@@ -201,7 +212,7 @@ func (s *Stream) ping() error {
 	if s.writeTimeout > 0 {
 		deadline = time.Now().Add(s.writeTimeout)
 	}
-	return s.conn.WriteControl(websocket.PingMessage, nil, deadline)
+	return s.wrote(s.conn.WriteControl(websocket.PingMessage, nil, deadline))
 }
 
 var _ aop.EnvelopeStream = (*Stream)(nil)

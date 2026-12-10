@@ -143,8 +143,7 @@ type protonFlags struct {
 
 func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any, err error) {
 	defer telemetry.RecoverAsError("proton", &err)
-	args := execution.Args
-	args = toolargs.ResolveRelativePaths(args, protonFileFlags, c.WorkDir)
+	args := c.ResolvePaths(ctx, execution, protonFileFlags)
 	var flags protonFlags
 	parser := goflags.NewParser(&flags, goflags.Default&^goflags.PrintErrors)
 	remaining, err := parser.ParseArgs(toolargs.NormalizeFlags(args, protonKnownFlags, map[string]string{
@@ -194,6 +193,12 @@ func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any
 		cfg.WithRules(rule)
 	}
 
+	// found_filter_ext/found_filter_dir plus the instance filter layer, before
+	// the scanner/walk reads the file package's filters (4zrcin 37 #11a).
+	if err := sdkproton.ApplyFileFilters(c.resourceProvider); err != nil {
+		return nil, err
+	}
+
 	engine, engineErr := sdkproton.NewEngine(cfg)
 	if engineErr != nil {
 		return nil, fmt.Errorf("proton: %w", engineErr)
@@ -228,6 +233,8 @@ func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any
 		if stdinErr = stdinFile.Close(); stdinErr != nil {
 			return nil, fmt.Errorf("proton: close stdin file: %w", stdinErr)
 		}
+		// A foreground shell supplies EOF even when no input was provided.
+		// That is missing input, not a successfully scanned empty target.
 		if stdinBytes > 0 {
 			inputs = append(inputs, stdinPath)
 		}

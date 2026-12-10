@@ -99,6 +99,8 @@ cyber-scan -F lab-scan.jsonl -o csv -f lab-scan.csv
 
 CSV 每行对应一条已记录的扫描原生产物，包含目标、扫描器、结果类型、优先级和验证状态，以及 `data.*` 列中的原生字段；数组和对象保留为 JSON 单元格。同一 `result_id` 的最终 Loot 标记合并到对应产物，未验证记录的验证状态留空。只有终端文本或旧式 `-j` 输出的文件不能替代 AOP 事件文件；请在扫描时用 `-o jsonl -f lab-scan.jsonl` 保存记录。Web 资产表也支持直接导出 CSV。
 
+扫描原生产物事件与捕获的 HTTP 交换事件可能额外携带 `type.googleapis.com/4zrcin.HoneypotVerdict` sidecar：本 fork 的蜜罐签名砖按目标的端口、banner、HTTP 标题与正文片段匹配内嵌签名库，sidecar 以最高置信度为评分，逐条列出命中的签名与其字段依据；不认识的读者忽略它，协议不变。输入的边界是当前实现的边界：扫描产物里的 banner 只有 HTTP Server 头与 gogo 保留的响应前缀（前 13 字节），长 banner 签名只可能从带完整 Server 头的 HTTP 交换命中；完整响应正文只在捕获的 HTTP 交换里，扫描产物不带；TLS 证书主题与颁发者两者都没有，依赖它们的签名不会命中。
+
 ## 与 Agent 配合
 
 已知要执行哪些探测时，直接扫描可以固定范围与参数。需要根据结果继续调查时，可以打开 Agent，让模型结合工具与知识推进；单扫描器的 `--ai` 入口见 [Agent 指南](agent.md#agent-与扫描)。

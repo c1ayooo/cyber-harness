@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/chainreactors/crtm v0.0.3-0.20260924103954-9432523918ae
 	github.com/chainreactors/cyber v0.0.0
-	github.com/chainreactors/cyber/aop v0.0.0-20260818112202-76d90a72b2c5
+	github.com/chainreactors/cyber/aop v0.0.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/jessevdk/go-flags v1.6.1
 	google.golang.org/protobuf v1.36.12
@@ -32,7 +32,7 @@ require (
 	github.com/chainreactors/neutron v0.1.1-0.20260714062907-716c6b167cb6 // indirect
 	github.com/chainreactors/proton v0.3.3-0.20260707162538-471f99ea6131 // indirect
 	github.com/chainreactors/proxyclient v1.1.1-0.20260728110701-74504679dc47 // indirect
-	github.com/chainreactors/sdk v0.3.4-0.20260708104745-dcad8620f5e9 // indirect
+	github.com/chainreactors/sdk v0.3.4-0.20261201014217-d0f55ab35de7 // indirect
 	github.com/chainreactors/tui/console v0.0.0-20260712082522-2ba36ad7841f // indirect
 	github.com/chainreactors/tui/readline v0.0.0-20261010062516-bb32632d1a4e // indirect
 	github.com/chainreactors/utils v0.0.0-20260711153742-f3d210a5fa9d // indirect
@@ -125,7 +125,7 @@ require (
 	golang.org/x/net v0.59.0 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sync v0.24.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/term v0.46.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
@@ -137,3 +137,17 @@ replace github.com/chainreactors/cyber => ../..
 replace github.com/chainreactors/cyber/aop => ../../aop
 
 replace github.com/wasilibs/go-re2 => github.com/chainreactors/native v1.11.1-native.1
+
+replace github.com/chainreactors/gogo/v2 => github.com/c1ayooo/gogo/v2 v2.15.1-0.20261201010853-1d3236903308
+
+replace github.com/chainreactors/spray => github.com/c1ayooo/spray v1.3.3-0.20261201010828-4643f0fa8078
+
+replace github.com/chainreactors/zombie => github.com/c1ayooo/zombie v1.3.1-0.20261201010839-f693ef667653
+
+replace github.com/chainreactors/sdk => github.com/c1ayooo/4zgears v0.3.4-0.20261201014217-d0f55ab35de7
+
+replace github.com/chainreactors/sdk/gogo => github.com/c1ayooo/4zgears/gogo v0.0.0-20261201014217-d0f55ab35de7
+
+replace github.com/chainreactors/sdk/spray => github.com/c1ayooo/4zgears/spray v0.0.0-20261201014217-d0f55ab35de7
+
+replace github.com/chainreactors/sdk/zombie => github.com/c1ayooo/4zgears/zombie v0.0.0-20261201014217-d0f55ab35de7

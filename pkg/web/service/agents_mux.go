@@ -14,6 +14,7 @@ import (
 	ptypb "github.com/chainreactors/cyber/aop/pty"
 	toolpb "github.com/chainreactors/cyber/aop/tool"
 	types "github.com/chainreactors/cyber/core/types"
+	subagentops "github.com/chainreactors/cyber/exts/4zsubagentops" // 4z fork: subagent ops replies finish their forward task.
 	"github.com/chainreactors/cyber/pkg/output"
 	managementapi "github.com/chainreactors/cyber/pkg/web/api"
 	protobuf "google.golang.org/protobuf/proto"
@@ -29,6 +30,19 @@ func namespaceMessage[T protobuf.Message](message protobuf.Message) (T, error) {
 }
 
 func (p *AgentPool) registerAgentNamespaces(mux *aop.NamespaceMux, agent *remoteAgent) error {
+	if err := mux.Register(&subagentops.ProtocolMessage{}, func(_ context.Context, envelope *aop.Envelope, message protobuf.Message, _ aop.SendFunc) error {
+		value, err := namespaceMessage[*subagentops.ProtocolMessage](message)
+		if err != nil {
+			return err
+		}
+		if value.GetInstances() == nil && value.GetKilled() == nil {
+			return fmt.Errorf("unsupported subagent ops reply")
+		}
+		agent.finishTask(envelope.ReplyTo, protobuf.CloneOf(value))
+		return nil
+	}); err != nil {
+		return err
+	}
 	if err := mux.Register(&jev.ProtocolMessage{}, func(_ context.Context, envelope *aop.Envelope, message protobuf.Message, _ aop.SendFunc) error {
 		value, err := namespaceMessage[*jev.ProtocolMessage](message)
 		if err != nil {
@@ -53,6 +67,12 @@ func (p *AgentPool) registerAgentNamespaces(mux *aop.NamespaceMux, agent *remote
 		agent.finishTask(envelope.ReplyTo, protobuf.CloneOf(value))
 		return nil
 	}); err != nil {
+		return err
+	}
+	if err := registerTrafficReplies(mux, agent); err != nil {
+		return err
+	}
+	if err := registerForkReplies(mux, agent); err != nil {
 		return err
 	}
 	if err := mux.Register(&aop.ProtocolMessage{}, func(_ context.Context, envelope *aop.Envelope, message protobuf.Message, _ aop.SendFunc) error {

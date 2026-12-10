@@ -1,0 +1,38 @@
+syntax = "proto3";
+
+package cyber.z4sidequestion;
+
+option go_package = "github.com/chainreactors/cyber/exts/4zsidequestion;sidequestion";
+
+// One earlier side-question exchange the caller replays for continuity.
+// The engine keeps no history of its own; the control plane owns it.
+message Exchange {
+  string question = 1;
+  string answer = 2;
+}
+
+// Ask poses one side question against a session's current context snapshot.
+// The session id routes the request to the owning node; the engine answers
+// from a read-only snapshot without tools and without touching the main turn.
+message AskRequest {
+  string session_id = 1;
+  string question = 2;
+  repeated Exchange history = 3;
+}
+
+message Answer {
+  string text = 1;
+  // Tool results the budget pass replaced with placeholders, oldest first.
+  int64 omitted_tool_results = 2;
+  // Vendor-reported usage of the one completion, for control-plane accounting.
+  uint64 input_tokens = 3;
+  uint64 output_tokens = 4;
+  uint64 total_tokens = 5;
+}
+
+message ProtocolMessage {
+  oneof message {
+    AskRequest ask = 1;
+    Answer answer = 2;
+  }
+}

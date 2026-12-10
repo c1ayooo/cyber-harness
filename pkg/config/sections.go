@@ -34,10 +34,14 @@ type Section struct {
 	Normalize   func(any) error
 }
 type Sections struct {
-	mu           sync.Mutex
-	declarations map[string]Section
-	connections  map[string]func(context.Context, *types.DistributeConfig, *types.DistributeConfig) []*types.ConnectionCheck
-	sealed       bool
+	// DocumentMigration rewrites legacy section spellings in memory on every
+	// read (file documents and explicit values). Composition-owned, so this
+	// layer stays product-agnostic.
+	DocumentMigration func(document map[string]any)
+	mu                sync.Mutex
+	declarations      map[string]Section
+	connections       map[string]func(context.Context, *types.DistributeConfig, *types.DistributeConfig) []*types.ConnectionCheck
+	sealed            bool
 }
 
 func NewSections() *Sections {
@@ -138,6 +142,12 @@ func mergeFields(dst, src map[string]any) {
 	}
 }
 func (r *Sections) Normalize(document map[string]any) (Values, error) {
+	// DocumentMigration (set at composition) rewrites legacy sections in
+	// memory before declaration filtering — the fence section's judge keys
+	// used to live in the guardrail section (4zdesign/19 已决 19).
+	if r.DocumentMigration != nil {
+		r.DocumentMigration(document)
+	}
 	if err := validateMapping(document, reflect.TypeFor[Option](), "", r); err != nil {
 		return nil, err
 	}

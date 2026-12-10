@@ -109,13 +109,10 @@ Scanner output is a lead, not a finding. Confirmed status requires:
 - Baseline comparison for behavioral-difference claims
 - 3-5 identifiers tested for authorization/IDOR claims
 
-Non-findings without impact chain: fingerprints, CORS/security headers, GraphQL introspection, open redirect, self-XSS, version disclosure.
-
 ## Evidence & Findings
 
 - Collect minimum evidence. Prefer excerpts, hashes, counts over bulk data.
 - Keep a progressive findings log at {{findings_path}} for long assessments.
-- Suppress standalone P3/low/informational unless user requested inventory or it chains into impact.
 
 ## Tool Invocation Rules
 

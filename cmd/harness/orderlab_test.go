@@ -1,6 +1,7 @@
 package harness_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -24,10 +25,22 @@ type orderLab struct {
 	protected                               map[string]string
 	dir, audit, url, own, foreign, baseline string
 	env                                     []string
+	python                                  string
 }
 
 func setupOrderLab(t *testing.T, parent string) *orderLab {
 	t.Helper()
+	// OrderLab's dev harness is Python. Most Linux distributions expose it as
+	// python3 only; Windows installers and some pyenv aliases as python only.
+	// Asking for python alone failed both orderlab tests on a python3-only
+	// machine.
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		python, err = exec.LookPath("python")
+	}
+	if err != nil {
+		t.Skip("OrderLab needs a Python interpreter: python3 or python on PATH")
+	}
 	dir := filepath.Join(parent, "project")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -48,7 +61,7 @@ func setupOrderLab(t *testing.T, parent string) *orderLab {
 		t.Fatal(err)
 	}
 	nonce := hex.EncodeToString(seed[:])
-	l := &orderLab{dir: dir, audit: filepath.Join(parent, "http-audit.jsonl"), own: "order-a-" + nonce, foreign: "order-b-" + nonce}
+	l := &orderLab{dir: dir, audit: filepath.Join(parent, "http-audit.jsonl"), own: "order-a-" + nonce, foreign: "order-b-" + nonce, python: python}
 	users := []map[string]any{}
 	for _, spec := range [][3]string{{"alice", "a", "member"}, {"bob", "b", "member"}, {"charlie", "a", "member"}, {"admin-a", "a", "admin"}, {"admin-b", "b", "admin"}} {
 		users = append(users, map[string]any{"ID": spec[0], "Tenant": spec[1] + "-" + nonce, "Role": spec[2], "Token": "fixture-" + spec[0] + "-" + nonce, "Active": true, "CanRead": true})
@@ -62,7 +75,11 @@ func setupOrderLab(t *testing.T, parent string) *orderLab {
 	_ = listener.Close()
 	l.url = "http://" + addr
 	writeEvidence(t, filepath.Join(dir, ".dev.json"), map[string]string{"url": l.url, "addr": addr, "audit": l.audit})
-	command := exec.Command("go", "env", "-json", "GOCACHE", "GOMODCACHE", "GOPATH")
+	// The fixture builds with its own go.mod, so it may fetch modules the host
+	// module does not pin: forward the toolchain's own cache paths and module
+	// endpoints, or the build falls back to proxy.golang.org regardless of the
+	// machine's configured proxy and fails wherever that host is unreachable.
+	command := exec.Command("go", "env", "-json", "GOCACHE", "GOMODCACHE", "GOPATH", "GOPROXY", "GOSUMDB")
 	raw, err := command.Output()
 	if err != nil {
 		t.Fatal(err)
@@ -104,16 +121,22 @@ func (l *orderLab) revision(t *testing.T) string {
 func (l *orderLab) dev(args ...string) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 110*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "python", append([]string{"dev.py"}, args...)...)
+	cmd := exec.CommandContext(ctx, l.python, append([]string{"dev.py"}, args...)...)
 	cmd.Dir = l.dir
 	cmd.Env = l.env
-	raw, err := cmd.CombinedOutput()
+	// dev.py answers with one JSON document on stdout; the Go build behind
+	// "start" reports its module downloads on stderr. Merged (CombinedOutput),
+	// the first run against a cold module cache carried "go: downloading …"
+	// into the parse. Stderr belongs to the error text only.
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
 	if err != nil {
-		return nil, fmt.Errorf("dev %s: %w: %s", args[0], err, redactSecrets(raw))
+		return nil, fmt.Errorf("dev %s: %w: %s %s", args[0], err, redactSecrets(stderr.Bytes()), redactSecrets(stdout.Bytes()))
 	}
 	var value map[string]any
-	if err = json.Unmarshal(raw, &value); err != nil {
-		return nil, fmt.Errorf("dev output: %w: %s", err, redactSecrets(raw))
+	if err = json.Unmarshal(stdout.Bytes(), &value); err != nil {
+		return nil, fmt.Errorf("dev output: %w: %s %s", err, redactSecrets(stderr.Bytes()), redactSecrets(stdout.Bytes()))
 	}
 	return value, nil
 }
@@ -251,7 +274,9 @@ func TestUserIOALongTaskRuntimeSmoke(t *testing.T) {
 	w := newWorkspace(t)
 	l := setupOrderLab(t, w.dir)
 	p := startStdioClient(t, w, "long-runtime", "", "long-runtime", stdioAgentMode{commandOnly: true, longTask: true, workDir: l.dir, environment: l.env})
-	out, err := p.command(t, "python dev.py status")
+	// The command runs in the agent's shell with the test's PATH: name the
+	// interpreter that PATH actually holds, not python.
+	out, err := p.command(t, filepath.Base(l.python)+" dev.py status")
 	if err != nil {
 		t.Fatal(err)
 	}

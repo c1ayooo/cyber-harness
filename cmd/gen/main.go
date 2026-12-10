@@ -38,6 +38,8 @@ func main() {
 
 	typeProtos := []string{
 		"decision/claim.proto",
+		"types/4zsubagentops.proto", // 4z fork: the subagent ops namespace.
+		"types/4zrulessync.proto",   // 4z fork: the node rule sync namespace.
 		"types/agent.proto",
 		"types/artifact.proto",
 		"types/chat.proto",

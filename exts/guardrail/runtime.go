@@ -231,6 +231,15 @@ func denied(reason string) toolhooks.Admission {
 	return toolhooks.Admission{Deny: fmt.Errorf("%w: %s", operation.ErrDenied, reason)}
 }
 
+// SubmitReview hands a call the caller already judged `review` to this
+// runtime's ordinary approval lifecycle (registered fork hook, 4zdesign/19 seam
+// G3: a second judge composes its own admission but must not rebuild the
+// pending queue, the RPC surface and the console bindings that already
+// exist here). Rollback: delete this method, the fence holds its own queue.
+func (r *Runtime) SubmitReview(ctx context.Context, ev toolhooks.CallEvent, d *Decision) toolhooks.Admission {
+	return r.review(ctx, ev, d)
+}
+
 func (r *Runtime) review(ctx context.Context, ev toolhooks.CallEvent, d *Decision) toolhooks.Admission {
 	id := ev.Operation.GetOperationId()
 	if id == "" || ev.Call == nil {

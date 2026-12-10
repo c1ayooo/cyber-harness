@@ -52,6 +52,19 @@ func TestUsageIsGeneratedFromNeutronFlags(t *testing.T) {
 	}
 }
 
+// The template-set default belongs to the tool: without -t only the built-in
+// set runs, and a -t load replaces that set instead of adding to it. A control
+// plane that had to restate the flag in its own prompt because the quick
+// reference was silent duplicated this contract and could drift from it.
+func TestQuickReferenceStatesTemplateSetDefault(t *testing.T) {
+	quick := New(nil, nil).QuickReference()
+	for _, want := range []string{"replace the built-in set", "built-in set only"} {
+		if !strings.Contains(quick, want) {
+			t.Fatalf("QuickReference missing template-set default %q: %s", want, quick)
+		}
+	}
+}
+
 func TestSelectNeutronTemplatesFiltersByCommonMetadata(t *testing.T) {
 	engine := newTestNeutronEngine(t,
 		testTemplate("critical-cve", "critical", "cve,rce", "nginx"),
@@ -161,7 +174,7 @@ http:
 	}
 
 	proxyURL := "http://" + listener.Addr().String()
-	loaded, err := loadNeutronTemplatePaths([]string{path}, proxyURL)
+	loaded, _, err := loadNeutronTemplatePaths([]string{path}, proxyURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,4 +269,77 @@ func TestNeutronResultFromExecutionCarriesExchange(t *testing.T) {
 	if decoded["request"] != op.Request || decoded["response"] != op.Response {
 		t.Fatalf("exchange missing from JSON output: %#v", decoded)
 	}
+}
+
+// A template file can parse and still be dropped at compile time (protocol the
+// engine does not implement). The coverage count is what turns that silent drop
+// into a number the caller can see and report.
+func TestLoadNeutronTemplatePathsReportsCompileTimeDrops(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("http.yaml", `id: fixture-http
+info:
+  name: fixture-http
+  severity: low
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/"
+    matchers:
+      - type: word
+        words:
+          - fixture
+`)
+	write("unsupported.yaml", `id: fixture-javascript
+info:
+  name: fixture-javascript
+  severity: low
+javascript:
+  - code: |
+      log("fixture")
+`)
+
+	loaded, coverage, err := loadNeutronTemplatePaths([]string{dir}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if coverage.Paths != 1 {
+		t.Fatalf("paths = %d, want 1", coverage.Paths)
+	}
+	if coverage.Parsed != 2 {
+		t.Fatalf("parsed = %d, want 2 (both files parse; one protocol is unsupported)", coverage.Parsed)
+	}
+	if coverage.Compiled != 1 || len(loaded) != 1 {
+		t.Fatalf("compiled = %d loaded = %d, want 1 (unsupported protocol dropped)", coverage.Compiled, len(loaded))
+	}
+	if loaded[0].Id != "fixture-http" {
+		t.Fatalf("loaded = %v, want fixture-http", loaded[0].Id)
+	}
+}
+
+// The drop count must reach the model through the tool result, not only the
+// host log; a clean run must print nothing.
+func TestEmitCoverageWritesOnlyWhenTemplatesAreDropped(t *testing.T) {
+	var dropped bytes.Buffer
+	emitCoverage(&coretool.Execution{Stderr: &dropped}, templateCoverage{Paths: 1, Parsed: 3, Compiled: 2})
+	line := dropped.String()
+	for _, want := range []string{"parsed=3", "compiled=2", "dropped=1", "unsupported protocol", "invalid template body"} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("coverage notice missing %q: %q", want, line)
+		}
+	}
+
+	var clean bytes.Buffer
+	emitCoverage(&coretool.Execution{Stderr: &clean}, templateCoverage{Paths: 1, Parsed: 2, Compiled: 2})
+	if clean.Len() != 0 {
+		t.Fatalf("clean coverage wrote a notice: %q", clean.String())
+	}
+
+	// A direct caller may leave stderr unset; that must not panic.
+	emitCoverage(&coretool.Execution{}, templateCoverage{Parsed: 2, Compiled: 1})
 }

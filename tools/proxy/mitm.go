@@ -23,16 +23,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// ---------------------------------------------------------------------------
-// MitmCommand — top-level "mitm" command
-// ---------------------------------------------------------------------------
-
-type MitmCommand struct {
-	store       *FlowStore
-	hub         *Hub
-	execCommand CommandExecutor
-}
-
 // NewMitmCommand wires the mitm verbs to the long-lived hub's shared FlowStore
 // so `mitm flows/analyze/flow` query traffic captured from every tool, not just
 // a per-invocation proxy.
@@ -191,6 +181,14 @@ func correlationTokenOf(f *mitmproxy.Flow) string {
 }
 
 func (a *captureAddon) Requestheaders(f *mitmproxy.Flow) {
+	// The exemption hook and the scope judge (seam G2, scope_judge.go) run
+	// before capture: a refused request still produces a capture record, and
+	// a held request blocks the forwarding goroutine here. The hook reads the
+	// request URL, so its policy compares endpoints (host:port).
+	if f != nil && f.Request != nil && f.Request.URL != nil && a.hub.exempted(f.Request.URL.String()) {
+		return
+	}
+	verdict, judged := a.judgeRequest(f)
 	if a.hub == nil || a.hub.stopping.Load() || !a.hub.recording.Load() || f == nil || f.Request == nil {
 		return
 	}
@@ -206,6 +204,9 @@ func (a *captureAddon) Requestheaders(f *mitmproxy.Flow) {
 		return
 	}
 	state := newCaptureState(a.hub, f)
+	if judged {
+		state.judged(verdict, f)
+	}
 	f.Stream = true // Capture observes native streams; no buffered-body branch.
 	a.pending.Store(f.Id.String(), state)
 }
@@ -276,6 +277,7 @@ type captureState struct {
 	bodies     [2]*bodyStream
 	files      [2]*bodyFile
 	captureErr error
+	verdict    *ScopeVerdict // the scope judge's answer, carried to the sidecar registry
 }
 
 func newCaptureState(hub *Hub, f *mitmproxy.Flow) *captureState {
@@ -410,7 +412,10 @@ func (s *captureState) completeCapture(err error, discard bool) {
 		flow.Error = err.Error()
 	}
 	flow.Complete = err == nil && flow.Response != nil && flow.Response.StatusCode != 0
-	s.hub.ingestFiles(flow, files)
+	s.mu.Lock()
+	verdict := s.verdict
+	s.mu.Unlock()
+	s.hub.ingestFiles(flow, files, verdict)
 }
 
 func appendPreview(dst, src []byte, max int) []byte {

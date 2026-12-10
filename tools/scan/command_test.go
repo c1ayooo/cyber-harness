@@ -29,11 +29,9 @@ import (
 	"github.com/chainreactors/neutron/operators"
 	neutronhttp "github.com/chainreactors/neutron/protocols/http"
 	"github.com/chainreactors/neutron/templates"
-	sdkgogo "github.com/chainreactors/sdk/gogo"
 	sdkneutron "github.com/chainreactors/sdk/neutron"
 	"github.com/chainreactors/sdk/pkg/association"
 	sdktypes "github.com/chainreactors/sdk/pkg/types"
-	"github.com/chainreactors/sdk/spray"
 	sdkzombie "github.com/chainreactors/sdk/zombie"
 	spraypkg "github.com/chainreactors/spray/pkg"
 	"github.com/chainreactors/utils/parsers"
@@ -58,8 +56,7 @@ func testSeeds(events ...event) []event {
 }
 
 func TestScanRunsWithOnlySprayStage(t *testing.T) {
-	sprayEng, _ := spray.NewEngine(nil)
-	cmd := New(&engine.Set{Spray: sprayEng})
+	cmd := New(&engine.Set{Spray: testEngines.Spray})
 	var stdout bytes.Buffer
 	_, err := cmd.Run(context.Background(), &coretool.Execution{Args: []string{"-i", "http://127.0.0.1:1", "--mode", "quick", "--timeout", "1"}, Stdout: &stdout, Stderr: &stdout})
 	if err != nil {
@@ -244,11 +241,9 @@ func TestSprayResultScopeRejectsExternalURLs(t *testing.T) {
 }
 
 func TestScanBuildCapabilitiesUsesCapacityDrivenWorkers(t *testing.T) {
-	gogoEng, _ := sdkgogo.NewEngine(nil)
-	sprayEng, _ := spray.NewEngine(nil)
 	cmd := New(&engine.Set{
-		Gogo:  gogoEng,
-		Spray: sprayEng,
+		Gogo:  testEngines.Gogo,
+		Spray: testEngines.Spray,
 	})
 	profile := profile{Capabilities: capabilitySet(
 		capGogoPortscan,
@@ -283,11 +278,9 @@ func TestScanBuildCapabilitiesUsesCapacityDrivenWorkers(t *testing.T) {
 }
 
 func TestScanBuildCapabilitiesAdaptsToHighThread(t *testing.T) {
-	gogoEng, _ := sdkgogo.NewEngine(nil)
-	sprayEng, _ := spray.NewEngine(nil)
 	cmd := New(&engine.Set{
-		Gogo:  gogoEng,
-		Spray: sprayEng,
+		Gogo:  testEngines.Gogo,
+		Spray: testEngines.Spray,
 	})
 	profile := profile{Capabilities: capabilitySet(capGogoPortscan, capSprayCheck)}
 
@@ -310,11 +303,9 @@ func TestScanBuildCapabilitiesAdaptsToHighThread(t *testing.T) {
 }
 
 func TestScanBuildCapabilitiesLowThreadCapsPerInvocation(t *testing.T) {
-	gogoEng, _ := sdkgogo.NewEngine(nil)
-	sprayEng, _ := spray.NewEngine(nil)
 	cmd := New(&engine.Set{
-		Gogo:  gogoEng,
-		Spray: sprayEng,
+		Gogo:  testEngines.Gogo,
+		Spray: testEngines.Spray,
 	})
 	profile := profile{Capabilities: capabilitySet(capGogoPortscan, capSprayCheck)}
 
@@ -1633,6 +1624,52 @@ func TestAcceptedArtifactAndFinalLootShareResultIdentity(t *testing.T) {
 	}
 }
 
+// The scan pipeline's spray stage reads the same pkg.Dicts an instance
+// dictionary lands in: --dict <name> resolves without a file on disk.
+func TestWebProbeReadsAnInstanceDictionaryByName(t *testing.T) {
+	var mu sync.Mutex
+	requests := make(map[string]string)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests[r.URL.Path] = r.Host
+		mu.Unlock()
+		if r.URL.Path == "/" {
+			_, _ = w.Write([]byte("<title>home</title>"))
+			return
+		}
+		if r.URL.Path != "/instance-path" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte("<title>instance dictionary result</title>"))
+	}))
+	defer server.Close()
+
+	const name = "scan-instance-paths"
+	spraypkg.AddInstanceDict(name, []string{"instance-path"})
+	t.Cleanup(func() { spraypkg.RemoveInstanceDict(name) })
+
+	command := New(&engine.Set{Spray: testEngines.Spray})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var failures []string
+	command.probeWeb(ctx, flags{Dictionaries: []string{name}, SprayThreads: 2, Timeout: 1},
+		newWebTarget(server.URL, "app.local"), capSprayBrute, engine.SprayOptions{},
+		func(e event) {
+			if e.Kind == eventError {
+				failures = append(failures, e.Error)
+			}
+		})
+	if ctx.Err() != nil || len(failures) > 0 {
+		t.Fatalf("web probe failed: context=%v failures=%v", ctx.Err(), failures)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if requests["/instance-path"] != "app.local" {
+		t.Fatalf("the instance dictionary was not used: %v", requests)
+	}
+}
+
 func TestWebProbeUsesConfiguredDictionaryAndCrawl(t *testing.T) {
 	var mu sync.Mutex
 	requests := make(map[string]string)
@@ -1655,18 +1692,12 @@ func TestWebProbeUsesConfiguredDictionaryAndCrawl(t *testing.T) {
 	if err := os.WriteFile(dictionary, []byte("private\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	defer spraypkg.ResetResourceProvider()
-	sdk, err := spray.NewEngine(spray.NewConfig().WithResourceProvider(func(name string) []byte {
-		if name == "http" || name == "socket" {
-			return []byte("[]")
+	for _, name := range []string{"js", "url"} {
+		if len(spraypkg.ExtractRegexps[name]) == 0 {
+			t.Fatalf("scan resources did not install the %q crawl extractor", name)
 		}
-		return nil
-	}))
-	if err != nil {
-		t.Fatal(err)
 	}
-	defer sdk.Close()
-	command := New(&engine.Set{Spray: sdk})
+	command := New(&engine.Set{Spray: testEngines.Spray})
 	for _, test := range []struct {
 		name, path   string
 		dictionaries []string

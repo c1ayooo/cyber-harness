@@ -120,7 +120,7 @@ func RunWithEval(ctx context.Context, a *agent.Agent, cfg EvalLoopConfig, opts .
 
 		a.EmitStatus(types.EvalStateStart, &types.EvalDetail{Round: uint32(round), MaxRounds: uint32(cfg.Budget.Ceiling)}, cfg.TurnID)
 
-		verdict, evalErr := cfg.Evaluator.Evaluate(ctx, Request{
+		verdict, evalUsage, evalErr := cfg.Evaluator.Evaluate(ctx, Request{
 			Goal:          cfg.Goal,
 			Criteria:      cfg.Criteria,
 			Messages:      result.Messages,
@@ -132,6 +132,18 @@ func RunWithEval(ctx context.Context, a *agent.Agent, cfg EvalLoopConfig, opts .
 			Guidance:      cfg.Budget.Guidance,
 			History:       history,
 		})
+		// Eval tokens count toward this run even on failed judgements; a nil
+		// usage is recorded as usage_missing, not hidden. See usage.go.
+		if model := cfg.Evaluator.LastModel(); model != "" {
+			totalUsage = ensureUsage(totalUsage)
+			totalUsage.Detail["eval_model_hash"] = fnv64a(model)
+		}
+		if evalUsage == nil {
+			totalUsage = ensureUsage(totalUsage)
+			totalUsage.Detail["usage_missing"]++
+		} else {
+			accumulate(evalUsage)
+		}
 
 		if evalErr != nil {
 			evalErrors++

@@ -124,6 +124,11 @@ func InitWithOptions(ctx context.Context, opts resources.Options, logger telemet
 		logger.Warnf("%s", telemetry.StartupLine("fail", "gogo", err.Error()))
 	} else {
 		set.Gogo = gogoEngine
+		// The sdk path never loads the extract presets, so --extract <name>
+		// would compile the name as a regexp; load them once here.
+		if err := gogoEngine.LoadExtractors(); err != nil {
+			logger.Warnf("%s", telemetry.StartupLine("skip", "gogo-extract", err.Error()))
+		}
 		logger.Infof("%s", telemetry.StartupOK("gogo", ""))
 	}
 
@@ -140,6 +145,10 @@ func InitWithOptions(ctx context.Context, opts resources.Options, logger telemet
 		logger.Warnf("%s", telemetry.StartupLine("fail", "spray", err.Error()))
 	} else {
 		set.Spray = sprayEngine
+		sprayEngine.InstallFingerSource()
+		if set.Neutron != nil {
+			sprayEngine.InstallPocSource(set.Neutron.Get)
+		}
 		logger.Infof("%s", telemetry.StartupOK("spray", ""))
 	}
 
@@ -153,6 +162,12 @@ func InitWithOptions(ctx context.Context, opts resources.Options, logger telemet
 		logger.Warnf("%s", telemetry.StartupLine("fail", "zombie", err.Error()))
 	} else {
 		set.Zombie = zombieEngine
+		// The library rebuilds its fingerprint engine and info.zombie
+		// templates from the resource bytes on every call; give it the
+		// running ones so a rule added later reaches the next call.
+		if err := zombieEngine.InstallLiveSources(set.Fingers, set.Neutron); err != nil {
+			logger.Warnf("%s", telemetry.StartupLine("skip", "zombie-live", err.Error()))
+		}
 		logger.Infof("%s", telemetry.StartupOK("zombie", ""))
 	}
 

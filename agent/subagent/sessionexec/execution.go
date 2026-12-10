@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/chainreactors/cyber/agent"
 	"github.com/chainreactors/cyber/agent/inbox"
@@ -63,12 +64,14 @@ func (t *Tool) track(id string, task *subagent.Run, cfg agent.Config) func(sessi
 	}
 	t.mu.Lock()
 	t.runs[id] = task
+	t.started[id] = time.Now() // 4z fork: the ops face reports the start time.
 	t.mu.Unlock()
 	var closed sync.Once
 	return func(outcome session.Outcome) {
 		closed.Do(func() {
 			t.mu.Lock()
 			delete(t.runs, id)
+			delete(t.started, id) // 4z fork: the entry is no longer live.
 			t.mu.Unlock()
 			if producer == nil {
 				return

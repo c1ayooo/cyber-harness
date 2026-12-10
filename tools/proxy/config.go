@@ -94,9 +94,15 @@ func (h *Hub) egress(ctx context.Context, dial proxyclient.Dial) (string, string
 	if base == "" {
 		return "", h.CAPath(), func() {}
 	}
+	invocation := operation.InvocationFromContext(ctx)
+	if dial == nil && invocation.SessionID != "" && h.sessionRoutes != nil {
+		if route := h.sessionRoutes(invocation.SessionID); route != nil {
+			dial = proxyclient.Dial(route)
+		}
+	}
 	token := routeTokenPrefix + rand.Text()
 	lease := &correlationLease{
-		operation: operation.Correlation(ctx), invocation: operation.InvocationFromContext(ctx),
+		operation: operation.Correlation(ctx), invocation: invocation,
 		cancel: func(cause error) bool { return operation.RequestCancel(ctx, cause) },
 		dial:   dial,
 		done:   make(chan struct{}),
@@ -165,6 +171,10 @@ func egressURL(base, token string) string {
 	if err != nil {
 		return base
 	}
-	u.User = url.User(token)
+	// A complete user:password pair, not a bare username: proxyclient and
+	// Python's urllib transmit Proxy-Authorization only for it (see
+	// egress_lease_test.go and lease_credential.go); the gate reads the
+	// username only.
+	u.User = url.UserPassword(token, leasePassword)
 	return u.String()
 }

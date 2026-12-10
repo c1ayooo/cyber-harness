@@ -79,10 +79,18 @@ type Config struct {
 	MaxParallelTools int
 	CacheRetention   provider.CacheRetention
 	SessionID        string
+	// ModelSessionID identifies the logical conversation across physical
+	// session rotations (compaction/resume). Event attribution uses SessionID.
+	ModelSessionID   string
 	TurnID           string
 	ParentSessionID  string
 	ParentToolCallID string
 	Delegation       *types.DelegationDetail
+	// WorkDir is the per-session workspace the file and shell tools resolve
+	// relative paths against. Empty keeps each tool's own default (the agent
+	// process directory). A control plane that runs one case directory per
+	// session sets it on the session, not on the whole agent.
+	WorkDir string
 	// AgentName tags emitted AOP events; the composition root sets it.
 	AgentName string
 	// MessageCounter seeds message_id allocation ("m-<n>") when a session is
@@ -161,6 +169,9 @@ func (c Config) init() Config {
 	}
 	if c.SessionID == "" {
 		c.SessionID = randomID()
+	}
+	if c.ModelSessionID == "" {
+		c.ModelSessionID = c.SessionID
 	}
 	if c.Tools == nil {
 		c.Tools = coretool.EmptyExecutor()

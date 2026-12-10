@@ -33,6 +33,11 @@ type BaseConfig struct {
 	Provider     provider.StartupConfig
 	Logger       telemetry.Logger
 	Guardrail    guardrailext.Config
+	// Policy is the judge block the product root composes explicitly (4zdesign/19
+	// E3-2), loaded ahead of the guardrail so a fence's tool.before admission
+	// is consulted first. Nil composes none: an embedding host that skips it
+	// gets upstream's base.
+	Policy []extension.Extension
 	// Egress publishes the routing endpoint the terminal borrows. A host that
 	// installs a proxy passes that extension; one that routes nothing passes
 	// NoEgress.
@@ -62,13 +67,17 @@ func BaseExtensions(c BaseConfig) ([]extension.Extension, error) {
 	// Each entry borrows only from the ones ahead of it: the registries publish
 	// the executors, the egress provider publishes the routing endpoint the
 	// terminal needs. Session and product consumers are installed after this base.
-	return []extension.Extension{
+	entries := []extension.Extension{
 		extension.Provided[*hooks.Registry](hooks.New()),
 		extension.Provided[*events.Stream](events.New()),
 		extension.Provided[*eventbus.Bus[*toolpb.Progress]](eventbus.New[*toolpb.Progress]()),
 		extension.Provided[telemetry.Logger](c.Logger),
 		coretool.NewCommandRegistry(),
 		coretool.NewToolRegistry(),
+	}
+	// The product's judge block loads ahead of the guardrail (4zdesign/19 E3-2).
+	entries = append(entries, c.Policy...)
+	return append(entries,
 		guardrailext.New(c.Guardrail),
 		library,
 		promptext.New(),
@@ -79,7 +88,7 @@ func BaseExtensions(c BaseConfig) ([]extension.Extension, error) {
 		terminalext.New(terminal),
 		tmuxext.New(),
 		providerext.New(c.Provider),
-	}, nil
+	), nil
 }
 
 // NoEgress publishes the routing endpoint of a host that routes nothing.

@@ -13,6 +13,8 @@ import (
 	filepb "github.com/chainreactors/cyber/aop/file"
 	ptypb "github.com/chainreactors/cyber/aop/pty"
 	types "github.com/chainreactors/cyber/core/types"
+	sidequestion "github.com/chainreactors/cyber/exts/4zsidequestion" // 4z fork: the side-question namespace forwards like guardrail's.
+	subagentops "github.com/chainreactors/cyber/exts/4zsubagentops"   // 4z fork: the subagent ops namespace forwards like guardrail's.
 	scanpb "github.com/chainreactors/cyber/pkg/web/scan"
 	protobuf "google.golang.org/protobuf/proto"
 )
@@ -377,7 +379,10 @@ func (s *Service) serveApplication(connection *aopconn.Connection, registerNames
 		{enabled: true, prototype: &aop.ProtocolMessage{}, handler: handleCore},
 		{enabled: true, prototype: &types.CommandProtocolMessage{}, handler: handleCommand},
 		{enabled: s.agents != nil, prototype: &guardrail.ProtocolMessage{}, handler: handleGuardrail},
+		// 4z fork: subagent ops also routes per session; the handler lives in 4zsubagentops.go.
+		{enabled: s.agents != nil, prototype: &subagentops.ProtocolMessage{}, handler: s.handleSubagentops(ctx, &workers, send, fail)},
 		{enabled: s.agents != nil, prototype: &jev.ProtocolMessage{}, handler: handleJEV},
+		{enabled: s.agents != nil, prototype: &sidequestion.ProtocolMessage{}, handler: s.handleSideQuestion(ctx, &workers, send, fail)}, // 4z fork: side question routes per session (4zsidequestion.go).
 		{enabled: true, prototype: &filepb.ProtocolMessage{}, handler: handleFile},
 		{enabled: s.api.Scans != nil, prototype: &scanpb.ScanProtocolMessage{}, handler: handleScan},
 		{enabled: s.agents != nil, prototype: &ptypb.ProtocolMessage{}, handler: handlePTY},
@@ -401,6 +406,12 @@ func (s *Service) serveApplication(connection *aopconn.Connection, registerNames
 		}
 	}
 	dispatch := func(_ context.Context, envelope *aop.Envelope, sendEnvelope aop.SendFunc) error {
+		if routeNodeTraffic(s, ctx, envelope, &workers, send, fail) {
+			return nil
+		}
+		if routeNodeRulesSync(s, ctx, envelope, &workers, send, fail) {
+			return nil
+		}
 		handled, err := mux.Dispatch(envelope, sendEnvelope)
 		if err != nil {
 			fail(envelope.GetId(), "INVALID_PAYLOAD", err)

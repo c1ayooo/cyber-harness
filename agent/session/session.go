@@ -35,6 +35,8 @@ type SessionOptions struct {
 	ParentToolCallID string
 	AgentName        string
 	Messages         []*aop.Message
+	// WorkDir is the session's workspace; empty keeps the agent process directory.
+	WorkDir string
 	// HistorySnapshot marks Messages as a new persisted transcript snapshot.
 	// Ordinary continuations keep the in-memory context and refer to their
 	// parent session instead; replaying those messages as events would append
@@ -84,6 +86,12 @@ type RunInput struct {
 	EvalCriteria string
 	EvalRounds   string
 	Continue     bool
+	// Control-plane payloads (seam G4): the turn decorators fill them and
+	// prepareTurn lands them. EvalGoal is the evaluator's own goal; empty derives it from Message.
+	EvalGoal string
+	ToolEnv  []string
+	WorkDir  string
+	Seed     []CaseSeedFile
 
 	automatic bool
 }
@@ -196,6 +204,7 @@ func (s *commandSession) execute(ctx context.Context, input string) commandOutco
 	}
 	invocation := operation.InvocationFromContext(ctx)
 	invocation.SessionID, invocation.Emitter = s.state.id, s.state.agentName
+	invocation.WorkDir = s.state.agent.ConfigSnapshot().WorkDir
 	ctx = operation.ContextWithInvocation(ctx, invocation)
 	ctx = inboxpkg.ContextWithInbox(ctx, s.state.inbox)
 	ctx = agent.ContextWithToolAgentConfig(ctx, s.state.agent.ConfigSnapshot())
@@ -495,6 +504,7 @@ type sessionState struct {
 	starting    bool
 	closeErr    error
 	attached    bool
+	singleTask  bool
 	onClosed    func(Outcome)
 	delegation  *types.DelegationDetail
 	input       string
@@ -595,6 +605,7 @@ func (rt *Runtime) OpenSession(ctx context.Context, options SessionOptions) (*Se
 		WithSessionID(id).
 		WithAgentName(agentName).
 		WithBus(rt.config.Events)
+	applyOpenOptions(&agentCfg, options, logicalID)
 	agentCfg.ParentSessionID = options.ParentSessionID
 	agentCfg.ParentToolCallID = options.ParentToolCallID
 	agentCfg.LoopScheduler = scheduler
@@ -612,7 +623,7 @@ func (rt *Runtime) OpenSession(ctx context.Context, options SessionOptions) (*Se
 		scheduler: scheduler, ctx: sessionCtx, cancel: cancel,
 		ops: make(chan *sessionOperation, rt.pendingLimit()), done: make(chan struct{}),
 	}
-	state.attached, state.onClosed = options.Attached, options.OnClosed
+	state.attached, state.onClosed, state.singleTask = options.Attached, options.OnClosed, options.SingleTask
 	public := &Session{state: state}
 	state.commands = &commandSession{state: state}
 	if options.Input != "" {
@@ -1175,7 +1186,7 @@ func (s *Session) rotate(ctx context.Context, reason SessionCloseReason, parentS
 	}
 	newID := rt.nextContinuationID(logicalID)
 	continuation, err := rt.OpenSession(ctx, SessionOptions{
-		ID: newID, LogicalID: logicalID, TaskID: oldState.taskID, ParentSessionID: parentSessionID,
+		ID: newID, LogicalID: logicalID, TaskID: oldState.taskID, ParentSessionID: parentSessionID, SingleTask: oldState.singleTask,
 		AgentName: agentName, Messages: messages, HistorySnapshot: reason == SessionCloseCompacted || reason == SessionCloseResumed, Config: &config, providers: providers,
 	})
 	if err != nil {
@@ -1340,6 +1351,9 @@ func (s *sessionState) executeRun(ctx context.Context, turnID string, input RunI
 		}
 	}()
 	s.refreshProvider()
+	if ctx, err = s.prepareTurn(ctx, input); err != nil {
+		return nil, err
+	}
 	if input.automatic || input.Continue {
 		return s.agent.Continue(ctx, agent.WithTurnID(turnID), agent.WithRunMaxTurns(input.MaxTurns))
 	}
@@ -1364,6 +1378,10 @@ func (s *sessionState) executeRun(ctx context.Context, turnID string, input RunI
 	if input.EvalCriteria != "" {
 		config := s.agent.ConfigSnapshot()
 		evalConfig := evaluator.NewLoopConfigWithInput(config.Provider, config.Model, config.Logger, config.PromptResolver, message, input.EvalCriteria, input.EvalRounds)
+		// Only the goal the evaluator judges changes; the turn message stays the executor's input.
+		if input.EvalGoal != "" {
+			evalConfig.Goal = input.EvalGoal
+		}
 		evalConfig.TurnID = turnID
 		result, _, err := evaluator.RunWithEval(ctx, s.agent, evalConfig,
 			agent.WithTurnID(turnID), agent.WithRunMaxTurns(input.MaxTurns))

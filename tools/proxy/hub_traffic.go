@@ -14,7 +14,12 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-func (h *Hub) ingestFiles(flow Flow, files [2]*os.File) {
+// ingestFiles commits a completed capture and fires the completion hooks.
+// verdict is the scope judge's answer for this exchange; it is keyed by the
+// canonical flow id before any hook consumer can observe the flow, so the
+// observe extension can attach it as the TrafficVerdict sidecar without a
+// race.
+func (h *Hub) ingestFiles(flow Flow, files [2]*os.File, verdict *ScopeVerdict) {
 	if h.store == nil {
 		return
 	}
@@ -27,6 +32,9 @@ func (h *Hub) ingestFiles(flow Flow, files [2]*os.File) {
 		flow.Operation = &operationpb.Ref{Correlation: operationpb.Correlation_CORRELATION_UNATTRIBUTED}
 	}
 	stored := h.store.addFiles(flow, files)
+	if verdict != nil {
+		RecordVerdict(stored.Id, *verdict)
+	}
 	if !toolhooks.FlowCompletedControl.Has(h.hooks) && !toolhooks.FlowCompletedObserved.Has(h.hooks) {
 		return
 	}

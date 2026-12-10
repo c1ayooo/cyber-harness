@@ -20,6 +20,18 @@ type Config struct {
 	Proxy   string
 	Capture bool
 	Storage cfg.TrafficOptions
+
+	// The seam values the composition installs (4zdesign/19 appendix A) ride the
+	// config rather than being looked up: a missing judge here means the
+	// composition chose a judgeless relay, and it loads as one (the NoEgress
+	// precedent). ScopeJudge is the request judge (seam G2); RequestExemption
+	// names the request URLs forwarded unjudged and uncaptured — in the fork,
+	// the fence's control-plane exemption, matched by endpoint (host:port),
+	// nil exempting nothing; SessionRoutes resolves the per-session egress
+	// binding — the fence's own route table, nil keeping sessions on the node default chain.
+	ScopeJudge       proxytool.ScopeJudge
+	RequestExemption func(requestURL string) bool
+	SessionRoutes    func(sessionID string) egress.Dial
 }
 
 // Extension owns one proxy Resource and publishes it as the Endpoint
@@ -47,6 +59,14 @@ func (e *Extension) Load(scope *extension.Scope) error {
 	}
 	e.resource = resource
 	hub := resource.Hub
+	hub.SetScopeJudge(e.config.ScopeJudge)
+	hub.SetRequestExemption(e.config.RequestExemption)
+	hub.SetSessionRoutes(e.config.SessionRoutes)
+	// The hub is the tools' egress proxy, not the host's pipe: only callers
+	// with a live per-call lease are admitted (红队 HTTP-3). Without this an
+	// unauthenticated local caller forwarded unjudged — past explicit block
+	// rows too. Tests build the hub directly and keep the open default.
+	hub.SetProxyAuth(hub.LeaseAuth)
 
 	binding, err := proxytool.TrafficNamespace(hub)
 	if err != nil {

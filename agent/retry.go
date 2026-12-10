@@ -56,6 +56,10 @@ func isRetryableError(err error) bool {
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return true
 	}
+	// Socket numbers (see retry_conn.go) run after net.Error, before the text fallback.
+	if isConnErrnoRetryable(err) {
+		return true
+	}
 	var apiErr *provider.APIError
 	if errors.As(err, &apiErr) {
 		return apiErr.IsRetryable()
@@ -65,11 +69,20 @@ func isRetryableError(err error) bool {
 
 func isRetryableByMessage(err error) bool {
 	msg := strings.ToLower(err.Error())
+	if provider.QuotaExhaustedMessage(msg) {
+		return false
+	}
 	for _, pattern := range []string{
 		"stream stalled",
 		"connection reset",
 		"connection refused",
 		"connection closed",
+		// Windows socket text from the TSecBench journals; wrappers that dropped the errno land here.
+		"did not properly respond",
+		"was forcibly closed",
+		"actively refused",
+		// A truncated stream chunk is the same transient class: retry it.
+		"unexpected end of json input",
 		"eof",
 		"temporary failure",
 		"network is unreachable",
@@ -206,6 +219,10 @@ func requestWithRetry(ctx context.Context, cfg Config, em *aopEmitter, messages 
 	total := &aop.TokenUsage{Detail: map[string]uint64{}}
 	record := func(usage *aop.TokenUsage) {
 		total.Detail["requests"]++
+		// The resolved window travels with the usage, so a control plane can measure context pressure without duplicating ModelContextWindow.
+		if cfg.ContextWindow > 0 {
+			total.Detail["context_window"] = uint64(cfg.ContextWindow)
+		}
 		if usage == nil {
 			total.Detail["usage_missing"]++
 			return
@@ -297,6 +314,9 @@ func requestAssistantMessageWithUsage(ctx context.Context, cfg Config, em *aopEm
 		Temperature:    cfg.Temperature,
 		CacheRetention: cfg.CacheRetention,
 		SessionID:      cfg.SessionID,
+	}
+	if cfg.ModelSessionID != "" {
+		req.ConversationID = cfg.ModelSessionID
 	}
 	if req.Purpose == "" {
 		req.Purpose = "execution"

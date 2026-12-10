@@ -64,6 +64,16 @@ type LLMProviderEntry struct {
 	Images        *bool  `config:"images" yaml:"images,omitempty"`
 	MaxTokens     int    `config:"max_tokens" yaml:"max_tokens,omitempty"`
 	ContextWindow int    `config:"context_window" yaml:"context_window,omitempty"`
+	// Tianwu-owned profile metadata. The control plane stores these beside the
+	// harness fields in the operator's file; the harness must tolerate them when
+	// it reads that file directly (a standalone aiscan run, tests), but must not
+	// act on them. Tianwu's per-host runtime copy strips them before a real
+	// harness parse, so accepting them here changes no provider behavior.
+	Paused         bool     `config:"paused" yaml:"paused,omitempty"`
+	Tier           string   `config:"tier" yaml:"tier,omitempty"`
+	Fallback       string   `config:"fallback" yaml:"fallback,omitempty"`
+	MaxConcurrency int      `config:"max_concurrency" yaml:"max_concurrency,omitempty"`
+	APIKeys        []string `config:"api_keys" yaml:"api_keys,omitempty"`
 }
 
 type TrafficOptions struct {
@@ -154,10 +164,12 @@ type MiscOptions struct {
 	OutputFormat string `short:"o" long:"output-format" description:"Output format: text, json, jsonl, markdown, csv (stream-json aliases jsonl)" default:"text"`
 	JSON         bool   `long:"json" description:"Alias for one-shot agent --output-format=json"`
 	Observe      string `long:"observe" description:"Comma-separated observations: tools,commands,processes,files,http"`
+	Evidence     bool   `long:"evidence" config:"evidence" description:"Ship changed case-directory files and in-band writes to the control plane as artifact sidecars (4zevidence)"`
 	Debug        bool   `long:"debug" config:"debug" description:"Enable debug logging"`
 	Verbose      []bool `short:"v" long:"verbose" description:"Increase verbosity (-v thinking and tool previews, -vv full tool results)"`
 	Quiet        bool   `short:"q" long:"quiet" config:"quiet" description:"Quiet mode — only show final result"`
 	NoColor      bool   `long:"no-color" config:"no_color" description:"Disable ANSI colors in scanner output"`
+	CaptureOnly  bool   `long:"capture-only" config:"capture_only" local:"true" description:"Capture node: assemble no scan engines, fenced traffic and evidence relay only; announce scan-capture to the Hub"`
 	Version      bool   `long:"version" description:"Print version and exit"`
 }
 

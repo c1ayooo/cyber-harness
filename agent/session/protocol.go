@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	aop "github.com/chainreactors/cyber/aop"
+	coretool "github.com/chainreactors/cyber/core/tool"
 	types "github.com/chainreactors/cyber/core/types"
 	protobuf "google.golang.org/protobuf/proto"
 )
@@ -16,7 +17,8 @@ func (rt *Runtime) OpenAOPSession(req *aop.OpenSessionRequest) *aop.OpenSessionR
 		response.Outcome = &aop.OpenSessionResponse_Rejected{Rejected: rejection("INVALID_ARGUMENT", "session_id is required")}
 		return response
 	}
-	session, err := rt.EnsureSession(SessionOptions{ID: req.SessionId, ParentSessionID: req.ParentSessionId, ParentToolCallID: req.ParentToolCallId})
+	// Seam G1 (4zdesign/19 appendix A): the registered decorators (decorators.go) resolve the fork payloads first.
+	session, err := rt.openDecoratedSession(req, SessionOptions{ID: req.SessionId, ParentSessionID: req.ParentSessionId, ParentToolCallID: req.ParentToolCallId})
 	if err != nil {
 		response.Outcome = &aop.OpenSessionResponse_Rejected{Rejected: rejection("FAILED_PRECONDITION", err.Error())}
 		return response
@@ -45,7 +47,8 @@ func (rt *Runtime) RunAOPTurn(ctx context.Context, req *aop.RunTurnRequest) *aop
 	if req.Input != nil {
 		message = protobuf.CloneOf(req.Input)
 	}
-	_, err := rt.RunSession(ctx, req.SessionId, RunInput{
+	// Seam G1 (4zdesign/19 appendix A): the registered decorators (decorators.go) resolve the fork payloads first.
+	_, err := rt.runDecoratedTurn(ctx, req, RunInput{
 		TurnID: req.TurnId, Message: message, Continue: req.ContinueSession,
 		MaxTurns: int(req.MaxTurns), EvalCriteria: options.EvalCriteria, EvalRounds: options.EvalRounds,
 	})
@@ -143,7 +146,7 @@ func (rt *Runtime) HandleCommandNamespace(ctx context.Context, envelope *aop.Env
 	rt.mu.Unlock()
 	go func() {
 		defer rt.operations.Done()
-		result, err := rt.CommandSession(ctx, request.SessionId, request.Line)
+		result, err := rt.CommandSession(coretool.WithOperatorCommand(ctx), request.SessionId, request.Line)
 		if err != nil {
 			_ = reply(aop.NewProtocolError("COMMAND_FAILED", err.Error()))
 			return

@@ -71,6 +71,8 @@ type Request struct {
 
 type Evaluator struct {
 	cfg Config
+	// lastModel is the served-by name of the last judgement; see LastModel in usage.go.
+	lastModel string
 }
 
 func New(cfg Config) *Evaluator {
@@ -86,10 +88,12 @@ func New(cfg Config) *Evaluator {
 	return &Evaluator{cfg: cfg}
 }
 
-func (e *Evaluator) Evaluate(ctx context.Context, req Request) (*Verdict, error) {
+// Evaluate judges one round and returns the tokens the judgement cost; a nil
+// usage stays nil (unknown is not zero). The why lives in usage.go.
+func (e *Evaluator) Evaluate(ctx context.Context, req Request) (*Verdict, *aop.TokenUsage, error) {
 	trace := buildTrace(req.Messages, req.Output, req.Turns, req.ContextTokens, e.cfg.ContextWindow)
 	if e.cfg.Prompts == nil {
-		return nil, fmt.Errorf("evaluator prompt resolver is nil")
+		return nil, nil, fmt.Errorf("evaluator prompt resolver is nil")
 	}
 	input := prompt.Context{Evaluation: prompt.EvaluationContext{
 		Goal: req.Goal, Criteria: req.Criteria, Progress: buildProgress(req), Trace: trace,
@@ -104,10 +108,13 @@ func (e *Evaluator) Evaluate(ctx context.Context, req Request) (*Verdict, error)
 	requestPrompt := requestResult.Prompt
 
 	var lastErr error
+	var usage *aop.TokenUsage
 	for attempt := 0; attempt < e.cfg.MaxRetries; attempt++ {
-		v, err := e.call(ctx, systemResult.Prompt, requestPrompt)
+		v, attemptUsage, err := e.call(ctx, systemResult.Prompt, requestPrompt)
+		// Every attempt that reached the provider consumed tokens: a retry is not free.
+		usage = addTokenUsage(usage, attemptUsage)
 		if err == nil {
-			return v, nil
+			return v, usage, nil
 		}
 		lastErr = err
 		e.cfg.Logger.Warnf("evaluate attempt %d failed: %s", attempt+1, err)
@@ -115,11 +122,11 @@ func (e *Evaluator) Evaluate(ctx context.Context, req Request) (*Verdict, error)
 			select {
 			case <-time.After(time.Duration(attempt+1) * time.Second):
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return nil, usage, ctx.Err()
 			}
 		}
 	}
-	return nil, fmt.Errorf("evaluate failed after %d attempts: %w", e.cfg.MaxRetries, lastErr)
+	return nil, usage, fmt.Errorf("evaluate failed after %d attempts: %w", e.cfg.MaxRetries, lastErr)
 }
 
 var verdictTool = func() *aop.ToolDefinition {
@@ -142,7 +149,7 @@ var verdictTool = func() *aop.ToolDefinition {
 	}
 }()
 
-func (e *Evaluator) call(ctx context.Context, systemPrompt, userPrompt string) (*Verdict, error) {
+func (e *Evaluator) call(ctx context.Context, systemPrompt, userPrompt string) (*Verdict, *aop.TokenUsage, error) {
 	temp := float64(0)
 	resp, err := e.cfg.Provider.ChatCompletion(ctx, &provider.ChatCompletionRequest{
 		Model: e.cfg.Model,
@@ -155,22 +162,23 @@ func (e *Evaluator) call(ctx context.Context, systemPrompt, userPrompt string) (
 		Temperature: &temp,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("LLM call: %w", err)
+		return nil, nil, fmt.Errorf("LLM call: %w", err)
 	}
+	e.lastModel = resp.Model
 	if len(resp.Choices) == 0 {
-		return nil, fmt.Errorf("no choices returned")
+		return nil, resp.Usage, fmt.Errorf("no choices returned")
 	}
 
 	for _, call := range provider.MessageToolCalls(resp.Choices[0].Message) {
 		if call.Name == "verdict" {
 			var v Verdict
 			if err := json.Unmarshal(call.GetArguments().GetData(), &v); err != nil {
-				return nil, fmt.Errorf("unmarshal verdict: %w", err)
+				return nil, resp.Usage, fmt.Errorf("unmarshal verdict: %w", err)
 			}
-			return &v, nil
+			return &v, resp.Usage, nil
 		}
 	}
-	return nil, fmt.Errorf("model did not call verdict tool")
+	return nil, resp.Usage, fmt.Errorf("model did not call verdict tool")
 }
 
 // buildProgress shows the evaluator what its earlier rounds asked for and what

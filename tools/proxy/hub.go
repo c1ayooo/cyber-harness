@@ -15,6 +15,7 @@ import (
 	"time"
 
 	traffic "github.com/chainreactors/cyber/aop/traffic"
+	"github.com/chainreactors/cyber/core/egress"
 	"github.com/chainreactors/cyber/core/hooks"
 	cfg "github.com/chainreactors/cyber/pkg/config"
 	mitmproxy "github.com/chainreactors/utils/mitmproxy/proxy"
@@ -64,6 +65,11 @@ type Hub struct {
 
 	correlationMu sync.RWMutex
 	correlations  map[string]*correlationLease
+
+	scopeJudge    ScopeJudge
+	exemptMu      sync.Mutex
+	exempt        func(requestURL string) bool
+	sessionRoutes func(sessionID string) egress.Dial
 }
 
 // State returns the live egress selection capability. Lifecycle remains owned
@@ -166,14 +172,23 @@ func (h *Hub) SetProxyAuth(authorize func(*http.Request) error) {
 }
 
 func (h *Hub) authorize(_ http.ResponseWriter, req *http.Request) (bool, error) {
+	// Relay mode never runs the interceptor on a CONNECT, so its host-form
+	// verdict is enforced here (红队 HTTP-1). See ingress.go.
+	if strings.EqualFold(req.Method, http.MethodConnect) {
+		if err := h.authorizeConnectScope(req); err != nil {
+			return false, err
+		}
+	}
 	h.authMu.RLock()
 	check := h.auth
 	h.authMu.RUnlock()
 	if check == nil {
 		return true, nil
 	}
-	err := check(req)
-	return err == nil, err
+	if err := check(req); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // SetCapture toggles capture at runtime without restarting the listener. record
