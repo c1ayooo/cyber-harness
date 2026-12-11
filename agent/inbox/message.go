@@ -137,7 +137,12 @@ func (m Message) renderContent() string {
 			sb.WriteString(fmt.Sprintf(" time=%q", m.CreatedAt.Format(time.RFC3339)))
 		}
 		if m.Meta.Sender != "" {
-			sb.WriteString(fmt.Sprintf(" sender=%q", m.Meta.Sender))
+			// Meta.Sender is the sender's node id (the IOA record's sender),
+			// not an address a reply can target. It is named for what it is:
+			// rendered as `sender`, a Saker executor took it for a session id
+			// and sent its message there, which reached nobody (Saker
+			// in_y6qvutd, 2026-12-12).
+			sb.WriteString(fmt.Sprintf(" sender_node=%q", m.Meta.Sender))
 		}
 		msgID := m.Meta.MessageID
 		if msgID == "" && m.Message != nil {

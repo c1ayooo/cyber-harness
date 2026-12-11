@@ -187,6 +187,35 @@ func TestToMessagesKeepsExternalIDAcrossTranscriptRewrite(t *testing.T) {
 	}
 }
 
+// The envelope names the sender's node as a node. Meta.Sender is the IOA
+// record's sender node id — nothing a reply can target — and rendered as
+// `sender` it reads as one: a Saker executor took it for a session id and sent
+// its message there, which reached nobody (Saker in_y6qvutd, 2026-12-12). The
+// attribute keeps its value and says what it is; the reply handle stays
+// message_id.
+func TestEnvelopeNamesTheSenderNodeAsANode(t *testing.T) {
+	m := NewMessage(OriginPeer, "user", "ready")
+	m.Meta = Metadata{Sender: "node-1", MessageID: "m-1"}
+	messages := m.ToMessages()
+	if len(messages) != 1 {
+		t.Fatalf("messages = %d, want 1", len(messages))
+	}
+	got := messageText(messages[0])
+	for _, want := range []string{`origin="peer"`, ` sender_node="node-1"`, ` message_id="m-1"`} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("rendered message = %q, missing %q", got, want)
+		}
+	}
+	if strings.Contains(got, ` sender="`) {
+		t.Fatalf("rendered message = %q still names the node as sender", got)
+	}
+	// A message without a sender node carries neither attribute.
+	bare := NewMessage(OriginPeer, "user", "ready")
+	if text := messageText(bare.ToMessages()[0]); strings.Contains(text, "sender") {
+		t.Fatalf("rendered message = %q names a sender it does not have", text)
+	}
+}
+
 func TestProducerRegistration(t *testing.T) {
 	b := NewBuffered(4)
 	if b.ActiveProducers() != 0 {

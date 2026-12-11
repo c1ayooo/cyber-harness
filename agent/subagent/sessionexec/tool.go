@@ -40,7 +40,7 @@ func New(runtime *session.Runtime, executor subagent.Executor, lifetime context.
 
 func (t *Tool) Name() string { return "subagent" }
 func (t *Tool) Description() string {
-	return "Delegate a task to a child session. Anonymous children default to async; a registered name uses its catalog default. Modes: sync (fresh context, foreground: this call waits and returns the child's answer; timeout is sync-only), async (fresh context, background: returns immediately and the child reports back later as a subagent_completion message), fork (inherits this conversation up to the last complete tool batch, background: for a branch attempt on an established footing; a partial parallel tool batch cannot be inherited). A child's final answer is the only result; children never write the parent's record, and their sessions end with the parent session."
+	return "Delegate a task to a child session. Anonymous children default to async; a registered name uses its catalog default. Modes: sync (fresh context, foreground: this call waits and returns the child's answer; timeout is sync-only), async (fresh context, background: returns immediately and the child reports back later as a subagent_completion message), fork (inherits this conversation up to the last complete tool batch, background: for a branch attempt on an established footing; a partial parallel tool batch cannot be inherited). A background child's report enters your context at your next turn. While background children are still running, a final answer does not end the task: it waits for their reports, so a child needs no separate wait. A child's final answer is the only result; children never write the parent's record, and their sessions end with the parent session."
 }
 
 type Args struct {

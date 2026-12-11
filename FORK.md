@@ -657,6 +657,67 @@ checkout.
     `TestNativeCommandAcceptsResultReply`.
     Rollback: drop the field from the proto and regenerate; revert the
     `Session.Command` wrapper and the test assertions. No stored data change.
+
+27. **`docs(subagent): say where a background report lands and that a final
+    answer waits for it`** (2026-12-11, Saker executor delegation)
+    `agent/subagent/sessionexec/{tool.go,tool_description_test.go,subagent_final_answer_test.go}`,
+    `agent/{inbox_wait.go,inbox_wait_description_test.go}`.
+    Root cause: patch 22 named the three modes but not what a parent is while a
+    background child runs. A background child registers as a producer on the
+    parent's inbox, so `StandardLoop` holds a final answer until the child
+    reports and reads the `subagent_completion` message at the next turn;
+    `inbox_wait` waits on the whole inbox and returns for any message. Neither
+    fact was model-visible. A Saker executor that did know to wait chose
+    `inbox_wait`, a supervisor message ended the wait, and the supervisor —
+    seeing only `last_tool=inbox_wait` — told it to stop waiting and wrap up
+    while its async child was still working (Saker `r_ubdgfto`, 2026-12-11).
+    The `subagent` description now says a background child's report enters the
+    parent's context at its next turn, and that a final answer does not end the
+    task while background children run, so a child needs no separate wait. The
+    `inbox_wait` description now says it returns for any incoming message,
+    whichever sender. Scope: async and fork share the path (`track` registers
+    the producer for every non-sync child); sync returns in the call, registers
+    no producer and queues no report, so the promise is worded for background
+    children only. No sender filter is added to `inbox_wait`: a message from
+    another sender is not something a wait should hide.
+    Tests: `go test ./agent/subagent/...` and
+    `go test ./agent -run TestInboxWait`. The new
+    `TestFinalAnswerWaitsForBackgroundChildReport` runs async and fork with the
+    child held until the parent is waiting at its final answer, then requires a
+    third parent turn that carries the report;
+    `TestSyncChildReturnsInlineAndLeavesNoBackgroundReport` pins the scope;
+    `TestSubagentToolDescriptionStatesBackgroundReportsHoldAFinalAnswer` and
+    `TestInboxWaitDescriptionSaysItReturnsForAnyMessage` fail on the previous
+    strings.
+    Rollback: restore the two description strings. Documentation only: no
+    runtime behavior, tool schema or stored data changes. Saker's own side of
+    the same incident (the board pulse carrying `session_activity`, the ledger
+    hint waiting for an open child turn) lives in the Saker checkout.
+
+28. **`fix(inbox): name the sender node as a node in the message envelope`**
+    (2026-12-12, Saker executor addressing)
+    `agent/inbox/{message.go,inbox_test.go}`.
+    Root cause: `Metadata.Sender` is the IOA record's sender node id — the only
+    production setter is the IOA collaboration extension — and nothing a reply
+    can target. `renderContent` rendered it as `sender=`, which reads as a
+    session address: a Saker executor copied it out of an incoming control
+    plane message and sent its peer update there, so the record reached nobody
+    (Saker `in_y6qvutd`, 2026-12-12; five dead letters across the Saker
+    projects carried that hub's node id as their target). The attribute now
+    renders as `sender_node=`. Its value is unchanged, `message_id` remains the
+    reply handle, and the `[IOA source_session_id= target_session_id=]` line
+    still carries the routable source session when the sender has one.
+    Scope: the model-facing envelope only. The `Metadata` JSON tag stays
+    `sender` and `exts/inbox` keeps reading the field as the reply node, so no
+    stored or wire data changes. Saker's own side of the same failure — the
+    roster naming its deliverable addresses, the skill stating that run ids and
+    intent ids are not addresses — lives in the Saker checkout.
+    Tests: `go test ./agent/inbox -run TestEnvelopeNamesTheSenderNodeAsANode`
+    fails on the previous ` sender="` rendering; the gateway tests that pin the
+    `<message origin=...>` prefix are unchanged.
+    Rollback: restore the one attribute name. Prompt text only: no tool schema,
+    protocol or stored data change.
+
 ## Superseded patches
 
 These commits were on `saker/fixes` and are intentionally **not** carried after

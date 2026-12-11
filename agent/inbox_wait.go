@@ -21,7 +21,7 @@ type inboxWaitArgs struct {
 
 func (*InboxWaitTool) Name() string { return "inbox_wait" }
 func (*InboxWaitTool) Description() string {
-	return "Wait for incoming messages without polling or ending the task. Use only when the current task requires waiting; after requested work is complete return a final response instead. Call this tool alone after other tools complete. Returns immediately if messages are already queued. Messages enter your context on the next turn; do not read history to retrieve them."
+	return "Wait for incoming messages without polling or ending the task. Use only when the current task requires waiting; after requested work is complete return a final response instead. Call this tool alone after other tools complete. Returns immediately if messages are already queued. It returns for any incoming message, whichever sender (a peer, an operator, or a background subagent's report), not for one sender alone. Messages enter your context on the next turn; do not read history to retrieve them."
 }
 func (t *InboxWaitTool) Definition() *aop.ToolDefinition {
 	return coretool.Def(t.Name(), t.Description(), inboxWaitArgs{})
