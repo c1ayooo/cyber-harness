@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -12,6 +13,13 @@ import (
 	"github.com/chainreactors/cyber/core/truncate"
 	types "github.com/chainreactors/cyber/core/types"
 )
+
+// ErrCompactionSkipped reports that compaction did not happen because it had
+// nothing worth doing: there was no history to summarize, or the summary was not
+// smaller than what it replaced. It is not a summarizer failure — the context is
+// unchanged — so a caller that would otherwise fall back to a destructive reset
+// must keep the conversation instead.
+var ErrCompactionSkipped = errors.New("compaction skipped")
 
 type CompactConfig struct {
 	Provider           provider.Provider
@@ -74,7 +82,7 @@ func (a *Agent) Compact(ctx context.Context, cfg CompactConfig) (*CompactResult,
 
 func compactHistory(ctx context.Context, cfg CompactConfig, msgs []*aop.Message) ([]*aop.Message, *CompactResult, error) {
 	if len(msgs) < 2 {
-		return nil, nil, fmt.Errorf("nothing to compact (too few messages)")
+		return nil, nil, fmt.Errorf("%w: nothing to compact (too few messages)", ErrCompactionSkipped)
 	}
 	if cfg.Provider == nil {
 		return nil, nil, fmt.Errorf("compact provider is nil")
@@ -98,7 +106,7 @@ func compactHistory(ctx context.Context, cfg CompactConfig, msgs []*aop.Message)
 	// brief with a lossy paraphrase, and the `## Constraints` section did not
 	// exist to carry those rules forward.
 	if cut.FirstKept <= 1 {
-		return nil, nil, fmt.Errorf("nothing to compact (context already fits in %d tokens)", cfg.KeepRecentTokens)
+		return nil, nil, fmt.Errorf("%w: nothing to compact (context already fits in %d tokens)", ErrCompactionSkipped, cfg.KeepRecentTokens)
 	}
 	// cut.TurnStart may be the first message itself when the cut landed inside
 	// a turn that starts the conversation; the preserved first message is not
@@ -156,7 +164,7 @@ func compactHistory(ctx context.Context, cfg CompactConfig, msgs []*aop.Message)
 	newMsgs = append(newMsgs, msgs[cut.FirstKept:]...)
 	tokensAfter := estimateAllTokens(newMsgs)
 	if tokensAfter >= tokensBefore {
-		return nil, nil, fmt.Errorf("compaction did not reduce context (%d -> %d tokens)", tokensBefore, tokensAfter)
+		return nil, nil, fmt.Errorf("%w: compaction did not reduce context (%d -> %d tokens)", ErrCompactionSkipped, tokensBefore, tokensAfter)
 	}
 	return newMsgs, &CompactResult{
 		TokensBefore: tokensBefore,

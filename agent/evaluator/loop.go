@@ -2,6 +2,7 @@ package evaluator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"strings"
@@ -210,8 +211,18 @@ func RunWithEval(ctx context.Context, a *agent.Agent, cfg EvalLoopConfig, opts .
 				// drops the operator's constraints and acceptance criteria.
 				CustomInstructions: "Preserve the user's stated constraints, rules and acceptance criteria verbatim.",
 			}); err != nil {
-				cfg.Evaluator.cfg.Logger.Warnf("compact failed, falling back to reset: %s", err)
-				a.Reset()
+				if errors.Is(err, agent.ErrCompactionSkipped) {
+					// Nothing was summarized (no history past the brief, or a
+					// summary that is not smaller). Resetting here would discard
+					// the whole conversation including the task brief, which is
+					// worse than not compacting: keep the context and tell the
+					// next round what happened. Numbers only, never the content.
+					cfg.Evaluator.cfg.Logger.Warnf("compaction skipped (round %d), keeping the context: context_tokens=%d reason=%s",
+						round, result.ContextTokens, err)
+				} else {
+					cfg.Evaluator.cfg.Logger.Warnf("compact failed, falling back to reset: %s", err)
+					a.Reset()
+				}
 			}
 		}
 

@@ -812,6 +812,42 @@ checkout.
     No stored data is migrated; existing session files compact again on their
     next compaction.
 
+32. **`fix(evaluator): keep the context when compaction has nothing to do`**
+    (2026-12-12, Saker eval diagnostics)
+    `agent/compact.go`, `agent/evaluator/loop.go`,
+    `agent/evaluator/compaction_skip_test.go` (new).
+    Root cause: the evaluation loop treated every `a.Compact` error as a
+    summarizer failure and called `a.Reset()`. After patch 31, `compactHistory`
+    returns "nothing to compact" when the cut leaves only the preserved first
+    message — exactly the case whenever the history after the brief is under
+    `KeepRecentTokens` (20000) — and "compaction did not reduce context" when
+    the summary is not smaller. Both mean nothing happened, not that the
+    summarizer failed, but they reached the reset path: the first
+    `inherit_context=false` verdict then deleted the whole conversation,
+    including the task brief and its constraints. Patch 31 had summarized that
+    brief rather than deleting it, so keeping it turned the old lossy outcome
+    into a worse one. `compactHistory` now wraps those two outcomes in the
+    exported sentinel `agent.ErrCompactionSkipped` (the error text keeps the old
+    "nothing to compact" / "did not reduce" phrases). The loop checks
+    `errors.Is`: a skipped compaction logs one line with the reason and the
+    run's estimated context tokens (numbers only) and continues with the
+    unchanged context and the normal feedback injection; a real failure
+    (summarizer error, truncated summary, nil provider or resolver) still logs
+    `compact failed` and resets as before. `findCompactionCut`, the
+    `inherit_context` thresholds and the summary prompt are unchanged.
+    Tests: `go test ./agent/evaluator ./agent -count=1`.
+    `TestEvalLoopKeepsContextWhenCompactionHasNothingToDo` (first message larger
+    than `KeepRecentTokens`, history after it under it: two judgement rounds,
+    the brief and history still in the agent and the feedback in the next
+    request; on patch 31 the agent was left with 2 messages) and
+    `TestEvalLoopKeepsContextWhenCompactionDoesNotReduce` (a summary over a tiny
+    history that is not smaller: same retention) pin the skip path. The agent
+    package's truncated-summary, threshold and overflow tests still pass,
+    pinning the unchanged failure path.
+    Rollback: drop the `ErrCompactionSkipped` wrapping and restore the
+    unconditional `a.Reset()` in the evaluation loop. No stored data or
+    protocol change.
+
 ## Superseded patches
 
 These commits were on `saker/fixes` and are intentionally **not** carried after
