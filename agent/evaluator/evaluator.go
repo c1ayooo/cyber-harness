@@ -72,6 +72,11 @@ type Request struct {
 
 type Evaluator struct {
 	cfg Config
+	// windowExplicit records that Config carried a context window of its own.
+	// The default resolved from the model name is a guess; a session that knows
+	// its configured window can replace that guess, and must not replace one the
+	// caller picked deliberately.
+	windowExplicit bool
 	// lastModel is the model the endpoint reported serving the most recent
 	// judgement. An endpoint that routes can answer with a different name than
 	// the one asked for, and that name is the only handle on why a usage field is
@@ -87,13 +92,25 @@ func New(cfg Config) *Evaluator {
 	if cfg.MaxRetries <= 0 {
 		cfg.MaxRetries = defaultMaxRetries
 	}
+	windowExplicit := cfg.ContextWindow > 0
 	if cfg.ContextWindow <= 0 {
 		cfg.ContextWindow = agentpkg.ModelContextWindow(cfg.Model)
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = telemetry.NopLogger()
 	}
-	return &Evaluator{cfg: cfg}
+	return &Evaluator{cfg: cfg, windowExplicit: windowExplicit}
+}
+
+// UseContextWindow adopts window when the evaluator was not given one. The
+// evaluator's own window wins: a caller that configured it made a deliberate
+// choice, and an evaluator that only has the model-table guess should use the
+// window the owning session actually runs with.
+func (e *Evaluator) UseContextWindow(window int) {
+	if e == nil || e.windowExplicit || window <= 0 {
+		return
+	}
+	e.cfg.ContextWindow = window
 }
 
 // Evaluate judges one round and returns the tokens that judgement cost. The
@@ -102,6 +119,17 @@ func New(cfg Config) *Evaluator {
 // reported cost systematically low. A nil usage stays nil — an unknown figure
 // must read as unknown, not as a fabricated zero.
 func (e *Evaluator) Evaluate(ctx context.Context, req Request) (*Verdict, *aop.TokenUsage, error) {
+	// The occupancy figure is the input to the inherit_context rule, so record
+	// the numbers the judgement used: a window that is too small makes the
+	// evaluator discard a context that actually fits. Numbers only — the trace
+	// may carry target data.
+	occupancy := 0.0
+	if e.cfg.ContextWindow > 0 {
+		occupancy = float64(req.ContextTokens) / float64(e.cfg.ContextWindow) * 100
+	}
+	e.cfg.Logger.Importantf("evaluator context: round=%d context_tokens=%d context_window=%d usage_pct=%.0f%%",
+		req.Round, req.ContextTokens, e.cfg.ContextWindow, occupancy)
+
 	trace := buildTrace(req.Messages, req.Output, req.Turns, req.ContextTokens, e.cfg.ContextWindow)
 	if e.cfg.Prompts == nil {
 		return nil, nil, fmt.Errorf("evaluator prompt resolver is nil")

@@ -95,6 +95,12 @@ func RunWithEval(ctx context.Context, a *agent.Agent, cfg EvalLoopConfig, opts .
 	if input == nil {
 		return nil, nil, fmt.Errorf("evaluation initial input is required")
 	}
+	// The evaluator judges context occupancy against a window. When it was not
+	// given one, use the window this session's turn loop compacts against, so
+	// "inherit_context=false" fires on the session's real limit instead of the
+	// model table's guess (unknown model names fell back to 128000 while the
+	// session ran with a 1000000 window).
+	cfg.Evaluator.UseContextWindow(a.ContextWindow())
 	var (
 		lastVerdict *Verdict
 		history     []Round
@@ -198,6 +204,11 @@ func RunWithEval(ctx context.Context, a *agent.Agent, cfg EvalLoopConfig, opts .
 				Model:          cfg.Evaluator.cfg.Model,
 				PromptResolver: cfg.Evaluator.cfg.Prompts,
 				Logger:         cfg.Evaluator.cfg.Logger,
+				// The first message survives compaction verbatim, but its rules
+				// also have to reach a summary of the rounds that followed it:
+				// without this the checkpoint states the goal and progress but
+				// drops the operator's constraints and acceptance criteria.
+				CustomInstructions: "Preserve the user's stated constraints, rules and acceptance criteria verbatim.",
 			}); err != nil {
 				cfg.Evaluator.cfg.Logger.Warnf("compact failed, falling back to reset: %s", err)
 				a.Reset()

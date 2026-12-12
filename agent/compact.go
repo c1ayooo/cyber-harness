@@ -91,8 +91,21 @@ func compactHistory(ctx context.Context, cfg CompactConfig, msgs []*aop.Message)
 
 	tokensBefore := estimateAllTokens(msgs)
 	cut := findCompactionCut(msgs, cfg.KeepRecentTokens)
-	if cut.FirstKept <= 0 {
+	// The first message is the session's brief: the task statement with the
+	// rules, constraints and acceptance criteria the operator wrote there. It is
+	// kept verbatim below, so a cut that leaves only that message on the
+	// summarized side has nothing to summarize. Summarizing it replaced the
+	// brief with a lossy paraphrase, and the `## Constraints` section did not
+	// exist to carry those rules forward.
+	if cut.FirstKept <= 1 {
 		return nil, nil, fmt.Errorf("nothing to compact (context already fits in %d tokens)", cfg.KeepRecentTokens)
+	}
+	// cut.TurnStart may be the first message itself when the cut landed inside
+	// a turn that starts the conversation; the preserved first message is not
+	// part of what gets summarized.
+	turnStart := cut.TurnStart
+	if turnStart < 1 {
+		turnStart = 1
 	}
 
 	summaryLimit := cfg.ReserveTokens * 4 / 5
@@ -105,9 +118,9 @@ func compactHistory(ctx context.Context, cfg CompactConfig, msgs []*aop.Message)
 	var summary string
 	if cut.SplitTurn {
 		summary = "No prior history."
-		if cut.TurnStart > 0 {
+		if turnStart > 1 {
 			var err error
-			summary, err = summarizeConversation(ctx, cfg.Provider, cfg.Model, cfg.PromptResolver, cfg.Logger, prompt.CompactRequest, msgs[:cut.TurnStart], cfg.CustomInstructions, summaryLimit)
+			summary, err = summarizeConversation(ctx, cfg.Provider, cfg.Model, cfg.PromptResolver, cfg.Logger, prompt.CompactRequest, msgs[1:turnStart], cfg.CustomInstructions, summaryLimit)
 			if err != nil {
 				return nil, nil, fmt.Errorf("compact history summarize: %w", err)
 			}
@@ -120,7 +133,7 @@ func compactHistory(ctx context.Context, cfg CompactConfig, msgs []*aop.Message)
 			prefixLimit = cfg.MaxTokens
 		}
 		prefixSummary, err := summarizeConversation(
-			ctx, cfg.Provider, cfg.Model, cfg.PromptResolver, cfg.Logger, prompt.CompactPrefix, msgs[cut.TurnStart:cut.FirstKept], "", prefixLimit,
+			ctx, cfg.Provider, cfg.Model, cfg.PromptResolver, cfg.Logger, prompt.CompactPrefix, msgs[turnStart:cut.FirstKept], "", prefixLimit,
 		)
 		if err != nil {
 			return nil, nil, fmt.Errorf("compact turn prefix summarize: %w", err)
@@ -128,7 +141,7 @@ func compactHistory(ctx context.Context, cfg CompactConfig, msgs []*aop.Message)
 		summary += "\n\n---\n\n**Turn Context (split turn):**\n\n" + prefixSummary
 	} else {
 		var err error
-		summary, err = summarizeConversation(ctx, cfg.Provider, cfg.Model, cfg.PromptResolver, cfg.Logger, prompt.CompactRequest, msgs[:cut.FirstKept], cfg.CustomInstructions, summaryLimit)
+		summary, err = summarizeConversation(ctx, cfg.Provider, cfg.Model, cfg.PromptResolver, cfg.Logger, prompt.CompactRequest, msgs[1:cut.FirstKept], cfg.CustomInstructions, summaryLimit)
 		if err != nil {
 			return nil, nil, fmt.Errorf("compact summarize: %w", err)
 		}
@@ -137,7 +150,8 @@ func compactHistory(ctx context.Context, cfg CompactConfig, msgs []*aop.Message)
 	summaryMsg := provider.TextMessage("user",
 		"The conversation history before this point was compacted into the following summary:\n\n<summary>\n"+
 			summary+"\n</summary>")
-	newMsgs := make([]*aop.Message, 0, 1+len(msgs)-cut.FirstKept)
+	newMsgs := make([]*aop.Message, 0, 2+len(msgs)-cut.FirstKept)
+	newMsgs = append(newMsgs, msgs[0])
 	newMsgs = append(newMsgs, summaryMsg)
 	newMsgs = append(newMsgs, msgs[cut.FirstKept:]...)
 	tokensAfter := estimateAllTokens(newMsgs)
@@ -147,7 +161,7 @@ func compactHistory(ctx context.Context, cfg CompactConfig, msgs []*aop.Message)
 	return newMsgs, &CompactResult{
 		TokensBefore: tokensBefore,
 		TokensAfter:  tokensAfter,
-		KeptMessages: len(msgs) - cut.FirstKept,
+		KeptMessages: len(msgs) - cut.FirstKept + 1,
 	}, nil
 }
 

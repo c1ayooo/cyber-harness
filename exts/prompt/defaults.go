@@ -200,6 +200,9 @@ Use this exact format:
 ## Goal
 [What the user is trying to accomplish.]
 
+## Constraints
+[Rules, constraints and acceptance criteria the user stated, quoted verbatim; "none stated" if there are none.]
+
 ## Progress
 ### Done
 - [x] [Completed work]

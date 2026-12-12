@@ -746,6 +746,72 @@ checkout.
     Log output only: no request shape, retry schedule, tool schema or stored
     data change.
 
+30. **`fix(evaluator): judge context occupancy against the session window`**
+    (2026-12-12, Saker eval diagnostics)
+    `agent/evaluator/{evaluator.go,loop.go}`,
+    `agent/evaluator/context_window_test.go` (new).
+    Root cause: `NewLoopConfigWithInput` built the evaluator without a context
+    window, so `New` resolved one from the model table and fell back to
+    `agent.DefaultContextWindow` (128000) for any name the table does not list.
+    The evaluator prompt's `inherit_context` rule (>80% false, >50% normally
+    false) was applied to that figure while the session ran with its configured
+    1,000,000-token window. In Saker's logs nine runs each compacted once
+    immediately after an evaluation round, at 5.7%-17.4% of the real window
+    (median 12.4%); the judgement against 128000 read those as 45%-136%. The
+    evaluator's request never reached the run log, so this could only be
+    reconstructed from the compactions. `RunWithEval` now adopts
+    `a.ContextWindow()` — the value the turn loop compacts against — when the
+    evaluator was not given a window of its own; an explicitly configured
+    evaluator window is left alone. Each `Evaluate` records one line with the
+    judged token count, the window and the occupancy percentage (numbers only,
+    never the trace). `inherit_context` thresholds, `MaxTokens`, retries and the
+    request shape are unchanged.
+    Tests: `go test ./agent/evaluator -count=1`, including
+    `TestRunWithEvalUsesTheSessionContextWindow` (session window 1000000 and
+    model `glm-5.2[1m]`; the old code rendered `/128000`),
+    `TestRunWithEvalKeepsAnEvaluatorContextWindow` (explicit 64000 survives) and
+    `TestEvaluateLogsContextUsageNumbers` (the log line carries the token count,
+    1000000 and the computed percentage).
+    Rollback: remove the `UseContextWindow` call from `RunWithEval` and the
+    occupancy log line in `Evaluate`. No request, retry or stored-data change.
+
+31. **`fix(compact): keep the session brief and its constraints through compaction`**
+    (2026-12-12, Saker eval diagnostics)
+    `agent/compact.go`, `agent/evaluator/loop.go`, `exts/prompt/defaults.go`,
+    `agent/compact_test.go`, `agent/session/runtime_test.go`,
+    `exts/prompt/extension_test.go`, `agent/evaluator/compact_instructions_test.go`
+    (new).
+    Root cause: `compactHistory` summarized every message before the cut,
+    including the first user message. In a Saker executor session that message
+    is the brief: the built-in constraints, the fact-writing rules and the
+    acceptance criteria in the operator's own words. The summary prompt had no
+    constraints column, so compaction replaced the brief with a lossy
+    paraphrase and the resumed executor worked from a summary of its own rules;
+    the evaluation loop additionally compacted with no `CustomInstructions` at
+    all. The first message is now kept verbatim (same message, before the
+    summary) and only the messages after it and before the cut are summarized;
+    a cut that leaves only the first message reports the existing "nothing to
+    compact". `compactRequestPrompt` gained `## Constraints` between `## Goal`
+    and `## Progress` (user-stated rules and acceptance criteria quoted
+    verbatim, `none stated` otherwise), and the evaluation loop's compaction
+    passes a non-empty `CustomInstructions` asking for those constraints
+    verbatim. `CompactResult.KeptMessages` counts the preserved first message.
+    All callers (`Agent.Compact`, `runAutoCompaction`, the evaluation loop) go
+    through the one `compactHistory` path.
+    Tests: `go test ./agent ./agent/session ./exts/prompt ./agent/evaluator
+    -count=1`. `TestCompactHistoryKeepsTheFirstMessageVerbatim` (byte-identical
+    `messages[0]`, summary second, tail unchanged; old code produced 3 messages
+    with the brief summarized),
+    `TestCompactHistoryReportsNothingWhenOnlyTheFirstMessagePrecedesTheCut`
+    (old code made a summary request and succeeded) and
+    `TestCompactRequestPromptCarriesTheConstraintsSection` pin the agent and
+    prompt halves. Existing threshold/overflow and `/compact` rotation tests
+    were refitted to the retained-first-message shape.
+    Rollback: restore the previous `compactHistory` slicing, drop the
+    `## Constraints` column and the evaluation loop's `CustomInstructions`.
+    No stored data is migrated; existing session files compact again on their
+    next compaction.
+
 ## Superseded patches
 
 These commits were on `saker/fixes` and are intentionally **not** carried after

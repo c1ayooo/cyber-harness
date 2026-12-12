@@ -672,7 +672,15 @@ func TestCompactRotatesAndPersistsOnlyCompactedContext(t *testing.T) {
 	_, runtime, output := newPersistenceRuntimeWithMode(t, option, provider, true)
 	runtime.agentConfig.Compaction = agent.CompactionSettings{KeepRecentTokens: 20, ReserveTokens: 64}
 	long := strings.Repeat("history ", 120)
-	messages := []*aop.Message{providerapi.TextMessage("user", long+"one"), providerapi.TextMessage("assistant", long+"two"), providerapi.TextMessage("user", long+"three"), providerapi.TextMessage("assistant", "recent answer")}
+	// The first message is the session brief and must survive compaction, so the
+	// fixture carries enough history after it for the cut to discard some.
+	messages := []*aop.Message{
+		providerapi.TextMessage("user", long+"one"),
+		providerapi.TextMessage("assistant", long+"two"),
+		providerapi.TextMessage("assistant", long+"three"),
+		providerapi.TextMessage("user", long+"four"),
+		providerapi.TextMessage("assistant", "recent answer"),
+	}
 	session, err := runtime.OpenSession(context.Background(), SessionOptions{ID: "main-repl", Messages: messages})
 	if err != nil {
 		t.Fatal(err)
@@ -706,8 +714,12 @@ func TestCompactRotatesAndPersistsOnlyCompactedContext(t *testing.T) {
 	if data.SessionID != newID || len(data.Messages) != len(compacted) {
 		t.Fatalf("compacted resume data = %#v, want %d messages", data, len(compacted))
 	}
-	if strings.Contains(persistenceMessagesText(data.Messages), long+"one") {
+	persisted := persistenceMessagesText(data.Messages)
+	if strings.Contains(persisted, long+"two") {
 		t.Fatal("compacted resume context retained discarded history")
+	}
+	if !strings.Contains(persisted, long+"one") {
+		t.Fatal("compacted resume context dropped the session's first message")
 	}
 }
 

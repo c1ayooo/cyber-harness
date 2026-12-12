@@ -153,3 +153,29 @@ func TestDefaultPromptEscapesSkillMetadata(t *testing.T) {
 		}
 	}
 }
+
+// A checkpoint summary without a constraints column loses the rules and
+// acceptance criteria the operator wrote, which is what a resumed executor is
+// judged against. The section must sit between the goal and the progress so the
+// summarizer cannot treat it as part of the continuation data.
+func TestCompactRequestPromptCarriesTheConstraintsSection(t *testing.T) {
+	result := buildDefaultPrompt(t, agentprompt.Context{
+		Target:     agentprompt.CompactRequest,
+		Compaction: agentprompt.CompactionContext{CustomInstructions: "focus on the findings"},
+	})
+	goal := strings.Index(result, "## Goal")
+	constraints := strings.Index(result, "## Constraints")
+	progress := strings.Index(result, "## Progress")
+	if goal < 0 || constraints < 0 || progress < 0 || !(goal < constraints && constraints < progress) {
+		t.Fatalf("constraints section is not between goal and progress:\n%s", result)
+	}
+	for _, want := range []string{
+		"quoted verbatim",
+		"none stated",
+		"Additional focus: focus on the findings",
+	} {
+		if !strings.Contains(result, want) {
+			t.Fatalf("compact request prompt missing %q:\n%s", want, result)
+		}
+	}
+}

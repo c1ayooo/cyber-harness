@@ -174,14 +174,17 @@ func TestCompactHistorySummarizesOversizedTurnPrefix(t *testing.T) {
 	if len(llm.requestsSnapshot()) != 1 {
 		t.Fatalf("summary requests = %d, want one turn-prefix request", len(llm.requestsSnapshot()))
 	}
-	if len(compacted) != 2 || compacted[1].Role != "assistant" || messageContent(compacted[1]) != "recent suffix" {
+	// The first message is preserved verbatim; the split turn's remainder is
+	// summarized into the message that follows it.
+	if len(compacted) != 3 || compacted[0] != messages[0] ||
+		compacted[2].Role != "assistant" || messageContent(compacted[2]) != "recent suffix" {
 		t.Fatalf("compacted messages = %#v", compacted)
 	}
-	if !strings.Contains(messageContent(compacted[0]), "Turn Context (split turn)") ||
-		!strings.Contains(messageContent(compacted[0]), "prefix checkpoint") {
-		t.Fatalf("split-turn summary = %q", messageContent(compacted[0]))
+	if !strings.Contains(messageContent(compacted[1]), "Turn Context (split turn)") ||
+		!strings.Contains(messageContent(compacted[1]), "prefix checkpoint") {
+		t.Fatalf("split-turn summary = %q", messageContent(compacted[1]))
 	}
-	if result.KeptMessages != 1 {
+	if result.KeptMessages != 2 {
 		t.Fatalf("compact result = %+v", result)
 	}
 }
@@ -252,10 +255,14 @@ func TestRunAutomaticallyCompactsBeforeThresholdRequest(t *testing.T) {
 			KeepRecentTokens: 20,
 		},
 	})
-	agent.LoadMessages([]*aop.Message{
+	// The first message stays in context, so it must fit the small test window
+	// beside the retained tail; the old history after it is what overflows.
+	loaded := []*aop.Message{
+		msg("user", "task brief"), msg("assistant", long),
 		msg("user", long), msg("assistant", long),
 		msg("user", long), msg("assistant", long),
-	})
+	}
+	agent.LoadMessages(loaded)
 
 	result, err := agent.Run(context.Background(), TextInput("continue"))
 	if err != nil {
@@ -274,10 +281,13 @@ func TestRunAutomaticallyCompactsBeforeThresholdRequest(t *testing.T) {
 	if got, want := requests[1].MaxTokens, 20; got != want {
 		t.Fatalf("turn-prefix max_tokens = %d, want %d", got, want)
 	}
-	firstContent := provider.MessageText(result.Messages[0])
-	if len(result.Messages) < 3 ||
-		!strings.Contains(firstContent, "history checkpoint") ||
-		!strings.Contains(firstContent, "turn-prefix checkpoint") {
+	// The session's first message survives; the checkpoint follows it.
+	if len(result.Messages) < 3 || result.Messages[0] != loaded[0] {
+		t.Fatalf("compacted messages = %#v", result.Messages)
+	}
+	summaryContent := provider.MessageText(result.Messages[1])
+	if !strings.Contains(summaryContent, "history checkpoint") ||
+		!strings.Contains(summaryContent, "turn-prefix checkpoint") {
 		t.Fatalf("compacted messages = %#v", result.Messages)
 	}
 	if len(result.NewMessages) != 2 {
@@ -334,8 +344,11 @@ func TestCompactHistoryRejectsTruncatedSummary(t *testing.T) {
 			FinishReason: "max_tokens",
 		}},
 	}}}
+	// One extra historical message after the preserved first message, or the cut
+	// would leave only the first message to summarize and report nothing to
+	// compact before any request is made.
 	messages := []*aop.Message{
-		msg("user", long), msg("assistant", long),
+		msg("user", long), msg("assistant", long), msg("assistant", long),
 		msg("user", "recent"), msg("assistant", "reply"),
 	}
 
@@ -371,4 +384,75 @@ func searchString(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+// The first message holds the session's brief: the task, the built-in
+// constraints and the acceptance criteria live only there. Compaction used to
+// summarize it into the checkpoint along with everything else, so the executor
+// resumed with a paraphrase of its own rules. It must survive byte-for-byte,
+// with the summary covering only what follows it.
+func TestCompactHistoryKeepsTheFirstMessageVerbatim(t *testing.T) {
+	long := strings.Repeat("x", 100000)
+	llm := &scriptedProvider{responses: []*provider.ChatCompletionResponse{
+		chatResponse(NewTextMessage("assistant", "history checkpoint")),
+	}}
+	brief := msg("user", "stay inside the built-in constraints; acceptance = evidence attached")
+	messages := []*aop.Message{
+		brief,
+		msg("assistant", long),
+		msg("user", long),
+		msg("assistant", "recent suffix"),
+	}
+
+	compacted, result, err := compactHistory(context.Background(), CompactConfig{
+		Provider: llm, Model: "custom", KeepRecentTokens: 20000,
+		ReserveTokens: 16384, MaxTokens: 16384, PromptResolver: compactionTestPrompts{},
+	}, messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(compacted) != 4 {
+		t.Fatalf("compacted messages = %d, want first message + summary + 2 retained: %#v", len(compacted), compacted)
+	}
+	if compacted[0] != messages[0] || messageContent(compacted[0]) != messageContent(brief) {
+		t.Fatalf("first message changed under compaction: %q", messageContent(compacted[0]))
+	}
+	if !strings.Contains(messageContent(compacted[1]), "history checkpoint") ||
+		!strings.Contains(messageContent(compacted[1]), "compacted into the following summary") {
+		t.Fatalf("second message is not the summary: %q", messageContent(compacted[1]))
+	}
+	if compacted[2] != messages[2] || compacted[3] != messages[3] {
+		t.Fatalf("retained tail changed: %#v", compacted[2:])
+	}
+	if result.KeptMessages != 3 {
+		t.Fatalf("compact result = %+v, want the first message counted as kept", result)
+	}
+}
+
+// When the cut leaves only the preserved first message on the summarized side
+// there is nothing to summarize. This used to summarize that single message
+// (including a session brief) instead of reporting "nothing to compact".
+func TestCompactHistoryReportsNothingWhenOnlyTheFirstMessagePrecedesTheCut(t *testing.T) {
+	long := strings.Repeat("x", 100000)
+	llm := &scriptedProvider{responses: []*provider.ChatCompletionResponse{
+		chatResponse(NewTextMessage("assistant", "should not be requested")),
+	}}
+	messages := []*aop.Message{
+		msg("user", long),
+		msg("assistant", "recent suffix"),
+	}
+
+	compacted, _, err := compactHistory(context.Background(), CompactConfig{
+		Provider: llm, Model: "custom", KeepRecentTokens: 20000,
+		ReserveTokens: 16384, MaxTokens: 16384, PromptResolver: compactionTestPrompts{},
+	}, messages)
+	if err == nil || !strings.Contains(err.Error(), "nothing to compact") {
+		t.Fatalf("compactHistory() error = %v, want nothing-to-compact", err)
+	}
+	if compacted != nil {
+		t.Fatalf("compacted messages = %#v, want none", compacted)
+	}
+	if requests := llm.requestsSnapshot(); len(requests) != 0 {
+		t.Fatalf("summary requests = %d, want none", len(requests))
+	}
 }
