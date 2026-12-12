@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"sort"
+	"sync"
 
 	coretool "github.com/chainreactors/cyber/core/tool"
 	"github.com/chainreactors/utils/proc"
@@ -31,6 +33,14 @@ func (t *BashTool) interpreterAttachment(script *syntax.File, execution *coretoo
 		go func() {
 			defer outputWriter.Close()
 			defer input.Close()
+			// An interpreter may return with background handlers still alive.
+			// Close admission, cancel and drain them before output or ownership
+			// is released; an abandoned command cannot outlive this session.
+			runCtx, cancelCommands := context.WithCancel(ctx)
+			defer cancelCommands()
+			var commandMu sync.Mutex
+			var commands sync.WaitGroup
+			active, closed := 0, false
 			stdout := joinedWriter(outputWriter, options.Stdout)
 			stderr := joinedWriter(outputWriter, options.Stderr)
 			runner, err := interp.New(
@@ -39,13 +49,22 @@ func (t *BashTool) interpreterAttachment(script *syntax.File, execution *coretoo
 				interp.StdIO(stdin, stdout, stderr),
 				interp.ExecHandlers(func(_ interp.ExecHandlerFunc) interp.ExecHandlerFunc {
 					return func(callCtx context.Context, argv []string) error {
+						commandMu.Lock()
+						if closed {
+							commandMu.Unlock()
+							return context.Canceled
+						}
+						commands.Add(1)
+						active++
+						commandMu.Unlock()
+						defer func() { commandMu.Lock(); active--; commandMu.Unlock(); commands.Done() }()
 						hc := interp.HandlerCtx(callCtx)
 						id, err := execution.WaitID(callCtx)
 						if err != nil {
 							return err
 						}
 						parent := &coretool.Execution{
-							ID: id, Dir: hc.Dir, Env: exportedShellEnv(hc.Env),
+							ID: id, Dir: hc.Dir, Env: exportedShellEnv(hc.Env), EnvComplete: true,
 							Stdin: hc.Stdin, Stdout: hc.Stdout, Stderr: hc.Stderr,
 						}
 						details, runErr := coretool.RunCommand(callCtx, t.registry, argv, parent)
@@ -76,7 +95,22 @@ func (t *BashTool) interpreterAttachment(script *syntax.File, execution *coretoo
 				}),
 			)
 			if err == nil {
-				err = runner.Run(ctx, script)
+				err = runScript(runCtx, runner, script)
+			}
+			commandMu.Lock()
+			closed = true
+			abandoned := active > 0
+			commandMu.Unlock()
+			cancelCommands()
+			commands.Wait()
+			if abandoned && ctx.Err() == nil {
+				fmt.Fprintln(stderr, "shell left unfinished background commands; canceled remaining work")
+				err = interp.ExitStatus(125)
+			}
+			// A child operation can surface context.Canceled for its parent's
+			// deadline. Preserve the session's authoritative cancellation cause.
+			if ctx.Err() != nil {
+				err = ctx.Err()
 			}
 			status := 0
 			var exit interp.ExitStatus
@@ -100,13 +134,32 @@ func (t *BashTool) interpreterAttachment(script *syntax.File, execution *coretoo
 	})
 }
 
+func runScript(ctx context.Context, runner *interp.Runner, script *syntax.File) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("shell interpreter failed: %v", recovered)
+		}
+	}()
+	return runner.Run(ctx, script)
+}
+
 func exportedShellEnv(env expand.Environ) []string {
-	var values []string
+	// Environ.Each may repeat a name: later values shadow earlier ones,
+	// including unset and unexported values. Filtering while appending would
+	// retain the inherited export even after the shell removed it.
+	exported := make(map[string]string)
 	env.Each(func(name string, value expand.Variable) bool {
 		if value.IsSet() && value.Exported {
-			values = append(values, name+"="+value.String())
+			exported[name] = value.String()
+		} else {
+			delete(exported, name)
 		}
 		return true
 	})
+	values := make([]string, 0, len(exported))
+	for name, value := range exported {
+		values = append(values, name+"="+value)
+	}
+	sort.Strings(values)
 	return values
 }

@@ -66,6 +66,7 @@ type Stream struct {
 	encoding     Encoding
 	writeTimeout time.Duration
 	pingInterval time.Duration
+	pongTimeout  time.Duration
 
 	writeMu   sync.Mutex
 	closeOnce sync.Once
@@ -99,6 +100,7 @@ func New(ctx context.Context, conn *websocket.Conn, options Options) (*Stream, e
 		encoding:     options.Encoding,
 		writeTimeout: options.WriteTimeout,
 		pingInterval: options.PingInterval,
+		pongTimeout:  options.PongTimeout,
 		done:         make(chan struct{}),
 	}
 	if options.PongTimeout > 0 {
@@ -124,6 +126,11 @@ func (s *Stream) Recv() (*aop.Envelope, error) {
 			s.markFailure(CloseReadFailed)
 		}
 		return nil, err
+	}
+	if s.pongTimeout > 0 {
+		if err := s.conn.SetReadDeadline(time.Now().Add(s.pongTimeout)); err != nil {
+			return nil, err
+		}
 	}
 	envelope := new(aop.Envelope)
 	switch s.encoding {
@@ -163,17 +170,44 @@ func (s *Stream) Send(envelope *aop.Envelope) error {
 		return fmt.Errorf("AOP WebSocket is closed")
 	default:
 	}
-	if s.writeTimeout > 0 {
-		if err := s.conn.SetWriteDeadline(time.Now().Add(s.writeTimeout)); err != nil {
+	// A slow link must not turn one large envelope into a write timeout: the
+	// deadline is renewed for every fragment, and the frame is written in
+	// bounded pieces so a slow peer can keep up without stalling the ping.
+	if err := s.renewWriteDeadline(); err != nil {
+		s.markFailure(CloseWriteFailed)
+		return err
+	}
+	writer, err := s.conn.NextWriter(frame)
+	if err != nil {
+		s.markFailure(CloseWriteFailed)
+		return err
+	}
+	for len(data) > 0 {
+		fragment := data[:min(len(data), writeFragmentBytes)]
+		if _, err := writer.Write(fragment); err != nil {
+			s.markFailure(CloseWriteFailed)
+			return err
+		}
+		data = data[len(fragment):]
+		if err := s.renewWriteDeadline(); err != nil {
 			s.markFailure(CloseWriteFailed)
 			return err
 		}
 	}
-	err = s.conn.WriteMessage(frame, data)
-	if err != nil {
+	if err := writer.Close(); err != nil {
 		s.markFailure(CloseWriteFailed)
+		return err
 	}
-	return err
+	return nil
+}
+
+const writeFragmentBytes = 32 << 10
+
+func (s *Stream) renewWriteDeadline() error {
+	if s.writeTimeout <= 0 {
+		return nil
+	}
+	return s.conn.SetWriteDeadline(time.Now().Add(s.writeTimeout))
 }
 
 // markFailure records the first local transport failure this stream saw.
@@ -254,8 +288,6 @@ func (s *Stream) monitor(ctx context.Context) {
 }
 
 func (s *Stream) ping() error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 	select {
 	case <-s.done:
 		return fmt.Errorf("AOP WebSocket is closed")

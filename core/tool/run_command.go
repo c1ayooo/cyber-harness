@@ -31,7 +31,13 @@ func RunCommand(ctx context.Context, registry CommandExecutor, argv []string, pa
 	if registry != nil && !strings.ContainsAny(name, `/\`) && registry.Has(name) {
 		return registry.Run(ctx, argv, parent)
 	}
-	env := mergeCommandEnvironment(os.Environ(), parent.Env)
+	// A complete environment is already resolved (the interpreter exports one)
+	// and must not inherit the host's variables again; otherwise Env is an
+	// override list on top of os.Environ.
+	env := append([]string{}, parent.Env...)
+	if !parent.EnvComplete {
+		env = mergeCommandEnvironment(os.Environ(), parent.Env)
+	}
 	resolved := name
 	if mapped, ok := posixDrivePath(name); ok {
 		resolved = mapped
@@ -46,6 +52,9 @@ func RunCommand(ctx context.Context, registry CommandExecutor, argv []string, pa
 	cmd.Dir = parent.Dir
 	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = parent.Stdin, parent.Stdout, parent.Stderr
+	if run, ok := ctx.Value(externalCommandRunnerKey{}).(ExternalCommandRunner); ok && run != nil {
+		return nil, run(ctx, cmd)
+	}
 	if err := runExternalCommand(ctx, cmd); err != nil {
 		return nil, err
 	}
