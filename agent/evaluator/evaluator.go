@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -200,16 +201,54 @@ func (e *Evaluator) call(ctx context.Context, systemPrompt, userPrompt string) (
 		return nil, resp.Usage, fmt.Errorf("no choices returned")
 	}
 
-	for _, call := range provider.MessageToolCalls(resp.Choices[0].Message) {
+	calls := provider.MessageToolCalls(resp.Choices[0].Message)
+	for _, call := range calls {
 		if call.Name == "verdict" {
 			var v Verdict
-			if err := json.Unmarshal(call.GetArguments().GetData(), &v); err != nil {
+			args := call.GetArguments().GetData()
+			if err := json.Unmarshal(args, &v); err != nil {
+				e.warnUnusableResponse(resp, len(args), "unmarshal verdict: "+err.Error())
 				return nil, resp.Usage, fmt.Errorf("unmarshal verdict: %w", err)
 			}
 			return &v, resp.Usage, nil
 		}
 	}
+	e.warnUnusableResponse(resp, toolArgumentBytes(calls), "model did not call verdict tool")
 	return nil, resp.Usage, fmt.Errorf("model did not call verdict tool")
+}
+
+// warnUnusableResponse records why a verdict could not be read without printing
+// the response body: the trace may contain target data. The finish reason, the
+// tool-argument byte count and the output token count are what separate a
+// truncated answer (finish_reason=length) from prose or a malformed tool call.
+// It is diagnostics only: retries, MaxTokens and the returned error are
+// unchanged.
+func (e *Evaluator) warnUnusableResponse(resp *provider.ChatCompletionResponse, argsBytes int, problem string) {
+	model := resp.Model
+	if model == "" {
+		model = e.cfg.Model
+	}
+	finish := "unknown"
+	if len(resp.Choices) > 0 && resp.Choices[0].FinishReason != "" {
+		finish = resp.Choices[0].FinishReason
+	}
+	outputTokens := "unknown"
+	if resp.Usage != nil {
+		outputTokens = strconv.FormatUint(resp.Usage.OutputTokens, 10)
+	}
+	e.cfg.Logger.Warnf("evaluator response unusable (%s): finish_reason=%s tool_args_bytes=%d output_tokens=%s model=%s",
+		problem, finish, argsBytes, outputTokens, model)
+}
+
+// toolArgumentBytes counts the argument payload of every tool call in the
+// answer. For a missing verdict call this is the whole tool traffic (0 when the
+// model answered in prose), which is still useful evidence.
+func toolArgumentBytes(calls []*aop.ToolCall) int {
+	total := 0
+	for _, call := range calls {
+		total += len(call.GetArguments().GetData())
+	}
+	return total
 }
 
 // buildProgress shows the evaluator what its earlier rounds asked for and what

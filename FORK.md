@@ -718,6 +718,34 @@ checkout.
     Rollback: restore the one attribute name. Prompt text only: no tool schema,
     protocol or stored data change.
 
+29. **`fix(evaluator): log the answer shape when the verdict cannot be parsed`**
+    (2026-12-12, Saker eval diagnostics)
+    `agent/evaluator/{evaluator.go,verdict_diag_test.go}`.
+    Root cause: the evaluator returns its judgement through one `verdict` tool
+    call and caps the answer at 2048 tokens (`MaxTokens`). When the arguments
+    are cut — or the model answers without the call — `call` returns
+    `unmarshal verdict: ...` / `model did not call verdict tool`, the round is
+    retried three times, and the run settles as `eval_error`. The only warning
+    carried the parse error, so a truncated answer could not be separated from
+    prose or a malformed call. Production had three runs end with
+    `evaluate failed after 3 attempts: unmarshal verdict: unexpected end of
+    JSON` while the executor's work was already in the ledger, and no answer to
+    inspect; a token cap used up by reasoning is the leading hypothesis, not a
+    measured cause. The failure path now logs the finish reason (when the
+    provider reports one), the tool-argument byte count, the output token count
+    and the answering model, and never the body (the trace may contain target
+    data). Behaviour is deliberately unchanged: `MaxTokens` stays 2048, retries
+    stay 3, and the returned error is the same.
+    Tests: `go test ./agent/evaluator -count=1`, including
+    `TestTruncatedVerdictWarningNamesTheResponseShape` (truncated JSON: the
+    warning names `finish_reason=length`, 8 argument bytes, 2048 output tokens
+    and `routed-model`; 3 attempts; same final error; raw arguments absent) and
+    `TestMissingVerdictWarningCountsToolArguments` (no `verdict` call: counts
+    every tool-call argument, reports absent usage as `unknown`).
+    Rollback: remove the two `warnUnusableResponse` calls and the two helpers.
+    Log output only: no request shape, retry schedule, tool schema or stored
+    data change.
+
 ## Superseded patches
 
 These commits were on `saker/fixes` and are intentionally **not** carried after
