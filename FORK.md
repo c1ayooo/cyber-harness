@@ -4,46 +4,41 @@ Saker uses the Hub and scan node from the `saker/fixes` branch of
 [kksty/cyber-harness](https://github.com/kksty/cyber-harness). Upstream lives at
 [chainreactors/cyber-harness](https://github.com/chainreactors/cyber-harness).
 
-## Remotes and branches
+## Maintenance map
 
-| Remote | Branch | Role |
-|---|---|---|
-| `upstream` | `master` | Upstream source |
-| `origin` | `master` | Merge base of the fork, published |
-| `origin` | `saker/fixes` | Maintained Saker fork |
+The Saker build uses the Hub and scan executables from this checkout.
+The scan distribution owns the session and extension graph in
+[`profile.go`](cmd/cyber-scan/profile.go) and [`extensions.go`](cmd/cyber-scan/extensions.go).
+The embedded [Go kit](pkg/harness/harness.go) has its own configuration.
+Changing that configuration alone does not change the scan executable.
 
-`master` is not a mirror of upstream: it carries the fork's patches (see
-[Local patches](#local-patches)), merged through `chore/harness-sync`, and
-`saker/fixes` adds the fork-only commits on top of it. `master` may lag
-`upstream/master` by the commits not merged yet, so compare both sides before
-assuming either one is current. The maintained fork uses merge commits and
-fast-forward updates.
+| Question | Start here |
+| --- | --- |
+| Which code is included locally or published? | [Sync upstream](#sync-upstream) |
+| Which contracts differ from upstream? | [Local patches](#local-patches), identified by stable numbers |
+| What changed during previous merges? | [Merge history](#merge-history) and [superseded patches](#superseded-patches) |
+| How do I verify the checkout and identify a build? | [Tests](#tests) and [build and deploy](#build-and-deploy) |
 
 ## Sync upstream
 
-Fetch the two remotes separately. Compare the published fork with upstream
-before creating a review worktree. `git cherry` can identify identical
-patches. For refactored code, compare the affected behavior and its tests.
+Compare the local `saker/fixes` branch with both `upstream/master` and
+`origin/saker/fixes`. Tracking refs reflect the last fetch. A published
+branch can lack local fixes even when its name matches the checkout.
 
 ```sh
-git fetch origin
-git fetch upstream
-git rev-list --left-right --count upstream/master...origin/saker/fixes
-git cherry upstream/master origin/saker/fixes
-git worktree add -b chore/harness-sync ../harness-sync origin/saker/fixes
-git -C ../harness-sync merge upstream/master
+git status -sb
+git rev-list --left-right --count upstream/master...saker/fixes
+git rev-list --left-right --count origin/saker/fixes...saker/fixes
+git cherry upstream/master saker/fixes
 ```
 
-For each merge conflict, check the upstream behavior and the contract the fork
-test protects. If upstream supersedes a patch, keep the upstream implementation
-and record the replacement in [Superseded patches](#superseded-patches).
-During review, compare the worktree with both parents and run the tests for
-the touched contracts.
+For each conflict, compare both parents with the merge result and run the
+affected contract tests. Record replaced patches under [Superseded patches](#superseded-patches).
+From the Saker checkout, check generated AOP files against this exact source
+tree with `go run ./cmd/saker-gate -check-aop-protos -harness-dir ../cyber-harness`.
+A skipped check leaves compatibility unverified.
 
-From the Saker checkout, compare its generated AOP files with the candidate
-fork using `go run ./cmd/saker-gate -check-aop-protos -harness-dir ../harness-sync`.
-Run the affected package tests before updating `saker/fixes`. Publish approved
-changes as a fast-forward of the remote fork branch.
+## Merge history
 
 On 2026-11-24, upstream `master` at `585d8643` was an ancestor of the
 published fork at `8f61e0d4`. The merge retained the upstream search extension
@@ -67,7 +62,29 @@ tests (`tools/mcp.ServerConfig` → `tools/mcp.Config`, `terminal.BashExecOption
 merge + fast-forward flow; all 12 generated AOP files still matched the Saker
 checkout.
 
+On 2026-12-12, upstream `master` at `9b0d42a6` was merged into `saker/fixes`
+(the fork was 61 commits ahead and 8 behind at the time). The eight upstream
+commits are #210 (relay data-plane SDK and gateway-gated skill), #214 (relay
+web-fetch guardrails), #217 (playwright drag-by/bounding-box), #218 (curl
+retry flags), #219 (terminal handler drain and interpreter panic recovery),
+#220 (aopws slow-link keepalive), #221 (host extension points: external
+command runner, EnvComplete, flow store, node OpenNamespaces) and #222
+(scanner files per execution). Conflicts: gogo/spray took upstream's
+per-execution resolution and the fork's duplicate normalizers were dropped
+(patch 6); core/tool combines upstream `EnvComplete`/`ExternalCommandRunner`
+with the fork's POSIX drive-letter lookup; aopws combines upstream fragmented
+writes/pong deadlines with the fork's close-frame reason; curl combines
+upstream retry and dump-header append with the fork's parent-directory/DevNull
+resolver and TLS floor; katana keeps the fork's per-invocation resolver plus
+upstream's root-sandbox switch; `cmd/cyber-scan` keeps the relay extension and
+the fork's `CYBER_EXCLUDE_TOOLS` composition. `go build ./...` and the affected
+package tests passed; all 15 generated AOP files still matched the Saker
+checkout (fingerprint `5eebdca2`).
+
 ## Local patches
+
+Numbers are stable identifiers used by commits and history; entries marked
+"Removed" point at [Superseded patches](#superseded-patches).
 
 1. **`fix(session): deliver continued turn input to the inbox`**
    `agent/session/session.go`.
@@ -134,21 +151,28 @@ checkout.
    The control plane and shell already pass the per-session working directory
    into Execution.Dir. Scanner commands instead resolved file flags against
    their shared startup Base.WorkDir, so a shell-created case/raw directory
-   existed while gogo wrote relative to the host root. Base.ResolvePaths now
-   uses execution directory, then invocation context, then startup default;
-   gogo, spray, zombie, neutron, proton, scan and katana use that boundary.
-   Existing path normalizers in gogo/katana are removed in favor of the common
-   resolver. No process-wide chdir or mutation of the shared command is used.
+   existed while gogo wrote relative to the host root. `toolargs.Base.ResolvePaths`
+   now resolves against the execution directory, then the invocation context,
+   then the startup default; katana, neutron, proton, scan and zombie use that
+   boundary, and the existing path normalizers in gogo/katana are gone.
+   Upstream #222 (merged 2026-12-12) implements the same per-execution rule for
+   gogo and spray as `Base.ExecutionDir` + the upstream `normalizeArgs` /
+   `ResolveRelativePaths`; the fork adopted that implementation for those two
+   commands and the fork's own gogo/spray `ResolvePaths` calls are removed. The
+   shared resolver stays because upstream does not cover the other five
+   commands and Saker's per-session workdir contract needs them.
+   No process-wide chdir or mutation of the shared command is used.
    Explicit native file arguments follow the command's shell directory,
    including after cd. This does not rewrite scanner-internal default config
    or scratch paths, and does not create missing output parent directories.
    A foreground proton with empty stdin reports missing input rather than
    a successful no-findings scan; explicit empty files remain valid input.
    Tests: actual gogo through shell and registry, loopback-only input/output,
-   shell cd, resolution precedence and concurrent calls; existing command and
-   terminal regressions. The gogo directory regression fails on the previous
-   binding and passes on the new one. Rollback: restore the previous checkout
-   and rebuild the executor; no user data migration is performed.
+   shell cd, resolution precedence and concurrent calls (`tools/toolargs`);
+   existing command and terminal regressions. The gogo directory regression
+   fails on the previous binding and passes on the new one. Rollback: restore
+   the previous checkout and rebuild the executor; no user data migration is
+   performed.
 
 7. **Null device arguments and environment contracts** (2026-11-06, Saker D129)
    Touch passed `/dev/null` to the built-in curl output flag on Windows.
@@ -257,16 +281,7 @@ checkout.
     Rollback: restore the prior fork revision and rebuild the executor; no
     session data or ledger migration is involved.
 
-13. **Accept Saker-owned provider metadata** (2026-11-15)
-    `pkg/config/options.go`.
-    Saker stores `paused`, `tier`, `fallback`, `max_concurrency` and
-    `api_keys` beside the harness fields in the operator's
-    `~/.cyber/cyber.yaml`. A standalone `aiscan` (or a test that reads the real
-    file) failed the strict config validator with
-    `unknown configuration field llm.providers[0].paused`. The struct now
-    accepts those keys and ignores them; Saker's filtered per-host runtime copy
-    still strips them, so provider behavior and secret handling are unchanged.
-    Test: `go test ./cmd/aiscan -run TestInboxHostRejectsRemoteTransport`.
+13. **Removed 2026-12-12 — see [Superseded patches](#superseded-patches).**
 
 14. **Isolate configuration-precedence tests from operator state** (2026-11-16)
     `pkg/config/loader_test.go`.
@@ -276,6 +291,10 @@ checkout.
     credentials in assertion output. Reuse the existing `isolatedContext`
     fixture for project, home, executable and environment discovery; supply
     only each test's synthetic environment through `Context.LookupEnv`.
+    `TestFullPriorityChain` had the same leak through `LoadAndApplyConfig` and
+    now uses the same fixture; the caller-owned provider metadata that used to
+    make that test pass (see Superseded patches) is no longer accepted by the
+    strict config parser.
     No provider selection or runtime configuration behavior changes. Tests:
     `go test ./pkg/config ./agent/session -count=1`.
     Rollback: restore the previous `pkg/config/loader_test.go`; no executable
@@ -572,23 +591,7 @@ checkout.
     Rollback: restore the previous description string. Documentation only: no
     runtime behavior, tool schema or stored data changes.
 
-23. **`feat(harness): let embedded hosts exclude native tools`**
-    (2026-12-03, Saker embedded-host delegation)
-    `pkg/harness/{harness.go,harness_test.go}`.
-    Root cause: `harness.New` appended the native `subagent` tool whenever a
-    session runtime was configured. The only switch was `CYBER_EXCLUDE_TOOLS`,
-    parsed in `cmd/cyber-scan`, so a library embedder using `pkg/harness` could
-    not keep the tool out — for example a host that owns its own delegation
-    ledger and accounts for child sessions itself. `Config.ExcludeTools []string`
-    now omits model-facing tools by name with the same case-insensitive,
-    trimmed vocabulary as the scan-node variable. Only the tool registration is
-    skipped; the subagent extension and its definitions stay installed for other
-    consumers, and scan-node behavior is unchanged.
-    Tests: `go test ./pkg/harness`; the new
-    `TestSessionHarnessExcludeToolsOmitsTheSubagentTool` fails on the previous
-    constructor for the excluded case.
-    Rollback: leave `Config.ExcludeTools` empty. No default behavior, tool
-    schema or stored data changes.
+23. **Removed 2026-12-12 — see [Superseded patches](#superseded-patches).**
 
 24. **`fix(hub): persist the browser IOA store next to the hub database`**
     (2026-12-03, Saker message continuity)
@@ -734,12 +737,13 @@ checkout.
     measured cause. The failure path now logs the finish reason (when the
     provider reports one), the tool-argument byte count, the output token count
     and the answering model, and never the body (the trace may contain target
-    data). Behaviour is deliberately unchanged: `MaxTokens` stays 2048, retries
-    stay 3, and the returned error is the same.
+    data). This patch only records the shape; the recovery policy for a
+    truncated answer is patch 34 (one output-budget escalation instead of three
+    identical retries).
     Tests: `go test ./agent/evaluator -count=1`, including
     `TestTruncatedVerdictWarningNamesTheResponseShape` (truncated JSON: the
     warning names `finish_reason=length`, 8 argument bytes, 2048 output tokens
-    and `routed-model`; 3 attempts; same final error; raw arguments absent) and
+    and `routed-model`; raw arguments absent) and
     `TestMissingVerdictWarningCountsToolArguments` (no `verdict` call: counts
     every tool-call argument, reports absent usage as `unknown`).
     Rollback: remove the two `warnUnusableResponse` calls and the two helpers.
@@ -848,6 +852,77 @@ checkout.
     unconditional `a.Reset()` in the evaluation loop. No stored data or
     protocol change.
 
+33. **`fix(web): close an archived child session through its node`**
+    (2026-12-12, Saker park continuity; incident `r_ubdgfto`)
+    `pkg/web/api/session.go`, `pkg/web/service/store_sqlite.go`,
+    `pkg/web/api/session_test.go`, `pkg/web/service/child_session_test.go`.
+    Root cause: a background subagent session is created by the native tool
+    inside the agent process, so the hub archives its events on the parent's
+    timeline but has no `chat_sessions` row for it. `Sessions.CloseSession`
+    looked the id up in the store first and answered `NOT_FOUND` without
+    dispatching, so a control plane that parks a run and closes the delegated
+    sessions it observed as ids could not stop them: the node was never told,
+    and the children kept emitting events after the parent settled (Saker
+    `r_ubdgfto`: child events continued 541s after the settlement; the caller
+    gives up silently after its close budget).
+    Shape: the optional `api.ChildSessionRouter` store capability resolves a
+    child session to the node from its archived route
+    (`ChildSessionNode` resolves distinct parent node IDs across archived events).
+    Multiple nodes for one child ID cause an error before dispatch. On a store
+    `sql.ErrNoRows`, `CloseSession` uses it and dispatches the ordinary
+    `CloseAgentSession` to that node; a routed id returns `Accepted` with the
+    child id, `closed` state and node id (no row is invented, so child sessions
+    never appear in the session list). An id the store cannot route keeps the
+    old `NOT_FOUND` answer and never reaches a node. Stores that do not
+    implement the capability behave exactly as before.
+    Closing the parent session already cancelled and drained its attached
+    children: `agent/session/close_cancel_test.go` pins that a parent close
+    cancels an in-flight attached child run and releases both identities, and
+    the close cascade reaches runs through `sessionState.admit`'s
+    `context.AfterFunc`, so no session-layer change was needed.
+    Tests: `go test ./pkg/web/api ./pkg/web/service ./agent/session -count=1`.
+    `TestCloseSessionDispatchesArchivedChildSessionToItsNode` fails on the
+    previous code with `NOT_FOUND` and zero dispatches;
+    `TestChildSessionNodeResolvesTheParentNode` pins route resolution and the
+    root/unknown negatives. `TestChildSessionNodeRejectsAmbiguousOwnership`
+    covers duplicate child IDs across nodes.
+    Rollback: drop the optional interface branch and the store method; a store
+    `NOT_FOUND` again rejects child ids. No stored schema or protocol change.
+
+34. **`fix(evaluator): stop paying for identical truncated-verdict retries`**
+    (2026-12-12, Saker evaluation cost; `r_ttggmph`, `r_6lz733o`, `r_jqka3xe`,
+    `r_mefpbis`)
+    `agent/evaluator/evaluator.go`, `agent/provider/types.go`, `agent/loop.go`,
+    `agent/evaluator/verdict_diag_test.go`.
+    Root cause: the verdict is one tool call with a 2048-token `MaxTokens`.
+    Reasoning-heavy models were cut mid-arguments
+    (`finish_reason=length` → `unmarshal verdict: unexpected end of JSON`),
+    and `Evaluate` retried the identical request `MaxRetries` times with a 1s/2s
+    backoff. Truncation is not transient: the same budget reproduces it, and
+    every attempt bills the whole evaluator context again. Four Saker runs
+    spent 1.46M-6.15M tokens each before settling as `eval_failed`.
+    Shape: `provider.OutputLimitFinishReason` is the shared spelling table
+    (`length`/`max_tokens`/`max_output_tokens`; the agent loop's private helper
+    now delegates to it). `call` marks a cut-off answer with
+    `errVerdictTruncated` after the existing shape warning. `Evaluate` handles
+    that sentinel apart from transient failures: it retries exactly once with
+    `verdictTruncatedMaxTokens` (8192) and a compact-answer instruction
+    appended to the user prompt (one short sentence for `reason` and
+    `feedback`). Any failure on that larger request ends evaluation.
+    Before escalation, ordinary failures retain their existing retry budget.
+    The decoder requires all five non-null schema fields, including explicit
+    false values. Incomplete objects cannot silently produce a verdict.
+    Tests: `go test ./agent/evaluator -count=1`.
+    `TestTruncatedVerdictWarningNamesTheResponseShape` now pins 2 calls, the
+    2048→8192 escalation, the compact instruction and the unchanged shape
+    warning; `TestTruncatedVerdictSucceedsAfterTheEscalatedRetry` pins the
+    recovered path and that both attempts' tokens are counted.
+    `TestVerdictRequiredFields` covers missing and null fields.
+    `TestVerdictMixedFailureStopsAfterEscalation` checks the final request
+    count and cumulative usage when the second error changes type.
+    Rollback: remove the sentinel branch, the two constants and the provider
+    helper delegate; retries return to the identical-request loop.
+
 ## Superseded patches
 
 These commits were on `saker/fixes` and are intentionally **not** carried after
@@ -864,6 +939,30 @@ the 2026-11-09 rebase. Do not reintroduce them without new evidence.
   `tmux send-keys` contract. The upstream tests are
   `tools/terminal/interpreter_test.go`; verify with
   `go test ./tools/terminal`. The regression history is recorded in the fork commits.
+
+- **`fix(config): accept Saker-owned provider metadata`** (removed 2026-12-12).
+  The patch tolerated `llm.providers[].paused`, `tier`, `fallback`,
+  `max_concurrency` and `api_keys` in `pkg/config`. Those are Saker's admission
+  and scheduling metadata: Saker's own settings writer deletes `llm.providers`
+  and those keys before it hands the harness a runtime document
+  (`internal/settings/runtime.go` in the Saker checkout), so no harness process
+  the product starts ever sees them. The only consumer was a standalone
+  `aiscan` reading the operator's `~/.cyber/cyber.yaml` directly, and that is a
+  caller-side configuration projection, not a harness field. Removing the
+  fields restores the strict parser; `pkg/config` no longer inherits the
+  operator's real file (`TestFullPriorityChain` now uses `isolatedContext`, see
+  patch 14). If a supported caller needs to read an operator file directly, it
+  must write a harness-only projection first, the way Saker already does for
+  every Hub and scan process. Verify with `go test ./pkg/config ./cmd/cyber-scan`.
+
+- **`feat(harness): let embedded hosts exclude native tools`** (removed
+  2026-12-12). `pkg/harness.Config.ExcludeTools` was a library-only switch for
+  keeping the native `subagent` tool out of a session. The product does not
+  embed `pkg/harness` (Saker runs the built Hub and scan binaries and sets
+  `CYBER_EXCLUDE_TOOLS=benchmark` in their environment, see Saker `hostEnv`),
+  so the library field had no consumer and duplicated the distribution switch
+  that `cmd/cyber-scan` already parses. The environment variable remains the
+  single exclusion surface. Verify with `go test ./pkg/harness ./cmd/cyber-scan`.
 
 Not adopted from upstream: the flat guardrail `Rules` embed added by #205. Upstream
 renamed `JEVConfig` to `Rules`, embedded it in `Config`, and moved
@@ -891,8 +990,9 @@ binaries. The scripts select platform tags and build `cmd/cyber-harness` and
 `cmd/cyber-scan`. Pass the directory of a review worktree explicitly when
 checking an upstream merge.
 
-Record the fork commit and AOP check with the build. Deployment is the built
-`saker` binary plus the data directory; `saker --help` lists every start flag.
+Record the fork commit, working tree state and AOP check with the build.
+Check both executables with `go version -m`. Disk metadata identifies the
+artifacts, while running processes may still use a previous build.
 
 ## Rule
 

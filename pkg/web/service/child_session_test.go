@@ -396,3 +396,96 @@ func TestParentSessionRotationKeepsOldChildOnItsTimeline(t *testing.T) {
 		t.Fatalf("new parent absorbed the old child's terminal: %+v", newRows)
 	}
 }
+
+// A delegated session has no chat_sessions row; the archived child route is the
+// only place the hub can learn which node serves it. CloseSession uses this
+// lookup so a parked run can close its background children by id.
+func TestChildSessionNodeResolvesTheParentNode(t *testing.T) {
+	store, err := NewSQLiteStore(t.TempDir()+"/child-node.db", ScanSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	createStoredSessionOnNode(t, store, "parent", "node-7")
+	started := childStartedEvent("child-a", "parent", "call-1")
+	if _, _, err := store.appendAOPEvent(context.Background(), aopEventRoute{
+		Timeline: "parent", Origin: "child-a", ParentToolCallID: "call-1",
+	}, started, 0); err != nil {
+		t.Fatal(err)
+	}
+	node, ok, err := store.ChildSessionNode(context.Background(), "child-a")
+	if err != nil || !ok || node != "node-7" {
+		t.Fatalf("ChildSessionNode(child-a) = %q, %v, %v; want node-7", node, ok, err)
+	}
+	if _, ok, err := store.ChildSessionNode(context.Background(), "missing-child"); ok || err != nil {
+		t.Fatalf("unknown child resolved: ok=%v err=%v", ok, err)
+	}
+	// A root session is not a delegated session; the child fallback must not
+	// claim it.
+	if _, ok, err := store.ChildSessionNode(context.Background(), "parent"); ok || err != nil {
+		t.Fatalf("root session resolved as a child: ok=%v err=%v", ok, err)
+	}
+}
+
+// The same child id on two nodes must never select a close target by event order.
+func TestChildSessionNodeRejectsAmbiguousOwnership(t *testing.T) {
+	s, err := NewSQLiteStore(t.TempDir()+"/children.db", ScanSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	for _, id := range []string{"a", "b"} {
+		createStoredSessionOnNode(t, s, "parent"+id, "node"+id)
+		ev := childStartedEvent("shared", "parent"+id, "call"+id)
+		ev.Id = "start" + id
+		if _, _, err := s.appendAOPEvent(ctx, aopEventRoute{Timeline: "parent" + id, Origin: "shared", ParentToolCallID: "call" + id}, ev, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if node, ok, err := s.ChildSessionNode(ctx, "shared"); ok || node != "" || err == nil {
+		t.Fatalf("ambiguous node=%q found=%v err=%v", node, ok, err)
+	}
+}
+
+// A subagent can spawn another subagent. Only the first level has no
+// chat_sessions row; the grandchild's parent is itself a native child, so its
+// SessionStarted must be routed through the parent chain to the root timeline.
+// Otherwise it is archived on its own id (which ChildSessionNode cannot join to
+// a session row) and a park can never close it.
+func TestNestedChildSessionArchivesOnRootAndResolvesItsNode(t *testing.T) {
+	store, err := NewSQLiteStore(t.TempDir()+"/nested.db", ScanSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	createStoredSessionOnNode(t, store, "root", "node-1")
+	_, pool, remote := childEventPool(t, store)
+
+	forwardEvent(t, pool, remote, "root-turn", childStartedEvent("child", "root", "call-1"))
+	forwardEvent(t, pool, remote, "grandchild-turn", childStartedEvent("grandchild", "child", "call-2"))
+	forwardEvent(t, pool, remote, "grandchild-turn", childUsageEvent("grandchild", "g-turn", 7))
+
+	rows := storedEventRows(t, store, "root")
+	if len(rows) != 3 {
+		t.Fatalf("root timeline rows = %d, want 3 (child and grandchild archived under root)", len(rows))
+	}
+	origins := map[string]string{}
+	for _, row := range rows {
+		origins[row.OriginSessionID] = row.ParentToolCallID
+	}
+	if origins["child"] != "call-1" || origins["grandchild"] != "call-2" {
+		t.Fatalf("nested provenance = %+v, want child/call-1 and grandchild/call-2", origins)
+	}
+	if rows := storedEventRows(t, store, "grandchild"); len(rows) != 0 {
+		t.Fatalf("grandchild events were archived on their own timeline: %+v", rows)
+	}
+	node, ok, err := store.ChildSessionNode(context.Background(), "grandchild")
+	if err != nil || !ok || node != "node-1" {
+		t.Fatalf("ChildSessionNode(grandchild) = %q, %v, %v; want node-1", node, ok, err)
+	}
+	route, ok, err := store.ChildSessionRoute(context.Background(), "node-1", "grandchild")
+	if err != nil || !ok || route.Timeline != "root" {
+		t.Fatalf("ChildSessionRoute(grandchild) = %+v, %v, %v; want timeline root", route, ok, err)
+	}
+}

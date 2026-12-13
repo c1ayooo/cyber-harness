@@ -55,8 +55,16 @@ func (s *Service) configWithRuntimeLLM(stored *types.DistributeConfig) *types.Di
 	if effective.Images != nil {
 		active.Images = proto.Bool(*effective.Images)
 	}
-	active.MaxTokens = int32(effective.MaxTokens)
-	active.ContextWindow = int32(effective.ContextWindow)
+	// A runtime projection that carries no limit must not erase the committed
+	// one. The old assignment always overwrote, so a store whose runtime option
+	// came from a launch flag or an environment value without limits broadcast
+	// zero to every node while the saved document said otherwise.
+	if effective.MaxTokens > 0 {
+		active.MaxTokens = int32(effective.MaxTokens)
+	}
+	if effective.ContextWindow > 0 {
+		active.ContextWindow = int32(effective.ContextWindow)
+	}
 	return distributed
 }
 

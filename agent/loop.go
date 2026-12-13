@@ -560,12 +560,7 @@ const truncatedToolCallError = "Tool call was not executed because the model res
 const invalidToolCallError = "Tool call was not executed because the model returned incomplete or invalid call metadata. Retry the tool call with a valid ID, name, and complete JSON object arguments."
 
 func isOutputLimitFinishReason(reason string) bool {
-	switch strings.ToLower(strings.TrimSpace(reason)) {
-	case "length", "max_tokens", "max_output_tokens":
-		return true
-	default:
-		return false
-	}
+	return provider.OutputLimitFinishReason(reason)
 }
 
 func rejectedToolResult(call *aop.ToolCall, message string) *aop.ToolResult {
