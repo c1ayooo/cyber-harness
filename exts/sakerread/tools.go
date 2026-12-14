@@ -35,7 +35,7 @@ const (
 
 	wakeOutputGuide = "返回 Saker 只读 CLI 的格式化文本：各段内每行一条 type=… 记录，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 表示本次输出被显示预算裁剪，各段有独立预算，某段被截断时该段内容不完整，下一段仍会继续输出。has_more/next_cursor 来自 focus 段的服务端分页（wake 本身没有 limit 参数）：truncated=true 时 next_cursor 为空，不要续读，按被截断的段落改用 saker_focus（更小 limit）、saker_board 或 saker_readiness 重读；truncated=false 且 has_more=true 时，把 next_cursor 原样作为 saker_focus 的 cursor 续读 focus 页。"
 
-	factsOutputGuide = "返回 Saker 只读 CLI 的格式化文本：每行一条 type=… 记录，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 表示本次输出被显示预算裁剪，has_more/next_cursor 是服务端分页，两者分开读：列表模式下 truncated=true 时 next_cursor 为空，不要续读，保持本次其他参数并改用更小的 limit 重试同一段；truncated=false 且 has_more=true 时，把 next_cursor 原样作为 cursor 续读下一页。ids 模式不分页（has_more=false、next_cursor 为空），此时 limit 不生效；若 ids 模式 truncated=true，请把 ids 拆成更小的批次重读。"
+	factsOutputGuide = "返回 Saker 只读 CLI 格式化文本：每行一条 type=… 记录，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 是显示预算裁剪；has_more/next_cursor 是服务端分页。列表模式：truncated=true 时 next_cursor 为空，保持其他参数改用更小 limit 重试；truncated=false 且 has_more=true 时把 next_cursor 原样作为 cursor 续读。ids 模式没有服务端分页（trailer 恒为 has_more=false、next_cursor 为空）：单个 id 的详情看 fact_doc/fact_evidence 行的 has_more、next_offset 与 notice 续读；未展示内容仍然存在，不要当成空事实、0 条或不存在。单条证据 ID 超过本页预算时该行 blocked=true、next_offset 为空，不要循环重试，改用 HTTP 或读原件。"
 
 	errorGuide = "非 0 退出返回错误文本，包含退出码与 CLI 的 stderr 原因；缺少 Saker 环境、超时或取消也返回明确错误文本。不要把失败当成空结果。仅 Saker 会话可用。"
 )
@@ -54,7 +54,7 @@ const (
 		paginatedOutputGuide +
 		errorGuide
 
-	factsToolDescription = "读取 Saker 事实。不带 ids 时列出事实，可按关键词、类型、来源意图过滤并分页；带 ids 时按 id 逐个读取详情（含正文 fact_doc 与证据 id fact_evidence），按 CLI 语义不分页，trailer 的 has_more=false 且 next_cursor 为空，此时忽略 q/kind/intent/limit/cursor。只读。参数均为可选：ids（事实 id 的字符串数组；传入时按 id 逐个读取详情，不分页）；q（关键词）；kind（事实类型）；intent（来源意图 id）；limit（正整数，每页条数，省略或 0 用 CLI 默认页大小）；cursor（上一页的 next_cursor，原样传回以续读下一页）。" +
+	factsToolDescription = "读取 Saker 事实。不带 ids 时列出事实，可按关键词、类型、来源意图过滤并分页；带 ids 时按 id 读取详情（正文 fact_doc、证据 id fact_evidence），只读。可选参数：ids（事实 id 数组）；列表模式用 q、kind、intent、limit、cursor；单个 id 详情用 doc_offset/doc_limit（正文字节窗口：起点、上限）与 evidence_offset/evidence_limit（证据 id 窗口：起点、个数）。ids 模式忽略 q/kind/intent/limit/cursor，trailer 的 has_more=false、next_cursor 为空。单个 id 默认自动分页到预算内：按 fact_doc/fact_evidence 的 next_offset 传 doc_offset 或 evidence_offset 续读；带任一 doc 参数只返回正文窗口，带任一 evidence 参数只返回证据窗口（元数据始终返回）。limit 是上限，实际可能因预算更小；offset/next_offset 分别是正文（输出中已归一换行/制表符的文本）的字节偏移和证据 id 的条数偏移。每次读取取当前版本，续读要核对 fact 行的 claim_version，变化时从 offset=0 重读，不拼接跨版本窗口。withheld=true 的 fact 行只给身份、撤回状态与原因，正文/证据未展示，不是空事实或不存在，也没有字段窗口。多个 id 只返回每个事实的有界预览；要读完某事实请单独传该 id；仅多 id 导致整页 truncated=true 时才拆批或逐个读取。单个 id 的单条记录本身超预算时不会建议拆 ids：用字段窗口续读、改用 HTTP 读该事实或读原件。" +
 		factsOutputGuide +
 		errorGuide
 
@@ -82,12 +82,16 @@ type focusArgs struct {
 }
 
 type factsArgs struct {
-	IDs    []string `json:"ids,omitempty" jsonschema:"description=事实 id 的字符串数组；传入时按 id 逐个读取详情，此时不分页且忽略 q/kind/intent/limit/cursor"`
-	Q      string   `json:"q,omitempty" jsonschema:"description=关键词过滤"`
-	Kind   string   `json:"kind,omitempty" jsonschema:"description=事实类型过滤"`
-	Intent string   `json:"intent,omitempty" jsonschema:"description=来源意图 id"`
-	Limit  int      `json:"limit,omitempty" jsonschema:"description=每页条数（正整数）；省略或 0 用 CLI 默认页大小"`
-	Cursor string   `json:"cursor,omitempty" jsonschema:"description=上一页的 next_cursor，原样传回以续读下一页"`
+	IDs            []string `json:"ids,omitempty" jsonschema:"description=事实 id 的字符串数组；传入时按 id 逐个读取详情，此时忽略 q/kind/intent/limit/cursor"`
+	Q              string   `json:"q,omitempty" jsonschema:"description=关键词过滤"`
+	Kind           string   `json:"kind,omitempty" jsonschema:"description=事实类型过滤"`
+	Intent         string   `json:"intent,omitempty" jsonschema:"description=来源意图 id"`
+	Limit          int      `json:"limit,omitempty" jsonschema:"description=每页条数（正整数）；省略或 0 用 CLI 默认页大小"`
+	Cursor         string   `json:"cursor,omitempty" jsonschema:"description=上一页的 next_cursor，原样传回以续读下一页"`
+	DocOffset      *int     `json:"doc_offset,omitempty" jsonschema:"description=单个 id 的正文起始字节偏移（非负整数；仅与恰好一个 ids 元素一起用；带任一 doc 参数只返回正文窗口）"`
+	DocLimit       *int     `json:"doc_limit,omitempty" jsonschema:"description=单个 id 本次返回正文字节上限（非负整数；0 表示按页面预算自动；实际可能更小）"`
+	EvidenceOffset *int     `json:"evidence_offset,omitempty" jsonschema:"description=单个 id 的证据 id 列表起始下标（非负整数；仅与恰好一个 ids 元素一起用；带任一 evidence 参数只返回证据窗口）"`
+	EvidenceLimit  *int     `json:"evidence_limit,omitempty" jsonschema:"description=单个 id 本次返回证据 id 个数上限（非负整数；0 表示按页面预算自动；实际可能更小）"`
 }
 
 type changesArgs struct {
@@ -216,6 +220,42 @@ func focusFlags(arguments string) ([]string, error) {
 	return flags, nil
 }
 
+// appendFactDetailFlags maps the single-id detail windows. The flags are only
+// valid with exactly one id: one record has its own offsets, so applying them
+// to several ids would silently give every id the same window. A caller with
+// several ids reads them one at a time (or pages the list) instead.
+func appendFactDetailFlags(flags []string, args factsArgs) ([]string, error) {
+	if args.DocOffset == nil && args.DocLimit == nil && args.EvidenceOffset == nil && args.EvidenceLimit == nil {
+		return flags, nil
+	}
+	if len(args.IDs) != 1 {
+		return nil, fmt.Errorf("doc_offset/doc_limit/evidence_offset/evidence_limit 只能与恰好一个 ids 元素一起使用；多个 id 请逐个读取")
+	}
+	appendValue := func(name, flag string, value *int) error {
+		if value == nil {
+			return nil
+		}
+		if *value < 0 {
+			return fmt.Errorf("%s 必须是非负整数，收到 %d", name, *value)
+		}
+		flags = append(flags, flag, strconv.Itoa(*value))
+		return nil
+	}
+	if err := appendValue("doc_offset", "--doc-offset", args.DocOffset); err != nil {
+		return nil, err
+	}
+	if err := appendValue("doc_limit", "--doc-limit", args.DocLimit); err != nil {
+		return nil, err
+	}
+	if err := appendValue("evidence_offset", "--evidence-offset", args.EvidenceOffset); err != nil {
+		return nil, err
+	}
+	if err := appendValue("evidence_limit", "--evidence-limit", args.EvidenceLimit); err != nil {
+		return nil, err
+	}
+	return flags, nil
+}
+
 func factsFlags(arguments string) ([]string, error) {
 	args, err := decodeArgs[factsArgs](arguments)
 	if err != nil {
@@ -248,6 +288,10 @@ func factsFlags(arguments string) ([]string, error) {
 	}
 	if args.Cursor != "" {
 		flags = append(flags, "--cursor", args.Cursor)
+	}
+	flags, err = appendFactDetailFlags(flags, args)
+	if err != nil {
+		return nil, err
 	}
 	return flags, nil
 }
