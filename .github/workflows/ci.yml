@@ -207,9 +207,12 @@ jobs:
 
       - name: Run unit tests with coverage
         run: |
-          test_args=(-timeout 5m)
+          # Under -race with coverage the two scanner packages (cmd/cyber-scan,
+          # exts/scanner) take three to four minutes on a fast machine and over
+          # five on a hosted runner; nothing hangs, the budget was too small.
+          test_args=(-timeout 20m)
           if [[ "${ACT:-}" == "true" ]]; then
-            test_args=(-timeout 10m -p 4)
+            test_args=(-timeout 20m -p 4)
           fi
           package_list="$(go list ./...)"
           # The product-process harness is intentionally manual-only.
