@@ -127,7 +127,7 @@ func buildCyberScanProfile(config config) (*cyberScanProfile, error) {
 	// Screening is selected explicitly and independently of acceleration.
 	guardrailValue := *guardrailConfig
 
-	graph, err := extensions(config.Base, loop, workDir, proxyExtension, guardrailValue)
+	graph, ptyOptions, err := extensions(config.Base, loop, workDir, proxyExtension, guardrailValue)
 	if err != nil {
 		return nil, fmt.Errorf("construct Cyber application: %w", err)
 	}
@@ -269,7 +269,7 @@ func buildCyberScanProfile(config config) (*cyberScanProfile, error) {
 		// and pauses on quota would undercount it. Saker reviews work through
 		// its decision log and handoff receipts instead. Embedders that want
 		// recaps can still compose exts/recap explicitly.
-		values = append(values, ptyext.New())
+		values = append(values, ptyext.New(ptyOptions...))
 		agentConfig := *config.Session
 		agentConfig.BaseSkills = append([]string{"cyber"}, agentConfig.BaseSkills...)
 		agentConfig.NodeName = nodeName

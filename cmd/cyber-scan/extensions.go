@@ -5,6 +5,11 @@ import (
 	"path/filepath"
 	"slices"
 
+	opsext "github.com/c1ayooo/4zops/extension"
+	githubtool "github.com/c1ayooo/4zops/github/tool"
+	opstool "github.com/c1ayooo/4zops/ops/tool"
+	wafslowdownext "github.com/c1ayooo/4zcontrol/extension/wafslowdown"
+	webshellext "github.com/c1ayooo/4zwebshell/extension"
 	"github.com/chainreactors/cyber/agent"
 	"github.com/chainreactors/cyber/agent/prompt"
 	"github.com/chainreactors/cyber/core/extension"
@@ -16,6 +21,7 @@ import (
 	okfext "github.com/chainreactors/cyber/exts/okf"
 	protonext "github.com/chainreactors/cyber/exts/proton"
 	proxyext "github.com/chainreactors/cyber/exts/proxy"
+	ptyext "github.com/chainreactors/cyber/exts/pty"
 	scannerext "github.com/chainreactors/cyber/exts/scanner"
 	searchext "github.com/chainreactors/cyber/exts/search"
 	subagentext "github.com/chainreactors/cyber/exts/subagent"
@@ -26,19 +32,20 @@ import (
 	"github.com/chainreactors/cyber/tools/scan"
 )
 
-// extensions returns the product's extensions in load order. Gateway binds
-// configuration to the existing owners before their consumers are loaded.
-func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxyext.Extension, guardrailConfig guardrailext.Config) ([]extension.Extension, error) {
+// extensions returns the product's extensions in load order, followed by the
+// options the PTY bridge is built with. Gateway binds configuration to the
+// existing owners before their consumers are loaded.
+func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxyext.Extension, guardrailConfig guardrailext.Config) ([]extension.Extension, []ptyext.Option, error) {
 	config.DataDir = cfg.ResolveDataDir(config.DataDir)
 	config.Scanner.Resources.CacheDir = filepath.Join(config.DataDir, "cache")
 
 	bundle, err := EmbeddedBundle()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	arsenal, err := arsenalext.New(filepath.Join(config.DataDir, "arsenal"), ToolSpec.ManagerOption(bundle))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	childEnv := map[string]string{"PATH": arsenal.BinPath() + string(os.PathListSeparator) + os.Getenv("PATH")}
 
@@ -46,13 +53,13 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 		Guardrail:  guardrailConfig,
 		Directory:  workDir,
 		SkillPaths: config.CLISkillPaths,
-		Terminal:   terminalext.Config{Environment: childEnv},
+		Terminal:   terminalext.Config{Environment: childEnv, HiddenCommands: []string{opsext.CommandName}},
 		Provider:   config.Provider,
 		Logger:     config.Logger,
 		Egress:     proxy,
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	discovery, passive := discoveryExtensions(config)
 	search := searchext.New(searchext.Options{TavilyKeys: config.TavilyKeys})
@@ -79,6 +86,36 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 	}
 	extensions = append(extensions, arsenal)
 
+	// 4zrcin product adapters. Managed WebShell (docs/webshell.md): one ledger
+	// in the control plane, two executors here. The ops node executor
+	// (docs/ops.md) is one command on the same operator command channel. It is
+	// hidden from model discovery, and its dialer is direct (Config.Proxy
+	// empty): it does not borrow the model-tool egress endpoint, whose per-call
+	// lease an ops task never carries.
+	extensions = append(extensions,
+		webshellext.New(webshellext.Config{NodeID: cfg.DefaultNodeID}),
+		opsext.New(opsext.Config{}))
+	opsExtension := extensions[len(extensions)-1].(*opsext.Extension)
+	ptyOptions := []ptyext.Option{
+		ptyext.WithOpener("ssh", opsExtension.TerminalOpener()),
+		ptyext.WithOpener("file", opsExtension.FileOpener()),
+	}
+	// WAF outbound slowdown (4zcontrol/extension/wafslowdown): after a
+	// confirmed WAF stop the control plane resumes the intent with a pacing
+	// payload on that one turn (wafpolicy's SlowdownExtension — JSON in a
+	// request extension, no protocol change), and this extension reads it off
+	// the run context (local patch 36) at tool.before. Composed
+	// unconditionally: a turn whose request carries no payload is never paced.
+	extensions = append(extensions, wafslowdownext.New())
+	// GitHub intelligence and ops connection registration are model tools the
+	// operator selects through agent.tools.
+	if optionalToolEnabled(config.OptionalTools, "github") {
+		extensions = append(extensions, githubtool.NewFromEnv())
+	}
+	if optionalToolEnabled(config.OptionalTools, "ops") {
+		extensions = append(extensions, opstool.NewFromEnv())
+	}
+
 	if !config.SkipEngines {
 		config.Scanner.Crawler = katana.Crawl
 		// CYBER_EXCLUDE_TOOLS=benchmark builds the scanner extension without
@@ -97,14 +134,14 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 	}
 	browser, err := browserExtension(config, workDir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if browser != nil {
 		extensions = append(extensions, browser)
 	}
 	record, err := recordExtension(config, workDir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if record != nil {
 		extensions = append(extensions, record)
@@ -115,7 +152,7 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 	if len(config.MCP.MCPServers) > 0 {
 		extensions = append(extensions, mcpext.New(config.MCP.MCPServers))
 	}
-	return extensions, nil
+	return extensions, ptyOptions, nil
 }
 
 func optionalToolEnabled(selected []string, name string) bool {

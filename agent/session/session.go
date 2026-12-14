@@ -23,6 +23,7 @@ import (
 	types "github.com/chainreactors/cyber/core/types"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/anypb"
 )
 
 const DefaultSessionPendingLimit = 64
@@ -100,6 +101,12 @@ type RunInput struct {
 	// empty session workspace (a resumed turn after a host restart) and is
 	// refused when it disagrees with one the session already has.
 	WorkDir string
+	// Extensions are the control-plane extensions this turn's request carried.
+	// The runtime interprets the ones it owns (run options, run goal, tool
+	// environment, workspace) into the fields above; these are handed to node
+	// extensions through the run context, so a product extension can carry
+	// per-turn state without a protocol change.
+	Extensions []*anypb.Any
 
 	automatic bool
 }
@@ -1484,6 +1491,9 @@ func (s *sessionState) executeRun(ctx context.Context, turnID string, input RunI
 	// shared BashTool base environment (that would leak one session's token to
 	// another on the same host).
 	ctx = operation.ContextWithToolEnv(ctx, input.ToolEnv)
+	// The same hand-off for the turn's other control-plane extensions: a node
+	// extension reads them where it already has a boundary.
+	ctx = operation.ContextWithTurnExtensions(ctx, input.Extensions)
 	if err := applyTurnWorkDir(s.agent, input.WorkDir); err != nil {
 		return nil, err
 	}

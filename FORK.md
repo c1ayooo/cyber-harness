@@ -1,5 +1,16 @@
 # Saker fork of cyber-harness
 
+> **4zrcin fork.** This repository is [4zrcin](https://github.com/c1ayooo/4zrcin)'s
+> harness, published at [c1ayooo/cyber-harness](https://github.com/c1ayooo/cyber-harness).
+> It is the `saker/fixes` branch of
+> [kksty/cyber-harness](https://github.com/kksty/cyber-harness) at `ba1ce04`,
+> plus the 4zrcin additions recorded as patches 33-37 in
+> [Local patches](#local-patches). Everything above them is the Saker fork as
+> published: to take a newer upstream, fast-forward `ba1ce04` to the new
+> `saker/fixes` head and re-apply the five patches. Every engine module the
+> build needs resolves to the project's own mirrors (patch 35), so no step of a
+> build reads a repository outside `c1ayooo/*` and the sibling checkouts.
+
 Saker uses the Hub and scan node from the `saker/fixes` branch of
 [kksty/cyber-harness](https://github.com/kksty/cyber-harness). Upstream lives at
 [chainreactors/cyber-harness](https://github.com/chainreactors/cyber-harness).
@@ -18,6 +29,11 @@ Saker uses the Hub and scan node from the `saker/fixes` branch of
 `upstream/master` by the commits not merged yet, so compare both sides before
 assuming either one is current. The maintained fork uses merge commits and
 fast-forward updates.
+
+> **4zrcin fork.** The table and the paragraph above describe the Saker fork's
+> remotes. Here `origin` is `c1ayooo/cyber-harness`, and its `master` is
+> `saker/fixes` at `ba1ce04` plus patches 33–37 (the note at the top), not the
+> merge base the table names.
 
 ## Sync upstream
 
@@ -847,6 +863,122 @@ checkout.
     Rollback: drop the `ErrCompactionSkipped` wrapping and restore the
     unconditional `a.Reset()` in the evaluation loop. No stored data or
     protocol change.
+
+33. **Assemble the 4zrcin product node adapters at the cyber-scan root**
+    (2026-12-13, 4zrcin)
+    `cmd/cyber-scan/extensions.go`, `cmd/cyber-scan/profile.go`,
+    `cmd/cyber-scan/mcp_test.go`, `go.mod`, `go.sum`, `cmd/audit/go.mod`,
+    `cmd/audit/go.sum`.
+    Why: 4zrcin's managed WebShell (`4zwebshell/extension`) and its remote
+    connections (`4zops/extension`: the `ops` command and the SSH terminal and
+    file-transfer sources it opens; `4zops/github/tool` and `4zops/ops/tool`: the
+    GitHub and connection-registration model tools) are adapters that live in
+    sibling modules and only exist on a node that composes them. The reference
+    distribution has no hook for them, so on the published fork the control
+    plane's webshell, ops, GitHub and terminal surfaces had nothing to talk to.
+    `extensions` now returns the PTY options beside the graph, and
+    `buildCyberScanProfile` builds the bridge with them (`WithOpener("ssh")`,
+    `WithOpener("file")`), still only under a session profile. The WebShell and
+    ops executors are composed unconditionally, as in 4zrcin's previous harness;
+    the two model tools follow `agent.tools` like `search` does. The prompt
+    surface of a configuration that selects neither is unchanged: the `ops`
+    command is hidden from Bash discovery (`HiddenCommands`), and patch 34 keeps
+    it from being driven from a model shell at all. Both nested modules carry
+    the sibling replaces, and `cmd/audit` re-pins the dependency versions the
+    adapters raise (pgx, mongo-driver, x/sys, go.uber.org/atomic).
+    Tests: `go test ./cmd/cyber-scan ./exts/pty ./exts/terminal` on this
+    checkout, and the adapters' own suites against it: `go test ./...` in
+    `4zops` and `4zwebshell`.
+    Rollback: revert the commit and restore the two module files. No stored data
+    or protocol change: the AOP schemas are the published ones.
+
+34. **Mark the operator's direct command on its context**
+    (2026-12-13, 4zrcin)
+    `core/tool/operator.go` (new), `core/tool/operator_test.go` (new),
+    `agent/session/protocol.go`.
+    Root cause: the `ops` command executes a request the control plane already
+    checked for scope, so it must never be reachable from a model bash session,
+    and the command registry deliberately has no caller-role field. The only
+    structural difference between the two callers is the entry point: the
+    operator's command arrives through the session protocol's `RunCommand`
+    handler. That handler now wraps its context with
+    `coretool.WithOperatorCommand`; the marker is a private context key, so
+    only code in this process can set it, and a command that must not be
+    reachable from model bash checks `coretool.IsOperatorCommand` instead of a
+    session title or any other caller-supplied string. A model tool call never
+    passes through the direct command channel, so it never carries the marker.
+    Tests: `go test ./core/tool ./agent/session`;
+    `TestOperatorCommandMarker` pins the four readings (bare, nil, unrelated
+    value, marked and derived). `4zops/extension` runs the command under the
+    marked context in its own suite.
+    Rollback: delete `core/tool/operator.go` and restore the bare `ctx` in the
+    handler. The `ops` command then refuses every call (it reads an unmarked
+    context as "not the operator").
+
+35. **Resolve every engine module to the project's mirrors**
+    (2026-12-13, 4zrcin)
+    `go.mod`, `cmd/audit/go.mod`.
+    Why: a build must not depend on an upstream repository staying public. A
+    `replace` is the only thing that decides where a module is fetched from, so
+    every `chainreactors/*` engine module, `projectdiscovery/katana` and
+    `wasilibs/go-re2` are replaced by the project's mirrors under `c1ayooo/*`:
+    the same commits as the published fork requires, except the six the project
+    patches itself (`gogo/v2`, `sdk`, `sdk/gogo`, `sdk/spray`, `sdk/zombie`,
+    `spray`, `zombie`), which are at the project's own commits. The published
+    fork's two replaces (`chainreactors/native`, `chainreactors/katana`) are
+    folded into the same block. A replace does not propagate through a module
+    replace, so `4zrcin`, `4zops`, `4zwebshell` and `4zcontrol` carry the same
+    block. The two replaces this fork already had (`cyber/aop => ./aop`, the
+    root's sibling replaces in `cmd/audit`) are untouched.
+    Tests: `go build ./cmd/cyber-scan ./cmd/cyber-harness` and
+    `cd cmd/audit && go build .`; `go list -m all` in both modules shows every
+    engine module redirected.
+    Rollback: restore the two module files from the published fork. No stored
+    data or protocol change.
+
+36. **Hand a turn's control-plane extensions to the node's extension boundary**
+    (2026-12-14, 4zrcin)
+    `core/operation/operation.go`, `agent/session/session.go`,
+    `agent/session/protocol.go`, `agent/session/session_test.go`,
+    `agent/session/turn_extensions_test.go` (new).
+    Why: a control plane can already attach per-turn state to a turn request
+    (`RunTurnRequest.extensions`), but the runtime only parsed the ones it
+    owns into typed fields (run options, run goal, tool environment,
+    workspace). A node extension had no way to read the rest at a boundary it
+    already owns — `tool.before`, the engine's one outbound choke point — so
+    the WAF outbound slowdown (patch 37) could not learn the interval a turn
+    carries without a new protocol message. `RunInput` now carries the
+    request's extensions and `executeRun` puts them on the run context
+    (`operation.ContextWithTurnExtensions`), the same hand-off the per-turn
+    tool environment already uses and for the same reason: tool boundaries
+    rebuild Invocation and must not drop the value. Only extension code in
+    the process reads it, no tool subprocess is given it, and a turn that sent
+    none attaches nothing.
+    Tests: `go test ./core/operation ./agent/session`.
+    `TestRunAOPTurnHandsRequestExtensionsToToolCalls` runs a real turn whose
+    scripted provider calls a tool and reads the extensions at `tool.before`
+    (none on a turn that sent none);
+    `TestTurnExtensionsRideTheContextAndEmptyIsNoOp` pins the helper.
+    Rollback: revert the commit. No stored data or protocol change.
+
+37. **Assemble the WAF outbound slowdown at the cyber-scan root**
+    (2026-12-14, 4zrcin)
+    `cmd/cyber-scan/extensions.go`, `go.mod`.
+    Why: 4zrcin's WAF identification parks the one intent that hit a confirmed
+    WAF; when the operator resumes it, the control plane asks the node to
+    space that turn's outbound tool calls (`4zcontrol/extension/wafslowdown`,
+    paced by `wafpolicy`). The adapter lives in a sibling module and only
+    exists on a node that composes it, like the patch 33 adapters. It is
+    composed unconditionally: the payload is per-turn state read off the run
+    context (patch 36), so a turn whose request carries none is never paced
+    and the assembly changes nothing for it. The payload itself is JSON in a
+    request extension under `type.googleapis.com/4zrcin.WafSlowdown`; no
+    protocol message is added.
+    Tests: `go build ./cmd/cyber-scan ./cmd/cyber-harness`; the adapter's own
+    suite in `4zcontrol` (`wafpolicy`, `extension/wafslowdown`) against this
+    checkout.
+    Rollback: revert the commit and drop the two module lines. No stored data
+    or protocol change.
 
 ## Superseded patches
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	aop "github.com/chainreactors/cyber/aop"
+	coretool "github.com/chainreactors/cyber/core/tool"
 	types "github.com/chainreactors/cyber/core/types"
 	protobuf "google.golang.org/protobuf/proto"
 )
@@ -212,7 +213,7 @@ func (rt *Runtime) RunAOPTurn(ctx context.Context, req *aop.RunTurnRequest) *aop
 	_, err := rt.RunSession(ctx, req.SessionId, RunInput{
 		TurnID: req.TurnId, Message: message, Continue: req.ContinueSession,
 		MaxTurns: int(req.MaxTurns), EvalCriteria: options.EvalCriteria, EvalRounds: evalRounds, EvalGoal: evalGoal,
-		ToolEnv: turnToolEnv(req), WorkDir: turnWorkDir(req),
+		ToolEnv: turnToolEnv(req), WorkDir: turnWorkDir(req), Extensions: req.Extensions,
 	})
 	if err != nil {
 		response.Outcome = &aop.RunTurnResponse_Rejected{Rejected: rejection("FAILED_PRECONDITION", err.Error())}
@@ -308,7 +309,7 @@ func (rt *Runtime) HandleCommandNamespace(ctx context.Context, envelope *aop.Env
 	rt.mu.Unlock()
 	go func() {
 		defer rt.operations.Done()
-		result, err := rt.CommandSession(ctx, request.SessionId, request.Line)
+		result, err := rt.CommandSession(coretool.WithOperatorCommand(ctx), request.SessionId, request.Line)
 		if err != nil {
 			_ = reply(aop.NewProtocolError("COMMAND_FAILED", err.Error()))
 			return

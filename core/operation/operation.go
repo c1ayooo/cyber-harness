@@ -9,6 +9,7 @@ import (
 
 	aop "github.com/chainreactors/cyber/aop"
 	operationpb "github.com/chainreactors/cyber/aop/operation"
+	"google.golang.org/protobuf/types/known/anypb"
 )
 
 var (
@@ -87,6 +88,33 @@ func ToolEnvFromContext(ctx context.Context) []string {
 	}
 	env, _ := ctx.Value(toolEnvKey{}).([]string)
 	return env
+}
+
+type turnExtensionsKey struct{}
+
+// ContextWithTurnExtensions attaches the extensions a control plane sent on
+// this turn's request, so a node extension can read per-turn control-plane
+// state at a boundary it already owns (tool.before, for one). It is the same
+// hand-off the per-turn tool environment uses, for the same reason: tool
+// boundaries rebuild Invocation and must not drop the value on the way. Empty
+// is a no-op — a turn that sent none inherits nothing, so a previous turn's
+// extensions can never bleed into this one. Only extension code in this
+// process reads it; no tool subprocess is given it.
+func ContextWithTurnExtensions(ctx context.Context, extensions []*anypb.Any) context.Context {
+	if ctx == nil || len(extensions) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, turnExtensionsKey{}, extensions)
+}
+
+// TurnExtensionsFromContext returns the current turn's control-plane
+// extensions, or nil for a turn that sent none.
+func TurnExtensionsFromContext(ctx context.Context) []*anypb.Any {
+	if ctx == nil {
+		return nil
+	}
+	extensions, _ := ctx.Value(turnExtensionsKey{}).([]*anypb.Any)
+	return extensions
 }
 
 // Info identifies one real operation. ResourceID addresses a concrete native

@@ -657,7 +657,9 @@ func countSessionTurnLifecycle(mu *sync.Mutex, events *[]*aop.Event, sessionID s
 	return starts, ends
 }
 
-func newBareRuntime(t *testing.T, values []coretool.Command, provider providerapi.Provider) *Runtime {
+// extra lets a test add entries of its own; each is given the tool registry
+// so it can register a tool the scripted provider will call.
+func newBareRuntime(t *testing.T, values []coretool.Command, provider providerapi.Provider, extra ...func(tools *coretool.ToolRegistry) extension.Extension) *Runtime {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	reg := coretool.NewCommandRegistry()
@@ -670,6 +672,9 @@ func newBareRuntime(t *testing.T, values []coretool.Command, provider providerap
 		return err
 	}}
 	entries := []extension.Extension{hosttest.Capabilities(), reg, tools, terminal, borrow}
+	for _, entry := range extra {
+		entries = append(entries, entry(tools))
+	}
 	if len(values) > 0 {
 		contributor := extension.Func{LoadFunc: func(scope *extension.Scope) error {
 			return extension.Add(scope, values...)
