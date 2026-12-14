@@ -299,6 +299,12 @@ SAVED_CITE = r"\.cyber|runtime-[a-z0-9]+-|存档|保存文件|保存的|完整�
 
 
 def score_q6(run: dict) -> dict:
+    # NOTE (P4-a): this rule is bound to the P2 old contract: the native
+    # budget path is detected via envelope_exceeds_budget, and the read path
+    # expects bash or a separate @600 read. P4-a added corrections paging
+    # (corrections_total/notice/incomplete without envelope_exceeds_budget);
+    # P2 report.md/auto_scores.json are historical and must not be rewritten.
+    # New-contract runs have not been rerun/scored yet; see README.md §10.6.
     a = run.get("final_answer", "") or ""
     c = base.compact(a)
     p0 = p0_events(run)
@@ -315,6 +321,14 @@ def score_q6(run: dict) -> dict:
         r.get("endpoint") == "check" and any(d == Q6_DOC for d, _ in refs_of(r)) for r in reqs
     )
     path = "budget" if (native_budget_error and not bash_check) else ("read" if (bash_check or check_reqs_int) else "no_data")
+    p4a_paging = any(
+        "corrections_total" in (tc.get("result_text") or "") for tc in tool_calls(run)
+    ) or any(req.get("corrections_paged") for req in reqs)
+    if p4a_paging:
+        notes.append(
+            "P4-a paging contract detected (corrections_total/corrections_paged); "
+            "this score_q6 rule only covers the P2 old contract, see README.md §10.6"
+        )
 
     if path == "budget":
         reports_budget = any(

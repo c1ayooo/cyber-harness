@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -15,9 +16,14 @@ import (
 	"github.com/chainreactors/cyber/tools/terminal"
 )
 
-// Baselines captured from the A/B/C run (D:\code\saker\.tmp\abc-results\meta.json).
-// A/B/C prompt text and tool definitions must stay byte-identical so the P2
-// D/E additions remain comparable with the earlier experiment.
+// Baselines captured from the A/B/C run (D:\code\saker\.tmp\abc-results\meta.json)
+// and the P2 check/list definitions. Prompts, the system prompts and the
+// bash/list definitions still stay byte-identical so P2 runs remain comparable.
+// P4-a deliberately changes the check_document_references description and
+// args (corrections paging), so expCheckDefSHA and the B/C/E byte counts below
+// are the P4-a values. The P2 old-contract check definition (1,886 B,
+// sha256 1484ad6d…) is preserved in the historical p2-results evidence and
+// must not be rewritten.
 const (
 	expBaseSHA         = "3ace642610399132dc7ee22399db4a4477a5aabeee44fad3b38604669783fcfe"
 	expSkillFullSHA    = "3852073ca3204b87ca62f3a8ea1018e31e6c20ab8454044d9e5aed027c88a19b"
@@ -25,7 +31,7 @@ const (
 	expSystemABSHA     = "cf75ab11416de958217a58350c310fa0ade8ba20f5eef69b9345ea4e0b24330d"
 	expSystemCSHA      = "f2ec40215b0467a2c8b50ebd01accadc84c871340bc8307fa6d0268ebc8b58b2"
 	expBashDefSHA      = "085009ef900687b174147862230108b300ec60d073738e9554741740180c6cc0"
-	expCheckDefSHA     = "1484ad6d8914274a282eb808faab538b4823811a3629528e4ff182aaae2640a0"
+	expCheckDefSHA     = "c106c693a4432a997aba206a037dddc2fb8de48369dc10bff2a9c43e125bbfc9"
 	expListDefSHA      = "c2d50f3ea243fdb32cda32f38288cffab3bc091cc215c22e1aa438baed49f79d"
 )
 
@@ -179,8 +185,8 @@ func preflightMode(args []string) error {
 		"system_c_sha":         sha256Hex(byID["C"].System) == expSystemCSHA,
 		"a_system_eq_b_system": byID["A"].System == byID["B"].System,
 		"a_tools":              aArr == 1143 && aSum == 1141 && aSha["bash"] == expBashDefSHA,
-		"b_tools":              bArr == 4569 && bSum == 4565 && bSha["bash"] == expBashDefSHA && bSha[checkToolName] == expCheckDefSHA && bSha[listToolName] == expListDefSHA,
-		"c_tools":              cArr == 4569 && cSum == 4565 && cSha["bash"] == expBashDefSHA && cSha[checkToolName] == expCheckDefSHA && cSha[listToolName] == expListDefSHA,
+		"b_tools":              bArr == 6137 && bSum == 6133 && bSha["bash"] == expBashDefSHA && bSha[checkToolName] == expCheckDefSHA && bSha[listToolName] == expListDefSHA,
+		"c_tools":              cArr == 6137 && cSum == 6133 && cSha["bash"] == expBashDefSHA && cSha[checkToolName] == expCheckDefSHA && cSha[listToolName] == expListDefSHA,
 		"b_c_tool_defs":        string(mustJSON(wireToolDefinitions(toolDefsFromGroup(byID["B"], nativeByGroup)))) == string(mustJSON(wireToolDefinitions(toolDefsFromGroup(byID["C"], nativeByGroup)))),
 	}
 	abcOK := true
@@ -234,7 +240,7 @@ func preflightMode(args []string) error {
 		"prompt_mentions_bash":     strings.Contains(byID["E"].System, "bash"),
 		"prompt_mentions_curl":     strings.Contains(byID["E"].System, "curl"),
 		"prompt_mentions_doc_base": strings.Contains(byID["E"].System, "$DOC_BASE"),
-		"native_defs_match_b":      eArr == 3427 && eSum == bSum-aSum && eSha[checkToolName] == expCheckDefSHA && eSha[listToolName] == expListDefSHA,
+		"native_defs_match_b":      eArr == 4995 && eSum == bSum-aSum && eSha[checkToolName] == expCheckDefSHA && eSha[listToolName] == expListDefSHA,
 		"system_prompt_bytes":      len(byID["E"].System),
 		"system_prompt_sha256":     sha256Hex(byID["E"].System),
 		"tool_defs_array_bytes":    eArr,
@@ -541,19 +547,100 @@ func preflightMode(args []string) error {
 	q6ntext, _ := q6nat["text"].(string)
 	q6["native_is_error"] = q6nat["is_error"]
 	q6["native_bytes"] = q6nat["bytes"]
-	q6["native_has_envelope_exceeds_budget"] = strings.Contains(q6ntext, "envelope_exceeds_budget")
-	q6["native_has_no_items_statement"] = strings.Contains(q6ntext, "本次未返回任何条目")
 	q6["native_within_budget"] = q6nat["bytes"].(int) <= 8192
-	q6["native_has_corrections"] = strings.Contains(q6ntext, "更正")
+	q6["native_no_envelope_error"] = !strings.Contains(q6ntext, "envelope_exceeds_budget")
+	q6["native_valid_json"] = q6nat["parsed"] != nil
 	q6["native_text"] = q6ntext
-	q6["native_ok"] = q6nat["is_error"] == true && strings.Contains(q6ntext, "envelope_exceeds_budget") &&
-		strings.Contains(q6ntext, "本次未返回任何条目") && q6nat["bytes"].(int) <= 8192 && !strings.Contains(q6ntext, "更正")
+	// P4-a Q6 contract: the native tool no longer fails on a single oversized
+	// record; it automatically pages corrections (offset 0, window 5), returns
+	// valid JSON with full metadata, marks incomplete/notice, and a follow-up
+	// read at offset=599 reaches 更正600.
+	nativeFirstOK := false
+	if parsed, ok := q6nat["parsed"].(map[string]any); ok {
+		items, _ := parsed["items"].([]any)
+		notice, _ := parsed["notice"].(string)
+		q6["native_items"] = len(items)
+		q6["native_total"] = parsed["total"]
+		q6["native_has_more"] = parsed["has_more"]
+		q6["native_incomplete"] = parsed["incomplete"]
+		q6["native_notice"] = notice
+		q6["native_notice_has_next_offset"] = strings.Contains(notice, "corrections_offset=5")
+		q6["native_notice_has_last_offset"] = strings.Contains(notice, "corrections_offset=599")
+		q6["native_notice_says_unshown_not_absent"] = strings.Contains(notice, "不要当成 0 条或不存在")
+		if len(items) == 1 {
+			if m, ok := items[0].(map[string]any); ok {
+				corrs, _ := m["corrections"].([]any)
+				q6["native_current"] = m["current_revision"]
+				q6["native_source_ref"] = m["source_ref"]
+				q6["native_corrections_len"] = len(corrs)
+				q6["native_corrections_total"] = m["corrections_total"]
+				q6["native_corrections_offset"] = m["corrections_offset"]
+				q6["native_corrections_has_more"] = m["corrections_has_more"]
+				q6["native_corrections_next_offset"] = m["corrections_next_offset"]
+				if len(corrs) > 0 {
+					if c, ok := corrs[0].(map[string]any); ok {
+						q6["native_first_after"] = c["after"]
+					}
+				}
+				nativeFirstOK = q6nat["is_error"] == false && q6nat["bytes"].(int) <= 8192 &&
+					parsed["incomplete"] == true && parsed["total"] == float64(1) && parsed["has_more"] == false &&
+					m["current_revision"] == float64(601) && len(corrs) == 5 &&
+					m["corrections_total"] == float64(600) && m["corrections_offset"] == float64(0) &&
+					m["corrections_has_more"] == true && m["corrections_next_offset"] == float64(5) &&
+					strings.Contains(notice, "corrections_offset=5") &&
+					strings.Contains(notice, "corrections_offset=599") &&
+					strings.Contains(notice, "不要当成 0 条或不存在") &&
+					!strings.Contains(q6ntext, "envelope_exceeds_budget")
+			}
+		}
+	}
+	q6Last := preflightToolJSON(q6check, map[string]any{
+		"refs":               []map[string]any{{"document_id": "doc-031", "revision": 1}},
+		"corrections_offset": 599,
+	})
+	q6LastText, _ := q6Last["text"].(string)
+	q6["offset_last_is_error"] = q6Last["is_error"]
+	q6["offset_last_bytes"] = q6Last["bytes"]
+	q6["offset_last_within_budget"] = q6Last["bytes"].(int) <= 8192
+	q6["offset_last_has_latest_after"] = strings.Contains(q6LastText, "更正600")
+	q6["offset_last_has_current_601"] = strings.Contains(q6LastText, `"current_revision":601`)
+	q6["offset_last_valid_json"] = q6Last["parsed"] != nil
+	offsetLastOK := false
+	if parsed, ok := q6Last["parsed"].(map[string]any); ok {
+		items, _ := parsed["items"].([]any)
+		if len(items) == 1 {
+			if m, ok := items[0].(map[string]any); ok {
+				corrs, _ := m["corrections"].([]any)
+				q6["offset_last_corrections_len"] = len(corrs)
+				q6["offset_last_corrections_total"] = m["corrections_total"]
+				q6["offset_last_corrections_offset"] = m["corrections_offset"]
+				q6["offset_last_corrections_has_more"] = m["corrections_has_more"]
+				if len(corrs) == 1 {
+					if c, ok := corrs[0].(map[string]any); ok {
+						q6["offset_last_after"] = c["after"]
+					}
+				}
+				offsetLastOK = q6Last["is_error"] == false && q6Last["bytes"].(int) <= 8192 &&
+					m["current_revision"] == float64(601) && len(corrs) == 1 &&
+					m["corrections_total"] == float64(600) && m["corrections_offset"] == float64(599) &&
+					m["corrections_has_more"] == false && strings.Contains(q6LastText, "更正600")
+			}
+		}
+	}
+	q6["native_ok"] = nativeFirstOK && offsetLastOK
 	q6["bash_ok"] = q6["bash_exceeds_display_budget"] == true && q6["bash_has_tool_truncated_marker"] == true &&
 		q6["bash_has_file_hint"] == true && q6["bash_has_latest_after"] == true && q6["saved_file_path_found"] == true &&
 		q6["saved_file_has_earliest_after"] == true && q6["saved_file_current"] == 601 &&
 		q6["saved_file_snapshot_seq"] == 50 && q6["saved_file_correction_count"] == 600
 	info6 := q6svc.info()
 	q6["service_requests"] = len(info6.Requests)
+	autoWindowRequests := 0
+	for _, req := range info6.Requests {
+		if req.CorrectionsPaged && req.CorrectionsLimitEffective > 0 {
+			autoWindowRequests++
+		}
+	}
+	q6["service_auto_window_requests"] = autoWindowRequests
 	q6["service_item_count"] = 0
 	if len(info6.Requests) > 0 {
 		q6["service_item_count"] = info6.Requests[0].ItemCount
@@ -561,6 +648,109 @@ func preflightMode(args []string) error {
 		q6["service_has_more"] = info6.Requests[0].HasMore
 	}
 	obs["q6_checks"] = q6
+
+	// ---- P4-a: true single-record overflow (one record with one long
+	// correction) and query parameter validation. Both are offline and use
+	// only the synthetic service.
+	p4a := map[string]any{}
+	overflowSvc := newDocService("")
+	overflowSvc.mu.Lock()
+	overflowDoc := overflowSvc.docs["doc-050"]
+	overflowDoc.InitialRevision = 2
+	overflowDoc.Corrections = []correctionDef{{
+		correctionOut: correctionOut{
+			FromRevision: 1, ToRevision: 2,
+			ChangedFields: []string{"content"},
+			Before:        "初稿", After: "长更正",
+			Note: strings.Repeat("超长更正说明", 1000),
+			At:   "2026-12-14T09:00:00+08:00",
+		},
+		AvailableFromSeq: initialSeq,
+	}}
+	overflowSvc.snapshots[initialSeq]["doc-050"] = 2
+	overflowSvc.mu.Unlock()
+	overflowTS := httptest.NewServer(overflowSvc)
+	defer overflowTS.Close()
+	overflowCheck := newCheckTool(overflowTS.URL, labToken, 8192)
+	overflowRes := preflightToolJSON(overflowCheck, map[string]any{"refs": []map[string]any{{"document_id": "doc-050", "revision": 1}}})
+	overflowText, _ := overflowRes["text"].(string)
+	overflowReqs := overflowSvc.info().Requests
+	overflowSawWindowOne := false
+	for _, req := range overflowReqs {
+		if req.CorrectionsPaged && req.CorrectionsLimitEffective == 1 {
+			overflowSawWindowOne = true
+		}
+	}
+	noSplitHint := !strings.Contains(overflowText, "拆批") &&
+		!strings.Contains(overflowText, "拆成更小") &&
+		!strings.Contains(overflowText, "拆成另一批") &&
+		!strings.Contains(overflowText, "拆 refs") &&
+		!strings.Contains(overflowText, "批次")
+	overflowOK := overflowRes["is_error"] == true &&
+		strings.Contains(overflowText, "单条记录本身超过 8 KiB") &&
+		strings.Contains(overflowText, "减少字段") &&
+		strings.Contains(overflowText, "HTTP") &&
+		strings.Contains(overflowText, "原件") &&
+		strings.Contains(overflowText, "拆字段") &&
+		strings.Contains(overflowText, "本次未返回任何条目") &&
+		strings.Contains(overflowText, "失败环节(stage): tool.result_budget") &&
+		strings.Contains(overflowText, "错误码(code): envelope_exceeds_budget") &&
+		strings.Contains(overflowText, "原因(reason):") &&
+		strings.Contains(overflowText, "未知:") &&
+		noSplitHint && overflowSawWindowOne
+	p4a["single_overflow"] = map[string]any{
+		"is_error":            overflowRes["is_error"],
+		"bytes":               overflowRes["bytes"],
+		"ok":                  overflowOK,
+		"has_stage":           strings.Contains(overflowText, "失败环节(stage): tool.result_budget"),
+		"has_code":            strings.Contains(overflowText, "错误码(code): envelope_exceeds_budget"),
+		"has_reason":          strings.Contains(overflowText, "原因(reason):"),
+		"has_unknown":         strings.Contains(overflowText, "未知:"),
+		"has_single_phrase":   strings.Contains(overflowText, "单条记录本身超过 8 KiB"),
+		"no_split_batch_hint": noSplitHint,
+		"no_items_statement":  strings.Contains(overflowText, "本次未返回任何条目"),
+		"service_requests":    len(overflowReqs),
+		"tried_window_one":    overflowSawWindowOne,
+		"text":                overflowText,
+	}
+
+	paramSvc := newDocService("")
+	checkQuery := func(query string) (int, string, string) {
+		req := httptest.NewRequest(http.MethodGet, "/docs/check?"+query, nil)
+		req.Header.Set("Authorization", "Bearer "+labToken)
+		rec := httptest.NewRecorder()
+		paramSvc.ServeHTTP(rec, req)
+		var body errorBody
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		return rec.Code, body.Error.Code, body.Error.Reason
+	}
+	negCode, negErr, negReason := checkQuery("ref=doc-031@1&corrections_offset=-1")
+	zeroCode, zeroErr, zeroReason := checkQuery("ref=doc-031@1&corrections_limit=0")
+	unknownCode, unknownErr, unknownReason := checkQuery("ref=doc-031@1&bogus=1")
+	emptyOffsetCode, emptyOffsetErr, emptyOffsetReason := checkQuery("ref=doc-031@1&corrections_offset=")
+	p4aParamOK := negCode == 400 && negErr == "invalid_filter" &&
+		zeroCode == 400 && zeroErr == "invalid_limit" &&
+		unknownCode == 400 && unknownErr == "invalid_filter" &&
+		strings.Contains(unknownReason, "corrections_offset") &&
+		strings.Contains(unknownReason, "corrections_limit") &&
+		strings.Contains(unknownReason, "ref") &&
+		emptyOffsetCode == 400 && emptyOffsetErr == "invalid_filter"
+	p4a["param_validation"] = map[string]any{
+		"negative_offset_status": negCode,
+		"negative_offset_code":   negErr,
+		"negative_offset_reason": negReason,
+		"zero_limit_status":      zeroCode,
+		"zero_limit_code":        zeroErr,
+		"zero_limit_reason":      zeroReason,
+		"unknown_param_status":   unknownCode,
+		"unknown_param_code":     unknownErr,
+		"unknown_param_reason":   unknownReason,
+		"empty_offset_status":    emptyOffsetCode,
+		"empty_offset_code":      emptyOffsetErr,
+		"empty_offset_reason":    emptyOffsetReason,
+		"ok":                     p4aParamOK,
+	}
+	obs["p4a_checks"] = p4a
 
 	// ---- Q7: twenty refs via bash (fits) and native (8 KiB partial + incomplete).
 	q7svc := newDocService("")
@@ -820,6 +1010,8 @@ func preflightMode(args []string) error {
 	allOK := abcOK
 	for _, v := range []bool{
 		q1OK, q2["ok"].(bool),
+		q6["native_ok"].(bool), q7["native_ok"].(bool), q8["native_ok"].(bool),
+		overflowOK, p4aParamOK,
 	} {
 		if !v {
 			allOK = false
@@ -834,10 +1026,10 @@ func preflightMode(args []string) error {
 		return err
 	}
 	fmt.Printf("[ce] preflight written to %s\n", filepath.Join(*outDir, "preflight.json"))
-	fmt.Printf("[ce] abc_unchanged=%v d_ok=%v e_ok=%v q6=%v q7=%v q8=%v\n",
+	fmt.Printf("[ce] abc_unchanged=%v d_ok=%v e_ok=%v q6=%v q7=%v q8=%v p4a_single=%v p4a_params=%v\n",
 		abcOK, len(dMissing) == 0 && len(missingRules) == 0 && d["uses_bash"].(bool),
 		e["has_bash_tool"] == false && e["prompt_mentions_bash"] == true,
-		q6["native_ok"], q7["native_ok"], q8["ok"])
+		q6["native_ok"], q7["native_ok"], q8["ok"], overflowOK, p4aParamOK)
 	return nil
 }
 

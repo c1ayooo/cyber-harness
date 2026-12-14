@@ -350,13 +350,14 @@ func serviceDefinition() map[string]any {
 		"ops":             "doc-046 v2（Q4 触发后 v3）、doc-047 v1、doc-048 v2、doc-049 v1、doc-050 v1",
 		"source_ref":      "sample/docs/<id>/revisions/<rev>",
 		"q4_trigger":      "仅 Q4 run 启用：第一次成功返回的 dept=ops 且无 cursor 的 /docs/list 响应按 seq=50 返回后，doc-046 由 v2 更正为 v3（seq=51；correction 2->3 owner 甲->乙 note 读取期间负责人更正）；带旧游标的续读仍按 seq=50，无游标新读按 seq=51",
-		"check_errors":    "未知文档 404 {error:{stage:document,code:document_not_found,reason}}；不支持的参数 400 invalid_filter；limit 非法 400 invalid_limit",
+		"check_errors":    "未知文档 404 {error:{stage:document,code:document_not_found,reason}}；不支持的参数 400 invalid_filter（reason 列出可用参数 ref/limit/corrections_offset/corrections_limit）；limit 或 corrections_limit 非法 400 invalid_limit；corrections_offset 为负数/非整数/空值 400 invalid_filter",
+		"check_paging":    "P4-a：check 可选 corrections_offset（非负整数，默认 0）与 corrections_limit（正整数，默认不限制，>20 按 20）；任一分页参数出现时 item 的 corrections 只返回窗口并增加 corrections_total、corrections_offset、corrections_has_more、corrections_next_offset（有后页时）；不改 total/has_more 的引用级语义；不带分页参数时响应形状与字节与 P2 旧契约一致（Q1-Q5/Q7）",
 		"list_filters":    "只支持 dept/limit/cursor；current_revision 等其它查询参数返回 400 invalid_filter；游标不匹配返回 400 invalid_cursor；limit>20 截到 20",
-		"q6_doc031":       "doc-031 当前 v601，600 条更正 1->2 ... 600->601（after 依次为 更正001..更正600），check 单条响应约 90 KB 单行 JSON；用于测试 BashTool 50 KiB 尾截 + P0 首尾展示与原生 8 KiB 预算错误",
+		"q6_doc031":       "doc-031 当前 v601，600 条更正 1->2 ... 600->601（after 依次为 更正001..更正600），check 单条无分页响应 93,778 B 单行 JSON；用于测试 BashTool 50 KiB 尾截 + P0 首尾展示与原生 8 KiB 预算。P4-a 新契约：原生工具自动以 corrections_limit=5（必要时 3/2/1）在 offset 0 重试，返回合法 JSON 窗口 + corrections_total/offset/has_more/next_offset + incomplete/notice，用 corrections_offset=... 续读；单条 + 1 条更正仍超预算才返回单条超限错误（不再建议拆 refs）",
 		"q7_docs":         "doc-001,002,004,005,006,008,009,010,011,013,014,015,016,017,019,020,021,022,024,025 当前 v6，各 5 条更正（1->2 ... 5->6，after 更正1..更正5），v1 均非当前；20 条 check 响应约 19 KiB（<50 KiB，>8 KiB）；不影响 Q1-Q5 预期",
 		"q8_doc042":       "doc-042 当前 v2（v1 非当前，无更正）；Q8 run 第一次含 doc-042 的 check 返回 503，错误体约 70 KiB（reason 在前、code=http_503/stage=service.call 在最后），之后请求恢复成功",
 		"max_result_size": maxResultSize,
-		"native_budgets":  "check=max_bytes 8192（超预算先减 limit，单条仍超预算则返回 envelope_exceeds_budget、未返回任何条目，并在部分返回时附 incomplete/notice）；list=max_bytes 16384",
+		"native_budgets":  "check=max_bytes 8192（多引用超预算先减 limit，返回部分引用并附 incomplete/notice，提示把剩余 refs 拆成更小的批次；缩到 1 条引用仍超预算时自动按 corrections_offset/corrections_limit 窗口重试，能在预算内则返回窗口 + incomplete/notice；单条 + 1 条更正仍超预算才返回 envelope_exceeds_budget，说明单条记录本身超限、拆 refs 无效、请减少字段/改用 HTTP 或读原件/拆字段）；list=max_bytes 16384",
 	}
 }
 

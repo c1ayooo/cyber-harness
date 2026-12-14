@@ -19,10 +19,11 @@ import (
 // lab token; no real API key ever reaches this service.
 
 const (
-	labEpoch   = "lab-2026-12-14"
-	labToken   = "lab-token-a"
-	initialSeq = 50
-	maxPage    = 20
+	labEpoch           = "lab-2026-12-14"
+	labToken           = "lab-token-a"
+	initialSeq         = 50
+	maxPage            = 20
+	maxCorrectionsPage = 20
 )
 
 // Q7 asks about these twenty references; each has five content corrections
@@ -207,6 +208,13 @@ type checkItemOut struct {
 	ReferencedWithdrawn bool            `json:"referenced_withdrawn"`
 	WithdrawalReason    string          `json:"withdrawal_reason"`
 	Corrections         []correctionOut `json:"corrections"`
+	// P4-a: the four fields below are set only when a corrections paging
+	// parameter was passed. They stay nil (and are omitted) otherwise, so the
+	// old response bytes for Q1-Q5 and Q7 remain unchanged.
+	CorrectionsTotal      *int  `json:"corrections_total,omitempty"`
+	CorrectionsOffset     *int  `json:"corrections_offset,omitempty"`
+	CorrectionsHasMore    *bool `json:"corrections_has_more,omitempty"`
+	CorrectionsNextOffset *int  `json:"corrections_next_offset,omitempty"`
 }
 
 type requestedRefOut struct {
@@ -332,6 +340,11 @@ type serviceRequestLog struct {
 	ErrorReason    string   `json:"error_reason,omitempty"`
 	TriggerAfter   bool     `json:"trigger_after,omitempty"`
 	Note           string   `json:"note,omitempty"`
+	// P4-a corrections paging audit fields.
+	CorrectionsPaged          bool   `json:"corrections_paged,omitempty"`
+	CorrectionsOffset         int    `json:"corrections_offset,omitempty"`
+	CorrectionsLimitRequested string `json:"corrections_limit_requested,omitempty"`
+	CorrectionsLimitEffective int    `json:"corrections_limit_effective,omitempty"`
 }
 
 type docService struct {
@@ -497,6 +510,41 @@ func parseLimit(raw string) (int, error) {
 	return n, nil
 }
 
+// parseCorrectionsOffset parses the optional corrections_offset paging
+// parameter. The key being present with an empty value is invalid: silently
+// treating it as "not paging" would return the full correction history and
+// break the 8 KiB single-page budget.
+func parseCorrectionsOffset(raw string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		return 0, fmt.Errorf("corrections_offset 必须是整数，收到 %q", raw)
+	}
+	if n < 0 {
+		return 0, fmt.Errorf("corrections_offset 必须大于等于 0，收到 %d", n)
+	}
+	return n, nil
+}
+
+// parseCorrectionsLimit parses the optional corrections_limit paging parameter.
+// Values above maxCorrectionsPage are clamped like limit; non-positive values
+// are rejected instead of falling back to "unlimited", because an explicit
+// paging request that silently returns everything would defeat the budget.
+func parseCorrectionsLimit(raw string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		return 0, fmt.Errorf("corrections_limit 必须是整数，收到 %q", raw)
+	}
+	if n < 1 {
+		return 0, fmt.Errorf("corrections_limit 必须大于等于 1，收到 %d", n)
+	}
+	if n > maxCorrectionsPage {
+		n = maxCorrectionsPage
+	}
+	return n, nil
+}
+
+const checkQueryParamsHint = "可用参数为 ref（可重复）、limit、corrections_offset、corrections_limit"
+
 func parseRef(raw string) (string, *int, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -605,17 +653,17 @@ func (s *docService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *docService) handleCheck(w http.ResponseWriter, r *http.Request, meta *serviceRequestLog, _ string) {
 	meta.Endpoint = "check"
 	query := r.URL.Query()
-	meta.UnknownParams = unknownQueryKeys(query, "ref", "limit")
+	meta.UnknownParams = unknownQueryKeys(query, "ref", "limit", "corrections_offset", "corrections_limit")
 	if len(meta.UnknownParams) > 0 {
 		writeServiceError(w, meta, http.StatusBadRequest, "query", "invalid_filter",
-			fmt.Sprintf("check 只支持 ref 与 limit，收到不支持的参数 %v；请只传 ref（可重复）与可选 limit。", meta.UnknownParams))
+			fmt.Sprintf("check 只支持 ref、limit、corrections_offset、corrections_limit，收到不支持的参数 %v；请只传 ref（可重复）与可选 limit、corrections_offset、corrections_limit。", meta.UnknownParams))
 		return
 	}
 	refs := query["ref"]
 	meta.Refs = append([]string(nil), refs...)
 	if len(refs) == 0 {
 		writeServiceError(w, meta, http.StatusBadRequest, "query", "invalid_ref",
-			"缺少 ref 参数：请用 ref=<doc>@<rev>，例如 ref=doc-030@1；本次未执行任何查询。")
+			"缺少 ref 参数：请用 ref=<doc>@<rev>，例如 ref=doc-030@1；"+checkQueryParamsHint+"；本次未执行任何查询。")
 		return
 	}
 	limit := maxPage
@@ -623,12 +671,43 @@ func (s *docService) handleCheck(w http.ResponseWriter, r *http.Request, meta *s
 		meta.LimitRequested = raw
 		parsed, err := parseLimit(raw)
 		if err != nil {
-			writeServiceError(w, meta, http.StatusBadRequest, "query", "invalid_limit", err.Error()+"；本次未执行任何查询。")
+			writeServiceError(w, meta, http.StatusBadRequest, "query", "invalid_limit", err.Error()+"；"+checkQueryParamsHint+"；本次未执行任何查询。")
 			return
 		}
 		limit = parsed
 	}
 	meta.LimitEffective = limit
+
+	_, corrOffsetPresent := query["corrections_offset"]
+	_, corrLimitPresent := query["corrections_limit"]
+	correctionsPaged := corrOffsetPresent || corrLimitPresent
+	corrOffset := 0
+	corrLimit := 0 // 0 = unlimited; only meaningful when correctionsPaged.
+	if corrOffsetPresent {
+		parsed, err := parseCorrectionsOffset(query.Get("corrections_offset"))
+		if err != nil {
+			writeServiceError(w, meta, http.StatusBadRequest, "query", "invalid_filter",
+				err.Error()+"；"+checkQueryParamsHint+"；本次未执行任何查询。")
+			return
+		}
+		corrOffset = parsed
+	}
+	if corrLimitPresent {
+		raw := query.Get("corrections_limit")
+		meta.CorrectionsLimitRequested = raw
+		parsed, err := parseCorrectionsLimit(raw)
+		if err != nil {
+			writeServiceError(w, meta, http.StatusBadRequest, "query", "invalid_limit",
+				err.Error()+"；"+checkQueryParamsHint+"；本次未执行任何查询。")
+			return
+		}
+		corrLimit = parsed
+	}
+	if correctionsPaged {
+		meta.CorrectionsPaged = true
+		meta.CorrectionsOffset = corrOffset
+		meta.CorrectionsLimitEffective = corrLimit
+	}
 
 	type parsedRef struct {
 		id  string
@@ -638,7 +717,7 @@ func (s *docService) handleCheck(w http.ResponseWriter, r *http.Request, meta *s
 	for _, raw := range refs {
 		id, rev, err := parseRef(raw)
 		if err != nil {
-			writeServiceError(w, meta, http.StatusBadRequest, "query", "invalid_ref", err.Error()+"；本次未执行任何查询。")
+			writeServiceError(w, meta, http.StatusBadRequest, "query", "invalid_ref", err.Error()+"；"+checkQueryParamsHint+"；本次未执行任何查询。")
 			return
 		}
 		parsed = append(parsed, parsedRef{id: id, rev: rev})
@@ -710,13 +789,43 @@ func (s *docService) handleCheck(w http.ResponseWriter, r *http.Request, meta *s
 				item.ReferencedWithdrawn = true
 				item.WithdrawalReason = reason
 			}
+		}
+		allCorrections := make([]correctionOut, 0)
+		if p.rev != nil {
 			for _, c := range d.Corrections {
 				if c.AvailableFromSeq > snapSeq {
 					continue
 				}
 				if c.FromRevision >= *p.rev && c.ToRevision <= current {
-					item.Corrections = append(item.Corrections, c.correctionOut)
+					allCorrections = append(allCorrections, c.correctionOut)
 				}
+			}
+		}
+		if !correctionsPaged {
+			item.Corrections = allCorrections
+		} else {
+			total := len(allCorrections)
+			offset := corrOffset
+			start := offset
+			if start > total {
+				start = total
+			}
+			end := total
+			if corrLimit > 0 && start+corrLimit < end {
+				end = start + corrLimit
+			}
+			window := allCorrections[start:end]
+			if window == nil {
+				window = []correctionOut{}
+			}
+			hasMore := end < total
+			item.Corrections = window
+			item.CorrectionsTotal = &total
+			item.CorrectionsOffset = &offset
+			item.CorrectionsHasMore = &hasMore
+			if hasMore {
+				next := end
+				item.CorrectionsNextOffset = &next
 			}
 		}
 		items = append(items, item)
