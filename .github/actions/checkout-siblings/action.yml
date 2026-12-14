@@ -1,0 +1,45 @@
+name: checkout siblings
+description: >-
+  把 go.mod 里 replace 到同级目录的伴生模块检出到仓库旁边（../4zcontrol、
+  ../4zops、../4zwebshell）。actions/checkout 只允许检出到工作区之内，所以这里
+  用 git clone。跟在主检出之后调用；不编译根模块的任务不需要它。
+inputs:
+  token:
+    description: 读取伴生仓库的令牌；公开仓库用默认 GITHUB_TOKEN 即可，私有仓库传有读权限的 PAT
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    # 不写分支：检出各仓的默认分支。伴生模块的改动没合进默认分支时 CI 编不过——
+    # 先合并，不要在这里钉特性分支。
+    - name: Check out the sibling modules
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        for repo in 4zcontrol 4zops 4zwebshell; do
+          if [[ -e "../$repo/.git" ]]; then
+            echo "$repo is already checked out"
+            continue
+          fi
+          url="https://github.com/c1ayooo/$repo.git"
+          if [[ -n "$TOKEN" ]]; then
+            url="https://x-access-token:${TOKEN}@github.com/c1ayooo/$repo.git"
+          fi
+          cloned=false
+          for attempt in 1 2 3; do
+            if git clone --quiet --depth 1 "$url" "../$repo"; then
+              cloned=true
+              break
+            fi
+            echo "cloning $repo failed, retrying ($attempt/3)..."
+            sleep $((attempt * 5))
+          done
+          if [[ "$cloned" != true ]]; then
+            echo "::error::could not check out $repo beside the repository"
+            exit 1
+          fi
+        done

@@ -4,7 +4,7 @@
 > harness, published at [c1ayooo/cyber-harness](https://github.com/c1ayooo/cyber-harness).
 > It is the `saker/fixes` branch of
 > [kksty/cyber-harness](https://github.com/kksty/cyber-harness) at `ba1ce04`,
-> plus the 4zrcin additions recorded as patches 33-38 in
+> plus the 4zrcin additions recorded as patches 33-39 in
 > [Local patches](#local-patches). Everything above them is the Saker fork as
 > published: to take a newer upstream, fast-forward `ba1ce04` to the new
 > `saker/fixes` head and re-apply the five patches. Every engine module the
@@ -32,7 +32,7 @@ fast-forward updates.
 
 > **4zrcin fork.** The table and the paragraph above describe the Saker fork's
 > remotes. Here `origin` is `c1ayooo/cyber-harness`, and its `master` is
-> `saker/fixes` at `ba1ce04` plus patches 33–38 (the note at the top), not the
+> `saker/fixes` at `ba1ce04` plus patches 33–39 (the note at the top), not the
 > merge base the table names.
 
 ## Sync upstream
@@ -1010,6 +1010,30 @@ checkout.
     `TestInitWithoutARuleDirReportsNothing` pins the unchanged path.
     Rollback: revert the commit and `git submodule sync`. The generated data
     is derived from the submodule; no stored data or protocol change.
+
+39. **Give every Go-building CI job the sibling checkouts**
+    (2026-12-14, 4zrcin)
+    `.github/actions/checkout-siblings/action.yml` (new),
+    `.github/workflows/ci.yml`, `.github/workflows/scanner-regression.yml`,
+    `.github/workflows/release-build.yml`.
+    Why: patches 33 and 37 made `go.mod` replace three modules with sibling
+    directories (`../4zcontrol`, `../4zops`, `../4zwebshell`), so the root
+    module no longer resolves from a lone checkout. The workflows each check
+    out this repository on its own, so `checks` failed in its first step
+    (`go mod tidy`: replacement directory does not exist) and every job that
+    needs it — the unit tests, the Windows tests, the scanner and browser
+    runs, the release verification — was skipped; nothing after patch 33 had
+    run in CI. The composite action clones the three repositories beside the
+    checkout with plain `git`, because `actions/checkout` refuses a path
+    outside the workspace. It follows the main checkout in the nine jobs that
+    build or test the root module (six in `ci`, two in
+    `scanner-regression`, the build matrix in `release-build`); the frontend,
+    packaging, audit and release jobs resolve no sibling and are untouched.
+    The companions are read at their default branches, as the control plane's
+    own CI reads them, so a companion change lands in CI when it merges.
+    Tests: the `ci` workflow on this commit; the steps of `checks` and the
+    resource regeneration were run against this checkout before the push.
+    Rollback: revert the commit; CI returns to failing at the first step.
 
 ## Superseded patches
 

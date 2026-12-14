@@ -22,6 +22,9 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Check out the sibling modules
+        uses: ./.github/actions/checkout-siblings
+
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
@@ -45,6 +48,9 @@ jobs:
         uses: actions/checkout@v7
         with:
           submodules: recursive
+
+      - name: Check out the sibling modules
+        uses: ./.github/actions/checkout-siblings
 
       - name: Set up Go
         uses: actions/setup-go@v7

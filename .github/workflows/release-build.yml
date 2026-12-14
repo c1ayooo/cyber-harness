@@ -95,6 +95,9 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           submodules: recursive
 
+      - name: Check out the sibling modules
+        uses: ./.github/actions/checkout-siblings
+
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
