@@ -15,7 +15,7 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 )
 
-// The hand-off of a turn's control-plane extensions (4zrcin patch 36): the
+// The hand-off of a turn's control-plane extensions (4zrcin patch 38): the
 // request's extensions ride on the run context, so a node extension reads
 // per-turn state at tool.before — the boundary the WAF outbound slowdown
 // paces at — and a turn that sent none carries nothing forward.

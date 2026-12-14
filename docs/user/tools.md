@@ -105,7 +105,7 @@ cyber-scan> !tmux kill -t <session-id>
 
 会话运行时装配 `subagent` 工具，主 Agent 可以把独立的分析或执行工作交给子 Agent。三种模式的上下文、参数与返回方式以运行中的工具描述为准：`sync` 前台等待并在调用内返回；`async` 以新对话在后台执行，完成后作为 `subagent_completion` 消息回到父会话；`fork` 继承父对话到最后一个完整工具批次边界之前的历史后后台执行。匿名调用默认 async，具名调用用注册的默认模式（未填为 sync），timeout 仅 sync 可用。
 
-用法示例、`catalog`/`list`/`kill` 与共享目录/IOA 追加消息的注意事项见[Web 与协作](web.md#子-agent)。嵌入宿主自己管理委派生命周期时，可以在 `pkg/harness.Config.ExcludeTools` 里写 `subagent` 去掉该工具（与 scan 节点的 `CYBER_EXCLUDE_TOOLS` 同一套名字）。
+用法示例、`catalog`/`list`/`kill` 与共享目录/IOA 追加消息的注意事项见[Web 与协作](web.md#子-agent)。
 
 ## 网络与代理
 

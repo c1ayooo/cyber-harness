@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -173,8 +174,15 @@ func TestInboxHostInputLifecycle(t *testing.T) {
 }
 
 func TestInboxHostRejectsRemoteTransport(t *testing.T) {
+	// The transport check must not depend on the developer's ~/.cyber/cyber.yaml:
+	// config discovery would fail first on a machine whose operator file carries
+	// fields the harness does not own.
+	config := filepath.Join(t.TempDir(), "cyber.yaml")
+	if err := os.WriteFile(config, []byte("misc:\n  data_dir: "+t.TempDir()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, flags := range [][]string{{"--transport", "stdio"}, {"--transport", "web", "--server-url", "http://localhost:1"}, {"--server-url", "http://localhost:1"}} {
-		args := append([]string{"inbox"}, flags...)
+		args := append([]string{"--config", config, "inbox"}, flags...)
 		if err := runCLI(t.Context(), args, strings.NewReader(""), io.Discard, io.Discard, nil); err == nil || !strings.Contains(err.Error(), "inbox requires local transport") {
 			t.Fatalf("accepted incompatible transport %v: %v", flags, err)
 		}

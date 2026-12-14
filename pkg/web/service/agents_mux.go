@@ -346,18 +346,16 @@ func (p *AgentPool) resolveChildRoute(agent *remoteAgent, event *aop.Event) (aop
 			p.ensureContinuationSession(agent, event)
 			return aopEventRoute{}, false
 		}
+		timeline, ok := p.resolveParentTimeline(agent.NodeID(), started.GetParentSessionId())
+		if !ok {
+			return aopEventRoute{}, false
+		}
 		route := aopEventRoute{
-			Timeline: started.GetParentSessionId(), Origin: event.SessionId,
+			Timeline: timeline, Origin: event.SessionId,
 			ParentToolCallID: started.GetParentToolCallId(),
 		}
 		if route.Timeline == route.Origin {
 			return aopEventRoute{}, false
-		}
-		if p.store != nil {
-			parent, err := p.store.GetSession(context.Background(), route.Timeline)
-			if err != nil || parent.GetSession().GetNodeId() == "" || parent.GetSession().GetNodeId() != agent.NodeID() {
-				return aopEventRoute{}, false
-			}
 		}
 		return route, true
 	}
@@ -370,6 +368,30 @@ func (p *AgentPool) resolveChildRoute(agent *remoteAgent, event *aop.Event) (aop
 		return aopEventRoute{}, false
 	}
 	return route, ok
+}
+
+// resolveParentTimeline returns the hub timeline a parent session's events are
+// archived under. A root session has a chat_sessions row of its own. A native
+// subagent does not: its SessionStarted was archived on the timeline that first
+// accepted it, so the parent chain has to be followed one archived route at a
+// time. Without this a grandchild's SessionStarted could not be placed (its
+// parent has no session row), and every grandchild event then archived on a
+// timeline that ChildSessionNode could never resolve.
+func (p *AgentPool) resolveParentTimeline(nodeID, parentSessionID string) (string, bool) {
+	if p == nil || p.store == nil || parentSessionID == "" {
+		return "", false
+	}
+	ctx := context.Background()
+	if parent, err := p.store.GetSession(ctx, parentSessionID); err == nil {
+		owned := parent.GetSession()
+		if owned.GetNodeId() != "" && owned.GetNodeId() == nodeID {
+			return parentSessionID, true
+		}
+	}
+	if route, ok, err := p.store.ChildSessionRoute(ctx, nodeID, parentSessionID); err == nil && ok && route.Timeline != "" {
+		return route.Timeline, true
+	}
+	return "", false
 }
 
 func (p *AgentPool) handleToolProgress(operationID string, value *toolpb.Progress) {

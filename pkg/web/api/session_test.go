@@ -41,7 +41,17 @@ func TestRunTurnContinueSessionUsesRuntimeWithoutRepublishingInput(t *testing.T)
 }
 
 type sessionTestStore struct {
-	session *types.SessionRecord
+	session   *types.SessionRecord
+	childNode string
+	childOK   bool
+	childErr  error
+}
+
+// ChildSessionNode lets the close tests model a delegated session the hub only
+// knows from its archived events; stores that do not implement it keep the
+// ordinary NOT_FOUND answer.
+func (s *sessionTestStore) ChildSessionNode(context.Context, string) (string, bool, error) {
+	return s.childNode, s.childOK, s.childErr
 }
 
 func (*sessionTestStore) LoadAOPRequest(context.Context, string, string, []byte, proto.Message) (bool, bool, error) {
@@ -91,6 +101,10 @@ type sessionTestRuntime struct {
 	connected bool
 	started   *aop.RunTurnRequest
 	published int
+
+	closeNode      string
+	closeCalls     int
+	closeConnected bool
 }
 
 func (r *sessionTestRuntime) AgentInfo(string) (string, bool) { return "agent", r.connected }
@@ -100,8 +114,10 @@ func (*sessionTestRuntime) GetScan(context.Context, string) (*scanpb.Scan, error
 func (*sessionTestRuntime) OpenAgentSession(context.Context, string, *aop.OpenSessionRequest) error {
 	return nil
 }
-func (*sessionTestRuntime) CloseAgentSession(context.Context, string, string, *aop.CloseSessionRequest) (bool, error) {
-	return false, nil
+func (r *sessionTestRuntime) CloseAgentSession(_ context.Context, _ string, nodeID string, _ *aop.CloseSessionRequest) (bool, error) {
+	r.closeNode = nodeID
+	r.closeCalls++
+	return r.closeConnected, nil
 }
 func (r *sessionTestRuntime) StartAgentTurn(_ string, request *aop.RunTurnRequest) {
 	r.started = proto.Clone(request).(*aop.RunTurnRequest)
@@ -130,5 +146,50 @@ func TestUpdateSessionMetadataWorksOfflineWithoutChangingLifecycle(t *testing.T)
 	_, err = service.UpdateSession(t.Context(), &types.UpdateSessionRequest{RequestId: "restore-1", SessionId: "session-1", Archived: proto.Bool(false)})
 	if err != nil || store.session.Archived {
 		t.Fatalf("restore: %v", err)
+	}
+}
+
+// A parked run's background children are real agent sessions, but the hub has
+// no chat_sessions row for them (the native subagent tool creates them inside
+// the agent). Closing such an id by row lookup answered NOT_FOUND and never
+// told the node, so the delegation kept running after the parent settled
+// (Saker r_ubdgfto). The archived child route names the node, and the close
+// must be dispatched there.
+func TestCloseSessionDispatchesArchivedChildSessionToItsNode(t *testing.T) {
+	store := &sessionTestStore{childNode: "scan-node-1", childOK: true}
+	runtime := &sessionTestRuntime{closeConnected: true}
+	sessions := NewSessions(store, runtime, nil)
+
+	response, err := sessions.CloseSession(context.Background(), "close-child-1", &aop.CloseSessionRequest{
+		SessionId: "child-1", Reason: "parked",
+	})
+	if err != nil {
+		t.Fatalf("close child session: %v", err)
+	}
+	if runtime.closeCalls != 1 || runtime.closeNode != "scan-node-1" {
+		t.Fatalf("close dispatch = %d call(s) to %q, want one to scan-node-1", runtime.closeCalls, runtime.closeNode)
+	}
+	accepted := response.GetAccepted()
+	if accepted == nil || accepted.GetId() != "child-1" || accepted.GetNodeId() != "scan-node-1" || accepted.GetState() != SessionStateClosed {
+		t.Fatalf("close response = %+v", response)
+	}
+}
+
+// An id the store cannot route stays NOT_FOUND; the child fallback must not
+// turn every unknown session into a node broadcast.
+func TestCloseSessionUnknownIdStaysNotFound(t *testing.T) {
+	store := &sessionTestStore{}
+	runtime := &sessionTestRuntime{closeConnected: true}
+	sessions := NewSessions(store, runtime, nil)
+
+	response, err := sessions.CloseSession(context.Background(), "close-unknown-1", &aop.CloseSessionRequest{SessionId: "missing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rejected := response.GetRejected(); rejected == nil || rejected.GetCode() != "NOT_FOUND" {
+		t.Fatalf("close response = %+v, want NOT_FOUND", response)
+	}
+	if runtime.closeCalls != 0 {
+		t.Fatalf("unknown session reached the node %d time(s)", runtime.closeCalls)
 	}
 }

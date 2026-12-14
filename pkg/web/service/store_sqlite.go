@@ -367,6 +367,35 @@ func eventOrigin(timeline string, event *aop.Event) string {
 	return timeline
 }
 
+// ChildSessionNode resolves the node serving one delegated session without the
+// caller knowing which node ran it. A child session has no chat_sessions row of
+// its own: the native subagent tool creates it inside the agent, and the hub
+// only archives its events on the parent timeline. The parent row therefore
+// names the node a close request has to reach.
+func (s *SQLiteStore) ChildSessionNode(ctx context.Context, childSessionID string) (string, bool, error) {
+	if s == nil || strings.TrimSpace(childSessionID) == "" {
+		return "", false, nil
+	}
+	// Event order cannot disambiguate ids reused across nodes.
+	var nodes []string
+	err := s.orm.NewSelect().TableExpr("chat_aop_events AS e").
+		ColumnExpr("DISTINCT p.node_id").
+		Join("JOIN chat_sessions AS p ON p.id = e.session_id").
+		Where("e.origin_session_id = ?", childSessionID).
+		Where("e.origin_session_id <> e.session_id").
+		Limit(2).Scan(ctx, &nodes)
+	if err != nil {
+		return "", false, err
+	}
+	if len(nodes) > 1 {
+		return "", false, fmt.Errorf("child session %q belongs to multiple nodes", childSessionID)
+	}
+	if len(nodes) == 0 || strings.TrimSpace(nodes[0]) == "" {
+		return "", false, nil
+	}
+	return nodes[0], true, nil
+}
+
 // ChildSessionRoute resolves a child session to the parent timeline that
 // already holds its events. The answer survives a hub restart because it is
 // read from the archived SessionStarted row, and the node check keeps two

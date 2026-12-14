@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -88,6 +89,12 @@ Configuration:
   -kb-validate-secrets  Validate detected secrets with provider APIs
   -kb-endpoints      Enable endpoint classification
 
+Headless:
+  -hl, -headless     Crawl pages with a browser
+  -hh, -hybrid       Combine standard and browser crawling
+  -scp               Browser executable path (otherwise use shared discovery)
+  -nos, -no-sandbox  Disable browser sandbox (automatic when running as root)
+
 Scope:
   -fs, -field-scope  Field scope (rdn, fqdn, dn) or custom regex (default: rdn)
   -cs, -crawl-scope  In-scope URL regex
@@ -153,7 +160,7 @@ func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any
 	if options.Proxy == "" {
 		options.Proxy = egress.ProxyURL
 	}
-	if err := configureBrowserOptionsWith(options, browserutil.Discover); err != nil {
+	if err := configureBrowserOptionsWith(options, browserutil.Discover, os.Geteuid() == 0); err != nil {
 		return nil, fmt.Errorf("katana: %w", err)
 	}
 
@@ -239,9 +246,15 @@ func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any
 
 type browserDiscoverer func() (browserutil.Binary, error)
 
-func configureBrowserOptionsWith(options *katanatypes.Options, discover browserDiscoverer) error {
+func configureBrowserOptionsWith(options *katanatypes.Options, discover browserDiscoverer, root bool) error {
 	if options.ChromeWSUrl != "" {
 		return nil
+	}
+	// Chromium refuses to start as root with its sandbox enabled. Disable it
+	// for a locally launched browser, as the shared browser engines do; a
+	// remote CDP browser is left unchanged.
+	if root && (options.Headless || options.HeadlessHybrid) {
+		options.HeadlessNoSandbox = true
 	}
 	if options.SystemChromePath != "" {
 		options.UseInstalledChrome = true

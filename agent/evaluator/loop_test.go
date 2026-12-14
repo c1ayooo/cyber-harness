@@ -70,7 +70,7 @@ func TestRunWithEvalPreservesInitialInputAndEmitsCanonicalUserMessage(t *testing
 					Name: "verdict",
 					Kind: "function",
 					Arguments: &aop.EncodedValue{
-						Data:      []byte(`{"pass":true,"reason":"done","feedback":"","inherit_context":true}`),
+						Data:      []byte(`{"pass":true,"continue":false,"reason":"done","feedback":"","inherit_context":true}`),
 						MediaType: aop.JSONMediaType,
 					},
 				}}},
@@ -151,7 +151,7 @@ func TestRunWithEvalCountsEvaluatorTokensInRunUsage(t *testing.T) {
 					Name: "verdict",
 					Kind: "function",
 					Arguments: &aop.EncodedValue{
-						Data:      []byte(`{"pass":true,"reason":"done","feedback":"","inherit_context":true}`),
+						Data:      []byte(`{"pass":true,"continue":false,"reason":"done","feedback":"","inherit_context":true}`),
 						MediaType: aop.JSONMediaType,
 					},
 				}}},

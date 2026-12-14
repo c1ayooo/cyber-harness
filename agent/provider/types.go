@@ -56,6 +56,20 @@ type Choice struct {
 	FinishReason string
 }
 
+// OutputLimitFinishReason reports whether the endpoint stopped the answer
+// because it reached the output-token budget. Providers spell it differently
+// (OpenAI `length`, Anthropic `max_tokens`); the answer is cut mid-structure in
+// every spelling, so a caller that needs complete JSON must not retry it as if
+// the problem were transient.
+func OutputLimitFinishReason(reason string) bool {
+	switch strings.ToLower(strings.TrimSpace(reason)) {
+	case "length", "max_tokens", "max_output_tokens":
+		return true
+	default:
+		return false
+	}
+}
+
 // ChatCompletionStreamEvent is one parsed SSE chunk. A chunk may carry a text
 // or reasoning delta and/or tool-call deltas; Role is set on the first chunk
 // of a message.

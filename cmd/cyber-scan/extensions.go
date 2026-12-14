@@ -22,6 +22,7 @@ import (
 	protonext "github.com/chainreactors/cyber/exts/proton"
 	proxyext "github.com/chainreactors/cyber/exts/proxy"
 	ptyext "github.com/chainreactors/cyber/exts/pty"
+	relayext "github.com/chainreactors/cyber/exts/relay"
 	scannerext "github.com/chainreactors/cyber/exts/scanner"
 	searchext "github.com/chainreactors/cyber/exts/search"
 	subagentext "github.com/chainreactors/cyber/exts/subagent"
@@ -66,9 +67,12 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 	}
 	discovery, passive := discoveryExtensions(config)
 	search := searchext.New(searchext.Options{TavilyKeys: config.TavilyKeys})
-	bindings := append(passive.Gateway(config.Recon.Service), proxy.Gateway(config.ProxyService))
+	// Relay is a capability of its own: gateway creates its client, and the
+	// extension after gateway exposes it only when gateway.relay is set.
+	relay := relayext.New()
+	bindings := append(passive.Gateway(config.Recon.Service), proxy.Gateway(config.ProxyService), relay.Gateway())
 	bindings = append(bindings, search.Gateway()...)
-	extensions = append(extensions, gateway.New(config.Gateway, bindings...))
+	extensions = append(extensions, gateway.New(config.Gateway, bindings...), relay)
 	// The loop installation publishes agent.Loop, so it precedes every
 	// extension that runs against one.
 	// CYBER_EXCLUDE_TOOLS=benchmark removes the OKF reporting extension: an
@@ -107,7 +111,7 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 	// confirmed WAF stop the control plane resumes the intent with a pacing
 	// payload on that one turn (wafpolicy's SlowdownExtension — JSON in a
 	// request extension, no protocol change), and this extension reads it off
-	// the run context (local patch 36) at tool.before. Composed
+	// the run context (local patch 38) at tool.before. Composed
 	// unconditionally: a turn whose request carries no payload is never paced.
 	extensions = append(extensions, wafslowdownext.New())
 	// GitHub intelligence and ops connection registration are model tools the

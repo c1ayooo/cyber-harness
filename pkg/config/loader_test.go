@@ -345,7 +345,10 @@ func TestInitDefaultConfig(t *testing.T) {
 }
 
 func TestFullPriorityChain(t *testing.T) {
-	dir := t.TempDir()
+	// The chain ends at the operator's user-level file; keep it out of the test
+	// so a developer's real ~/.cyber/cyber.yaml cannot add fields or values.
+	c := isolatedContext(t)
+	dir := c.Directory
 	writeTestConfig(t, dir, `
 llm:
   provider: config-provider
@@ -357,7 +360,7 @@ llm:
 
 	t.Chdir(dir)
 
-	option := Option{}
+	option := Option{Context: c}
 	option.Provider = "cli-provider"
 
 	if _, err := LoadAndApplyConfig(&option); err != nil {

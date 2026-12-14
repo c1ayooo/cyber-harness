@@ -10,7 +10,6 @@ package harness
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/chainreactors/cyber/agent"
 	"github.com/chainreactors/cyber/agent/provider"
@@ -33,15 +32,11 @@ import (
 // Base is always installed first. Extensions are then loaded in the order
 // supplied, so a product can publish additional capabilities before the
 // optional session consumes them. Session enables the Agent runtime; its Loop
-// defaults to StandardLoop when Session.Loop is nil. ExcludeTools omits
-// model-facing tools by name, using the same vocabulary as the scan node's
-// CYBER_EXCLUDE_TOOLS: an embedded host that owns its own delegation lifecycle
-// can keep the native subagent tool out of every session.
+// defaults to StandardLoop when Session.Loop is nil.
 type Config struct {
-	Base         BaseConfig
-	Extensions   []extension.Extension
-	Session      *agentsession.Config
-	ExcludeTools []string
+	Base       BaseConfig
+	Extensions []extension.Extension
+	Session    *agentsession.Config
 }
 
 // Harness owns the assembled extension graph and the capabilities it
@@ -58,19 +53,6 @@ type Harness struct {
 	tools     coretool.Executor
 	commands  coretool.CommandExecutor
 	bash      *terminaltool.BashTool
-}
-
-// excludedTool reports whether the host asked to omit one model-facing tool.
-// Names are case-insensitive and trimmed, the same parsing the scan node's
-// CYBER_EXCLUDE_TOOLS uses, so a deployment can name the same tool in either
-// place.
-func excludedTool(names []string, name string) bool {
-	for _, candidate := range names {
-		if strings.EqualFold(strings.TrimSpace(candidate), name) {
-			return true
-		}
-	}
-	return false
 }
 
 // New builds a harness without loading it.
@@ -90,10 +72,7 @@ func New(config Config) (*Harness, error) {
 		if session.Loop == nil {
 			session.Loop = agent.StandardLoop{}
 		}
-		entries = append(entries, loopext.New(session.Loop), sessionext.New(session))
-		if !excludedTool(config.ExcludeTools, "subagent") {
-			entries = append(entries, subagentext.NewTools())
-		}
+		entries = append(entries, loopext.New(session.Loop), sessionext.New(session), subagentext.NewTools())
 	}
 	// The final consumer reads the capabilities assembled by the graph. This
 	// keeps ownership in the extensions while giving an embedded host a small,

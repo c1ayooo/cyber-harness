@@ -44,6 +44,17 @@ type SessionStore interface {
 	ListAOPEventsAfter(context.Context, string, int64, int) ([]*aop.EventDelivery, int64, error)
 }
 
+// ChildSessionRouter is the store capability that maps a delegated session to
+// the node serving it. The native subagent tool creates child sessions inside
+// the agent process, so the hub archives their events on the parent timeline
+// but has no chat_sessions row for them. Without this lookup a control plane
+// that parks a run cannot close a child session by id: the row lookup returns
+// NOT_FOUND before any node is told to stop, and the delegation keeps running.
+// Implementing it is optional for stores that do not archive child routes.
+type ChildSessionRouter interface {
+	ChildSessionNode(ctx context.Context, childSessionID string) (string, bool, error)
+}
+
 // SessionRuntime is the Agent/AOP execution boundary. Sessions owns request
 // semantics and persistence; the runtime only performs Agent dispatch and live
 // event delivery.
@@ -489,6 +500,16 @@ func (s *Sessions) CloseSession(ctx context.Context, requestID string, request *
 	}
 	session, err := s.store.GetSession(ctx, request.SessionId)
 	if errors.Is(err, sql.ErrNoRows) {
+		// A delegated session has no chat_sessions row. Resolve its node from the
+		// archived child route and close it there instead of rejecting the
+		// request: otherwise a parked run leaves its background children running.
+		response, handled, routeErr := s.closeChildSession(ctx, requestID, request)
+		if routeErr != nil {
+			return nil, routeErr
+		}
+		if handled {
+			return finish(response)
+		}
 		return finish(rejectedClose("NOT_FOUND", "session not found"))
 	}
 	if err != nil {
@@ -517,6 +538,38 @@ func (s *Sessions) CloseSession(ctx context.Context, requestID string, request *
 		})
 	}
 	return finish(&aop.CloseSessionResponse{Outcome: &aop.CloseSessionResponse_Accepted{Accepted: session.GetSession()}})
+}
+
+// closeChildSession closes a delegated session the hub knows only from its
+// archived events. It reports handled=false when the store has no child route,
+// so the caller keeps the ordinary NOT_FOUND answer. The response carries the
+// child id and node instead of a stored session record, because a child session
+// deliberately has none.
+func (s *Sessions) closeChildSession(ctx context.Context, requestID string, request *aop.CloseSessionRequest) (*aop.CloseSessionResponse, bool, error) {
+	router, ok := s.store.(ChildSessionRouter)
+	if !ok {
+		return nil, false, nil
+	}
+	nodeID, found, err := router.ChildSessionNode(ctx, request.SessionId)
+	if err != nil {
+		return nil, false, fmt.Errorf("resolve child session node: %w", err)
+	}
+	if !found || strings.TrimSpace(nodeID) == "" {
+		return nil, false, nil
+	}
+	connected, err := s.runtime.CloseAgentSession(ctx, requestID, nodeID, proto.CloneOf(request))
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, true, err
+		}
+		return rejectedClose(string(ErrorCode(err)), err.Error()), true, nil
+	}
+	if !connected {
+		return rejectedClose("UNAVAILABLE", "node serving the child session is not connected"), true, nil
+	}
+	return &aop.CloseSessionResponse{Outcome: &aop.CloseSessionResponse_Accepted{Accepted: &aop.Session{
+		Id: request.SessionId, State: SessionStateClosed, NodeId: nodeID,
+	}}}, true, nil
 }
 
 func (s *Sessions) ResetSession(ctx context.Context, request *types.ResetSessionRequest) (*types.ResetSessionResponse, error) {

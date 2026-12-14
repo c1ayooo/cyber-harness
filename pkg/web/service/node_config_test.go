@@ -137,3 +137,27 @@ func TestSaveConfigBroadcastsEffectiveLLMConfig(t *testing.T) {
 		t.Fatal("runtime credentials were persisted")
 	}
 }
+
+// The broadcast overlays the runtime's effective credentials, but a runtime
+// projection with no limits must not erase the limits the committed file (and
+// therefore the saved settings) carries. The old unconditional assignment sent
+// max_tokens=0 / context_window=0 to every scan node while the file said 512 /
+// 8192, so a saved limit looked applied in the console but was gone on the node.
+func TestConfigWithRuntimeLLMKeepsCommittedLimitsWhenRuntimeHasNone(t *testing.T) {
+	svc := NewService(ServiceConfig{RuntimeLLM: func() provider.ProviderConfig {
+		return provider.ProviderConfig{Provider: "openai", BaseURL: "https://runtime.example", APIKey: "runtime-key", Model: "runtime-model"}
+	}})
+	stored := &types.DistributeConfig{Llm: &types.LLMConfig{Providers: []*types.LLMProviderConfig{{
+		Id: "primary", Provider: "openai", BaseUrl: "https://runtime.example", ApiKey: "runtime-key",
+		Model: "runtime-model", MaxTokens: 512, ContextWindow: 8192,
+	}}}}
+	distributed := svc.configWithRuntimeLLM(stored)
+	active := configpkg.ActiveLLMProvider(distributed.GetLlm())
+	if active == nil {
+		t.Fatal("broadcast lost the active provider")
+	}
+	if active.MaxTokens != 512 || active.ContextWindow != 8192 {
+		t.Fatalf("broadcast limits = max:%d window:%d, want the committed 512/8192",
+			active.MaxTokens, active.ContextWindow)
+	}
+}

@@ -81,6 +81,10 @@ type Request struct {
 	ConnectTimeout time.Duration // --connect-timeout
 	MaxTime        time.Duration // --max-time
 
+	Retry        int           // --retry: additional attempts after transient failures
+	RetryDelay   time.Duration // --retry-delay: zero selects exponential backoff
+	RetryMaxTime time.Duration // --retry-max-time: window for starting retries
+
 	// TLSMinVersion is the handshake floor selected by --tlsv1[.0-.3]. Zero
 	// means the client default (TLS 1.2). curl's flags are a minimum, not a
 	// pin, so a server offering a newer version is still acceptable.
@@ -391,6 +395,30 @@ func (r *Request) applyLong(name string, need func() (string, error)) error {
 			return fmt.Errorf("curl: --max-time %w", err)
 		}
 		r.MaxTime = d
+	case "retry":
+		v, err := need()
+		if err != nil {
+			return err
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return fmt.Errorf("curl: --retry expects a non-negative integer: %q", v)
+		}
+		r.Retry = n
+	case "retry-delay", "retry-max-time":
+		v, err := need()
+		if err != nil {
+			return err
+		}
+		d, err := parseSeconds(v)
+		if err != nil {
+			return fmt.Errorf("curl: --%s %w", name, err)
+		}
+		if name == "retry-delay" {
+			r.RetryDelay = d
+		} else {
+			r.RetryMaxTime = d
+		}
 	case "http2":
 		// curl treats repeated HTTP-version selectors as last-option-wins and
 		// emits only a diagnostic on the native frontend. The parser has no

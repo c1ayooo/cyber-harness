@@ -3,6 +3,7 @@ package evaluator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -21,7 +22,35 @@ const (
 	maxResultPreview  = 200
 	maxOutputPreview  = 3000
 	maxTraceSize      = 16000
+
+	// verdictMaxTokens bounds a normal verdict answer: one tool call plus the
+	// model's own reasoning. Two thousand was cutting reasoning-heavy models
+	// mid-arguments, which delivers an unusable verdict and still bills the
+	// whole context. 8192 is the budget the single escalation used to prove
+	// recoverable, so asking for it up front avoids the predictable first
+	// failure.
+	verdictMaxTokens = 8192
+	// verdictEscalatedMaxTokens is the single larger budget used when a verdict
+	// attempt produced no usable answer. A provider may report the same
+	// condition (the whole output spent on reasoning, no content left) as a
+	// truncated response or as an API error; neither is worth repeating at the
+	// same budget, which reproduces the failure and pays for the same context.
+	// 16384 is the harness's default per-response output cap (agent
+	// DefaultMaxTokens), so the escalated request stays within what the same
+	// endpoint already serves for the agent.
+	verdictEscalatedMaxTokens = 16384
 )
+
+// verdictCompactRetryInstruction is appended to the user prompt for the one
+// retry after a failed verdict attempt. It asks for the same judgement in the
+// smallest shape the tool accepts; the schema and the judgement are unchanged.
+const verdictCompactRetryInstruction = "\n\nIMPORTANT: a previous attempt to obtain this verdict did not complete (the answer was empty or cut off by the output limit before the verdict tool call finished). Submit the verdict tool call now and keep `reason` and `feedback` to one short sentence each; do not restate the trace."
+
+// errVerdictTruncated marks an answer the endpoint cut at its output-token
+// budget. It is not transient: retrying it unchanged pays for the same input
+// again and truncates again, so Evaluate escalates the budget once and then
+// reports the failure instead of spending every retry on it.
+var errVerdictTruncated = errors.New("verdict answer truncated by the output limit")
 
 type Config struct {
 	Provider      provider.Provider
@@ -148,8 +177,13 @@ func (e *Evaluator) Evaluate(ctx context.Context, req Request) (*Verdict, *aop.T
 
 	var lastErr error
 	var usage *aop.TokenUsage
+	maxTokens := verdictMaxTokens
+	escalated := false
+	retryPrompt := requestPrompt
+	attempts := 0
 	for attempt := 0; attempt < e.cfg.MaxRetries; attempt++ {
-		v, attemptUsage, err := e.call(ctx, systemResult.Prompt, requestPrompt)
+		attempts = attempt + 1
+		v, attemptUsage, err := e.call(ctx, systemResult.Prompt, retryPrompt, maxTokens)
 		// Every attempt that reached the provider consumed tokens, including the
 		// failed ones: a retry is not free.
 		usage = addTokenUsage(usage, attemptUsage)
@@ -158,15 +192,28 @@ func (e *Evaluator) Evaluate(ctx context.Context, req Request) (*Verdict, *aop.T
 		}
 		lastErr = err
 		e.cfg.Logger.Warnf("evaluate attempt %d failed: %s", attempt+1, err)
-		if attempt < e.cfg.MaxRetries-1 {
-			select {
-			case <-time.After(time.Duration(attempt+1) * time.Second):
-			case <-ctx.Done():
-				return nil, usage, ctx.Err()
-			}
+		// A verdict request that produced no usable answer is retried once with a
+		// larger output budget and a compact-answer instruction, then reported.
+		// Neither a cut-off answer nor an endpoint returning the empty reply as
+		// an API error is transient: repeating the identical request pays for the
+		// same context and reproduces the same failure.
+		if escalated {
+			return nil, usage, fmt.Errorf("evaluate failed after %d attempts: %w", attempt+1, err)
+		}
+		if attempt >= e.cfg.MaxRetries-1 {
+			break
+		}
+		escalated = true
+		maxTokens = verdictEscalatedMaxTokens
+		retryPrompt = requestPrompt + verdictCompactRetryInstruction
+		e.cfg.Logger.Warnf("evaluator attempt failed; retrying once with max_tokens=%d and a compact verdict instruction", maxTokens)
+		select {
+		case <-time.After(time.Second):
+		case <-ctx.Done():
+			return nil, usage, ctx.Err()
 		}
 	}
-	return nil, usage, fmt.Errorf("evaluate failed after %d attempts: %w", e.cfg.MaxRetries, lastErr)
+	return nil, usage, fmt.Errorf("evaluate failed after %d attempts: %w", attempts, lastErr)
 }
 
 // addTokenUsage sums two usage records. A nil next leaves total untouched, so
@@ -189,6 +236,70 @@ func addTokenUsage(total, next *aop.TokenUsage) *aop.TokenUsage {
 	return total
 }
 
+var verdictRequired = []string{"pass", "continue", "reason", "feedback", "inherit_context"}
+
+// decodeVerdict rejects absent or null values before the struct decode; Go
+// scalar fields alone cannot distinguish those from explicit zero values.
+//
+// The tool schema lists all five fields, but the evaluator prompt only requires
+// continue/reason when the verdict is not a pass (and feedback only when it asks
+// for another round). A complete pass verdict without continue/feedback is
+// therefore valid: rejecting it cost three identical calls and could fail an
+// otherwise finished run.
+//
+// Keys are matched case-insensitively like encoding/json does, and a duplicate
+// after case folding is refused instead of silently taking the last value: a
+// document with both "pass" and "Pass" cannot have one unambiguously decoded
+// judgment.
+func decodeVerdict(args []byte, v *Verdict) error {
+	var rawFields map[string]json.RawMessage
+	if err := json.Unmarshal(args, &rawFields); err != nil {
+		return err
+	}
+	fields := make(map[string]json.RawMessage, len(rawFields))
+	for key, raw := range rawFields {
+		folded := strings.ToLower(key)
+		if _, duplicate := fields[folded]; duplicate {
+			return fmt.Errorf("duplicate verdict field %q (case-insensitive)", folded)
+		}
+		fields[folded] = raw
+	}
+	required := func(name string) error {
+		raw, ok := fields[name]
+		if !ok || len(raw) == 0 || string(raw) == "null" {
+			return fmt.Errorf("missing or null verdict field %s", name)
+		}
+		return nil
+	}
+	if err := required("pass"); err != nil {
+		return err
+	}
+	var pass bool
+	if err := json.Unmarshal(fields["pass"], &pass); err != nil {
+		return fmt.Errorf("verdict field pass: %w", err)
+	}
+	if err := required("inherit_context"); err != nil {
+		return err
+	}
+	if !pass {
+		for _, name := range []string{"continue", "reason"} {
+			if err := required(name); err != nil {
+				return err
+			}
+		}
+		var again bool
+		if err := json.Unmarshal(fields["continue"], &again); err != nil {
+			return fmt.Errorf("verdict field continue: %w", err)
+		}
+		if again {
+			if err := required("feedback"); err != nil {
+				return err
+			}
+		}
+	}
+	return json.Unmarshal(args, v)
+}
+
 var verdictTool = func() *aop.ToolDefinition {
 	schema, _ := aop.JSONValue(map[string]interface{}{
 		"type": "object",
@@ -199,7 +310,7 @@ var verdictTool = func() *aop.ToolDefinition {
 			"feedback":        map[string]interface{}{"type": "string", "description": "next step if not pass; self-contained when inherit_context=false"},
 			"inherit_context": map[string]interface{}{"type": "boolean", "description": "false to discard conversation history for next round"},
 		},
-		"required": []string{"pass", "continue", "reason", "feedback", "inherit_context"},
+		"required": verdictRequired,
 	})
 	return &aop.ToolDefinition{
 		Type:        "function",
@@ -209,7 +320,7 @@ var verdictTool = func() *aop.ToolDefinition {
 	}
 }()
 
-func (e *Evaluator) call(ctx context.Context, systemPrompt, userPrompt string) (*Verdict, *aop.TokenUsage, error) {
+func (e *Evaluator) call(ctx context.Context, systemPrompt, userPrompt string, maxTokens int) (*Verdict, *aop.TokenUsage, error) {
 	temp := float64(0)
 	resp, err := e.cfg.Provider.ChatCompletion(ctx, &provider.ChatCompletionRequest{
 		Model: e.cfg.Model,
@@ -218,7 +329,7 @@ func (e *Evaluator) call(ctx context.Context, systemPrompt, userPrompt string) (
 			provider.TextMessage("user", userPrompt),
 		},
 		Tools:       []*aop.ToolDefinition{verdictTool},
-		MaxTokens:   2048,
+		MaxTokens:   maxTokens,
 		Temperature: &temp,
 	})
 	if err != nil {
@@ -228,20 +339,27 @@ func (e *Evaluator) call(ctx context.Context, systemPrompt, userPrompt string) (
 	if len(resp.Choices) == 0 {
 		return nil, resp.Usage, fmt.Errorf("no choices returned")
 	}
+	finish := resp.Choices[0].FinishReason
 
 	calls := provider.MessageToolCalls(resp.Choices[0].Message)
 	for _, call := range calls {
 		if call.Name == "verdict" {
 			var v Verdict
 			args := call.GetArguments().GetData()
-			if err := json.Unmarshal(args, &v); err != nil {
+			if err := decodeVerdict(args, &v); err != nil {
 				e.warnUnusableResponse(resp, len(args), "unmarshal verdict: "+err.Error())
+				if provider.OutputLimitFinishReason(finish) {
+					return nil, resp.Usage, fmt.Errorf("%w: unmarshal verdict: %v (finish_reason=%s, tool_args_bytes=%d)", errVerdictTruncated, err, finish, len(args))
+				}
 				return nil, resp.Usage, fmt.Errorf("unmarshal verdict: %w", err)
 			}
 			return &v, resp.Usage, nil
 		}
 	}
 	e.warnUnusableResponse(resp, toolArgumentBytes(calls), "model did not call verdict tool")
+	if provider.OutputLimitFinishReason(finish) {
+		return nil, resp.Usage, fmt.Errorf("%w: model did not call verdict tool (finish_reason=%s)", errVerdictTruncated, finish)
+	}
 	return nil, resp.Usage, fmt.Errorf("model did not call verdict tool")
 }
 
@@ -249,8 +367,8 @@ func (e *Evaluator) call(ctx context.Context, systemPrompt, userPrompt string) (
 // the response body: the trace may contain target data. The finish reason, the
 // tool-argument byte count and the output token count are what separate a
 // truncated answer (finish_reason=length) from prose or a malformed tool call.
-// It is diagnostics only: retries, MaxTokens and the returned error are
-// unchanged.
+// Recovery belongs to Evaluate (one budget escalation); this helper only records
+// the shape and never prints the answer.
 func (e *Evaluator) warnUnusableResponse(resp *provider.ChatCompletionResponse, argsBytes int, problem string) {
 	model := resp.Model
 	if model == "" {
