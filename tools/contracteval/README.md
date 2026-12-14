@@ -2,6 +2,8 @@
 
 本目录是 **P3 文档 05（工具契约）的评估套件**，同时承载 P2 补充实验：分组 D/E、真实超预算结果（Q6/Q7）、真实 503 大错误体与恢复（Q8），以及 P0 展示层修复前后的对照。它由第一轮 A/B/C 实验工具 `tools/abcexperiment`（在 `wt-abc`，未改动）复制扩展而来。
 
+> **P4-a 的范围**：单条分页目前只是本套件的评估契约原型，仅作用于合成的 `check_document_references`。真实 Saker 读工具（harness `exts/sakerread`）包装现有 CLI（`cliMaxBytes=16 KiB`），尚未接入项内分页；真实 `saker_facts` 的 ids 模式对单条巨体仍可能截断并提示拆 ids（对单条无效）。迁移前不要把本原型当成产品行为。
+
 > **P2 历史与 P4-a 新契约的边界**：`D:\code\saker\.tmp\p2-results\`、`p2-pre-results\`（含 `report.md`、`auto_scores.json`、`preflight.json`）记录的是 **P2 旧契约**：单条 `doc-031` 响应 93,778 B，原生 `check_document_references` 缩页到 1 条后仍超 8 KiB，返回 `envelope_exceeds_budget` 并提示拆 refs。P4-a 新增“单条超 8 KiB 的分页契约”（见 §10），**不改写**任何 P2 结果、报告或评分文件；新契约下的真实模型运行尚未重跑，Q6 评分如何迁移见 §10.6。
 
 - **不接入 CI / 不作为合并门禁**：套件调用真实模型与外部网关，需要密钥、产生费用、结果含模型非确定性，且评分含人工复核。它只产出评估证据（用于 docs/05 的契约评估章节）。
