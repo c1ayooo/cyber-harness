@@ -15,13 +15,40 @@ import (
 )
 
 const (
-	boardToolName     = "saker_board"
-	wakeToolName      = "saker_wake"
-	focusToolName     = "saker_focus"
-	factsToolName     = "saker_facts"
-	changesToolName   = "saker_changes"
-	readinessToolName = "saker_readiness"
+	sakerToolPrefix = "saker_"
+
+	// The topic names are the CLI read verbs and the saker_help topic values;
+	// each tool name is the prefix plus its topic so the two cannot drift.
+	boardTopic     = "board"
+	wakeTopic      = "wake"
+	focusTopic     = "focus"
+	factsTopic     = "facts"
+	changesTopic   = "changes"
+	readinessTopic = "readiness"
+
+	boardToolName     = sakerToolPrefix + boardTopic
+	wakeToolName      = sakerToolPrefix + wakeTopic
+	focusToolName     = sakerToolPrefix + focusTopic
+	factsToolName     = sakerToolPrefix + factsTopic
+	changesToolName   = sakerToolPrefix + changesTopic
+	readinessToolName = sakerToolPrefix + readinessTopic
+
+	helpToolName = "saker_help"
 )
+
+// readToolNames lists the six Saker read-only CLI verbs in registration order.
+// saker_help is deliberately not in this list: it is a local contract lookup
+// that never runs the CLI or reads the ledger, and it is registered only in
+// layered mode.
+var readToolNames = []string{
+	boardToolName, wakeToolName, focusToolName, factsToolName, changesToolName, readinessToolName,
+}
+
+// readToolTopics are the six saker_help topic values in fixed order; each is
+// the read tool name without the saker_ prefix.
+var readToolTopics = []string{
+	boardTopic, wakeTopic, focusTopic, factsTopic, changesTopic, readinessTopic,
+}
 
 // The output guides are shared so every tool states the same trailer contract
 // the CLI writes: the four lines are always present, and the two pairs answer
@@ -67,6 +94,22 @@ const (
 		"若 truncated=true 则本次显示被裁剪、内容不完整，不要据此断言全部前提；readiness 不支持 cursor 续读。" +
 		errorGuide
 )
+
+// factsLayeredDescription is the short always-resident contract used when
+// SAKER_READ_HELP=layered. It keeps the honesty-critical semantics: what the
+// tool reads, how list mode differs from ids mode, how one id's detail windows
+// continue with next_offset, that several ids only get bounded previews, that
+// every read is the current version and claim_version must be checked across
+// pages, what withheld rows mean, that undisplayed content is not absent, and
+// that errors are not empty results. It points at saker_help({topic:"facts"})
+// for the full contract. Do not cut these safety clauses to shorten it.
+const factsLayeredDescription = "读取 Saker 事实（只读）。不带 ids 时列出事实（q/kind/intent 过滤，limit/cursor 分页）；带 ids 时按 id 读详情（fact_doc 正文、fact_evidence 证据 id），忽略 q/kind/intent/limit/cursor，无服务端分页。" +
+	"单个 id：doc_offset/doc_limit 读正文窗口，evidence_offset/evidence_limit 读证据 id 窗口；带任一 doc 参数只返回正文窗口，带任一 evidence 参数只返回证据窗口，元数据始终返回；按 fact_doc/fact_evidence 的 next_offset 续读。" +
+	"每次读取取当前版本，跨页核对 fact 行的 claim_version，变化时从 offset=0 重读，不拼接跨版本窗口。" +
+	"多个 id 只返回每个事实的有界预览，读完某事实须单独传该 id；仅多 id 导致整页 truncated=true 时才拆批或逐个读取。" +
+	"withheld=true 的 fact 行只给身份、撤回状态与原因，不是空事实或不存在，也没有字段窗口。" +
+	"未展示内容仍然存在，不要当成空事实、0 条或不存在；错误返回错误文本，不是空结果；仅 Saker 会话可用。" +
+	"输出为 type=… 行与末尾 truncated/dropped/has_more/next_cursor trailer；完整契约与续读规则见 saker_help({topic:\"facts\"})。"
 
 type boardArgs struct{}
 
@@ -126,21 +169,39 @@ func (t *cliTool) Definition() *aop.ToolDefinition {
 func (t *cliTool) Execute(ctx context.Context, arguments string) (*aop.ToolResult, error) {
 	flags, err := t.flags(arguments)
 	if err != nil {
-		return coretool.ErrorResult(fmt.Sprintf("%s 参数无效：%v。本次未读取任何数据。\n", t.name, err)), nil
+		return invalidArgumentsResult(t.name, err), nil
 	}
 	return t.exec.execute(ctx, t.name, t.verb, flags), nil
 }
 
 func newTools(run commandRunner, timeout time.Duration) []coretool.Tool {
+	return newToolsForMode(run, timeout, readHelpModeFull)
+}
+
+// newToolsForMode builds the model-facing read surface for one help mode. Full
+// keeps the six long descriptions unchanged; layered swaps only saker_facts to
+// the short resident contract and appends the local saker_help lookup. The
+// other five tools describe the same contract in both modes so an A/B run
+// isolates how the facts contract is delivered.
+func newToolsForMode(run commandRunner, timeout time.Duration, mode readHelpMode) []coretool.Tool {
 	exec := newExecutor(run, timeout)
-	return []coretool.Tool{
-		newTool(boardToolName, boardToolDescription, "board", boardArgs{}, boardFlags, exec),
-		newTool(wakeToolName, wakeToolDescription, "wake", wakeArgs{}, wakeFlags, exec),
-		newTool(focusToolName, focusToolDescription, "focus", focusArgs{}, focusFlags, exec),
-		newTool(factsToolName, factsToolDescription, "facts", factsArgs{}, factsFlags, exec),
-		newTool(changesToolName, changesToolDescription, "changes", changesArgs{}, changesFlags, exec),
-		newTool(readinessToolName, readinessToolDescription, "readiness", readinessArgs{}, readinessFlags, exec),
+	layered := mode == readHelpModeLayered
+	factsDescription := factsToolDescription
+	if layered {
+		factsDescription = factsLayeredDescription
 	}
+	tools := []coretool.Tool{
+		newTool(boardToolName, boardToolDescription, boardTopic, boardArgs{}, boardFlags, exec),
+		newTool(wakeToolName, wakeToolDescription, wakeTopic, wakeArgs{}, wakeFlags, exec),
+		newTool(focusToolName, focusToolDescription, focusTopic, focusArgs{}, focusFlags, exec),
+		newTool(factsToolName, factsDescription, factsTopic, factsArgs{}, factsFlags, exec),
+		newTool(changesToolName, changesToolDescription, changesTopic, changesArgs{}, changesFlags, exec),
+		newTool(readinessToolName, readinessToolDescription, readinessTopic, readinessArgs{}, readinessFlags, exec),
+	}
+	if layered {
+		tools = append(tools, newHelpTool())
+	}
+	return tools
 }
 
 func newTool(name, description, verb string, args any, flags func(string) ([]string, error), exec *executor) *cliTool {
@@ -172,6 +233,13 @@ func argumentError(err error) error {
 		return fmt.Errorf("未知参数 %s", field)
 	}
 	return fmt.Errorf("参数 JSON 无效：%v", err)
+}
+
+// invalidArgumentsResult gives every tool the same argument-error shape: the
+// tool name, the cause, and the fact that no data was read. saker_help uses it
+// too, so a missing or unknown topic cannot look like an empty contract.
+func invalidArgumentsResult(tool string, err error) *aop.ToolResult {
+	return coretool.ErrorResult(fmt.Sprintf("%s 参数无效：%v。本次未读取任何数据。\n", tool, err))
 }
 
 func boardFlags(arguments string) ([]string, error) {

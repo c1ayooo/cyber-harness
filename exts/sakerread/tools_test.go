@@ -2,6 +2,8 @@ package sakerread
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -11,9 +13,9 @@ import (
 	coretool "github.com/chainreactors/cyber/core/tool"
 )
 
-var readToolNames = []string{
-	boardToolName, wakeToolName, focusToolName, factsToolName, changesToolName, readinessToolName,
-}
+// readToolNames is defined in tools.go: the six CLI read verbs are production
+// knowledge (registration order and saker_help topics), not test-only data.
+// saker_help is not a read verb and is not part of that list.
 
 func toolsByName(t *testing.T, tools []coretool.Tool) map[string]coretool.Tool {
 	t.Helper()
@@ -65,6 +67,144 @@ func TestToolsExposeTheReadOnlyContract(t *testing.T) {
 				t.Errorf("%s description carries %q; the tool description should stay self-contained", name, forbidden)
 			}
 		}
+	}
+}
+
+// fullDescriptionBaseline pins the six full-mode descriptions to the exact
+// bytes the model saw before layered help existed (harness 3c6b2060). The
+// default arm of the A/B must not move: SAKER_READ_HELP unset or any value
+// other than "layered" keeps these strings, and saker_help returns them
+// verbatim. Update this table only for an intentional contract change, and
+// together with the parity fixture that records the same contract.
+var fullDescriptionBaseline = []struct {
+	name   string
+	bytes  int
+	sha256 string
+}{
+	{boardToolName, 831, "eac922b5f1be5b24445efce55331bd08cfced3684351a89df4e45789aabb51a1"},
+	{wakeToolName, 1258, "7d30a77207b04fd322cbf734e6d94710bcf94012d9e1d6e0fc84f20f8a1d3deb"},
+	{focusToolName, 1127, "9e00c68458981b2468ed9bb067891431d1b37c6d58ea2ac6daa2cf72509a0bd5"},
+	{factsToolName, 2556, "597024f15e70cbe60ffb2ffec1ba09a00200f861c96f2038747e164e15665bb7"},
+	{changesToolName, 1080, "c00b8acec505042ff74db583a082c29d2ccafd8e202e914cd376a6e60a24bf98"},
+	{readinessToolName, 847, "c40d5ca2ab0917b299727a8d14df3a21e9b28865b9b13e6eb0e2ca9e5530f067"},
+}
+
+// The default surface is the A arm of the A/B: six read tools, no saker_help,
+// and the full descriptions recorded above byte for byte.
+func TestFullModeDescriptionsMatchTheBaseline(t *testing.T) {
+	byName := toolsByName(t, newTools(nil, time.Second))
+	if len(byName) != len(readToolNames) {
+		t.Fatalf("registered %d tools, want %d", len(byName), len(readToolNames))
+	}
+	if len(fullDescriptionBaseline) != len(readToolNames) {
+		t.Fatalf("baseline lists %d tools, want %d", len(fullDescriptionBaseline), len(readToolNames))
+	}
+	for _, want := range fullDescriptionBaseline {
+		tool, ok := byName[want.name]
+		if !ok {
+			t.Fatalf("full mode is missing %s", want.name)
+		}
+		got := tool.Description()
+		if len(got) != want.bytes {
+			t.Errorf("%s description is %d bytes, baseline is %d", want.name, len(got), want.bytes)
+		}
+		sum := sha256.Sum256([]byte(got))
+		if gotSHA := hex.EncodeToString(sum[:]); gotSHA != want.sha256 {
+			t.Errorf("%s description sha256 = %s, baseline is %s", want.name, gotSHA, want.sha256)
+		}
+	}
+	if _, ok := byName[helpToolName]; ok {
+		t.Fatal("full mode must not register saker_help")
+	}
+}
+
+// newTools is the full-mode constructor used by existing tests and callers
+// that do not opt into layered help. It must ignore the ambient env: only
+// Extension.Load reads SAKER_READ_HELP.
+func TestNewToolsStaysFullWhenEnvIsLayered(t *testing.T) {
+	t.Setenv(readHelpEnvKey, "layered")
+	byName := toolsByName(t, newTools(nil, time.Second))
+	if len(byName) != len(readToolNames) {
+		t.Fatalf("registered %d tools, want %d", len(byName), len(readToolNames))
+	}
+	if _, ok := byName[helpToolName]; ok {
+		t.Fatal("newTools must not register saker_help")
+	}
+	if got := byName[factsToolName].Description(); got != factsToolDescription {
+		t.Fatalf("newTools facts description = %d bytes, want the full %d bytes", len(got), len(factsToolDescription))
+	}
+}
+
+// Layered mode is the B arm: seven tools, only saker_facts gets the short
+// resident contract, the other five descriptions stay identical, the facts
+// schema is untouched, and the new saker_help carries a short description.
+func TestLayeredModeShortensOnlyFactsAndAddsHelp(t *testing.T) {
+	full := toolsByName(t, newTools(nil, time.Second))
+	layered := toolsByName(t, newToolsForMode(nil, time.Second, readHelpModeLayered))
+	if len(layered) != len(readToolNames)+1 {
+		t.Fatalf("layered registered %d tools, want %d", len(layered), len(readToolNames)+1)
+	}
+	for _, name := range readToolNames {
+		if _, ok := layered[name]; !ok {
+			t.Fatalf("layered mode is missing %s", name)
+		}
+	}
+	help, ok := layered[helpToolName]
+	if !ok {
+		t.Fatal("layered mode is missing saker_help")
+	}
+	if help.Description() != helpToolDescription {
+		t.Fatalf("saker_help description = %q, want the short help description", help.Description())
+	}
+	for _, name := range readToolNames {
+		if name == factsToolName {
+			continue
+		}
+		if got, want := layered[name].Description(), full[name].Description(); got != want {
+			t.Errorf("%s description changed in layered mode; only saker_facts may be shortened", name)
+		}
+	}
+	factsLayered := layered[factsToolName]
+	if factsLayered.Description() != factsLayeredDescription {
+		t.Fatal("layered saker_facts does not use the short resident contract")
+	}
+	if len(factsLayered.Description()) >= len(full[factsToolName].Description()) {
+		t.Fatalf("layered facts description is %d bytes, not shorter than the full %d bytes",
+			len(factsLayered.Description()), len(full[factsToolName].Description()))
+	}
+	if got, want := string(factsLayered.Definition().InputSchema.Data), string(full[factsToolName].Definition().InputSchema.Data); got != want {
+		t.Fatalf("layered saker_facts schema changed:\n got: %s\nwant: %s", got, want)
+	}
+	if string(help.Definition().InputSchema.Data) == "" {
+		t.Fatal("saker_help has no input schema")
+	}
+}
+
+// Layered mode changes only the description: the arguments still map to the
+// same read verb flags and still run the CLI.
+func TestLayeredFactsStillMapsArgumentsToTheCLI(t *testing.T) {
+	var requests []commandRequest
+	run := func(_ context.Context, req commandRequest) processResult {
+		requests = append(requests, req)
+		return processResult{stdout: "ok\n"}
+	}
+	tools := toolsByName(t, newToolsForMode(run, time.Second, readHelpModeLayered))
+	result, err := tools[factsToolName].Execute(
+		contextWithToolEnv("", "SAKER_BIN=/turn/saker"),
+		`{"ids":["f_1"],"doc_offset":12,"doc_limit":40}`,
+	)
+	if err != nil {
+		t.Fatalf("Execute returned error: %v", err)
+	}
+	if result.IsError {
+		t.Fatalf("Execute failed: %s", coretool.ResultText(result))
+	}
+	if len(requests) != 1 {
+		t.Fatalf("runner calls = %d, want 1", len(requests))
+	}
+	want := []string{"facts", "--ids", "f_1", "--doc-offset", "12", "--doc-limit", "40"}
+	if got := requests[0].args; !slices.Equal(got, want) {
+		t.Fatalf("argv = %v, want %v", got, want)
 	}
 }
 

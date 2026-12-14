@@ -1,0 +1,253 @@
+package sakerread
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	coretool "github.com/chainreactors/cyber/core/tool"
+)
+
+// SAKER_READ_HELP is a load-time switch: only the exact value "layered" selects
+// the short resident contract; unset, empty and every other value must keep the
+// full descriptions so a misspelled value cannot silently change the
+// model-visible surface.
+func TestReadHelpModeFromEnvSelectsLayeredOnlyForExactValue(t *testing.T) {
+	cases := []struct {
+		value string
+		want  readHelpMode
+	}{
+		{"", readHelpModeFull},
+		{"full", readHelpModeFull},
+		{"layered", readHelpModeLayered},
+		{"LAYERED", readHelpModeFull},
+		{" layered ", readHelpModeFull},
+		{"layered=true", readHelpModeFull},
+		{"1", readHelpModeFull},
+		{"saker_help", readHelpModeFull},
+	}
+	for _, test := range cases {
+		if got := readHelpModeFromEnv(test.value); got != test.want {
+			t.Errorf("readHelpModeFromEnv(%q) = %q, want %q", test.value, got, test.want)
+		}
+	}
+}
+
+// saker_help is a short local lookup: its description says it only returns
+// contracts, does not call the CLI or read the ledger, and lists the topics;
+// its schema requires topic and enumerates the six valid values.
+func TestHelpToolDefinitionListsRequiredTopicAndTopics(t *testing.T) {
+	help := newHelpTool()
+	definition := help.Definition()
+	if definition == nil || definition.Name != helpToolName || definition.Type != "function" {
+		t.Fatalf("saker_help definition = %#v", definition)
+	}
+	if definition.Description != help.Description() || definition.Description != helpToolDescription {
+		t.Fatal("saker_help description does not match its definition")
+	}
+	if len(help.Description()) >= 400 {
+		t.Errorf("saker_help description is %d bytes; it should stay short", len(help.Description()))
+	}
+	for _, want := range []string{"完整契约", "只读", "不调用 Saker CLI", "不读取账本", "topic 必填", "board、wake、focus、facts、changes、readiness"} {
+		if !strings.Contains(help.Description(), want) {
+			t.Errorf("saker_help description is missing %q: %q", want, help.Description())
+		}
+	}
+	for _, forbidden := range []string{"curl", "bash", "Authorization", "Bearer", "令牌"} {
+		if strings.Contains(help.Description(), forbidden) {
+			t.Errorf("saker_help description carries %q", forbidden)
+		}
+	}
+
+	var schema struct {
+		Type       string   `json:"type"`
+		Required   []string `json:"required"`
+		Properties map[string]struct {
+			Type string   `json:"type"`
+			Enum []string `json:"enum"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(definition.InputSchema.Data, &schema); err != nil {
+		t.Fatalf("decode saker_help schema: %v", err)
+	}
+	if schema.Type != "object" {
+		t.Errorf("saker_help schema type = %q, want object", schema.Type)
+	}
+	if !slices.Equal(schema.Required, []string{"topic"}) {
+		t.Errorf("saker_help required = %v, want [topic]", schema.Required)
+	}
+	topic, ok := schema.Properties["topic"]
+	if !ok || topic.Type != "string" {
+		t.Fatalf("saker_help topic schema = %#v, want string", topic)
+	}
+	if !slices.Equal(topic.Enum, readToolTopics) {
+		t.Errorf("saker_help topic enum = %v, want %v", topic.Enum, readToolTopics)
+	}
+}
+
+// Every valid topic must return the exact full-mode description of that tool:
+// facts is byte-for-byte the same long text the full arm carries, and the other
+// five match their own descriptions too. The lookup runs locally: no CLI call,
+// no SAKER_BIN and no SAKER_AUTH are needed, and the auth value never leaks.
+func TestHelpReturnsTheFullContractOfEveryReadTool(t *testing.T) {
+	calls := 0
+	run := func(context.Context, commandRequest) processResult {
+		calls++
+		return processResult{stdout: "should not run\n"}
+	}
+	full := toolsByName(t, newTools(run, time.Second))
+	layered := toolsByName(t, newToolsForMode(run, time.Second, readHelpModeLayered))
+	help, ok := layered[helpToolName]
+	if !ok {
+		t.Fatal("layered mode is missing saker_help")
+	}
+	authCtx := contextWithToolEnv("", "SAKER_BIN=/turn/saker", "SAKER_AUTH=Authorization: Bearer turn-secret")
+	for _, topic := range readToolTopics {
+		toolName := sakerToolPrefix + topic
+		want := full[toolName].Description()
+		if want == "" {
+			t.Fatalf("full mode has no description for %s", toolName)
+		}
+		for _, ctx := range []context.Context{context.Background(), authCtx} {
+			result, err := help.Execute(ctx, `{"topic":"`+topic+`"}`)
+			if err != nil {
+				t.Fatalf("saker_help(%s) returned error: %v", topic, err)
+			}
+			if result == nil || result.IsError {
+				t.Fatalf("saker_help(%s) failed: %#v", topic, result)
+			}
+			text := coretool.ResultText(result)
+			if text != want {
+				t.Errorf("saker_help(%s) text differs from the full %s description (got %d bytes, want %d)",
+					topic, toolName, len(text), len(want))
+			}
+			if topic != factsTopic && text != layered[toolName].Description() {
+				t.Errorf("saker_help(%s) differs from the layered description too", topic)
+			}
+			if strings.Contains(text, "turn-secret") {
+				t.Fatalf("saker_help(%s) leaked SAKER_AUTH", topic)
+			}
+		}
+	}
+	if calls != 0 {
+		t.Fatalf("saker_help invoked the CLI %d times; it must be a local lookup", calls)
+	}
+}
+
+// saker_help specifically, and not only the shared description constants, must
+// expose the full facts text that the full arm carries. This is the A/B bridge:
+// the short resident contract points at this exact text.
+func TestHelpFactsTopicEqualsFullFactsDescription(t *testing.T) {
+	layered := toolsByName(t, newToolsForMode(nil, time.Second, readHelpModeLayered))
+	help := layered[helpToolName]
+	result, err := help.Execute(context.Background(), `{"topic":"facts"}`)
+	if err != nil {
+		t.Fatalf("saker_help returned error: %v", err)
+	}
+	if result.IsError {
+		t.Fatalf("saker_help failed: %s", coretool.ResultText(result))
+	}
+	got := coretool.ResultText(result)
+	if got != factsToolDescription {
+		t.Fatalf("saker_help(facts) = %d bytes, want the full facts description (%d bytes)", len(got), len(factsToolDescription))
+	}
+	if got == factsLayeredDescription {
+		t.Fatal("saker_help(facts) returned the short resident contract instead of the full one")
+	}
+}
+
+// A missing, empty, unknown or malformed topic is an explicit error that lists
+// the valid topics; it must never look like an empty or successful contract,
+// and the local lookup must not run the CLI or leak the auth value.
+func TestHelpRejectsInvalidTopicsAndArguments(t *testing.T) {
+	allTopics := "可选值：board、wake、focus、facts、changes、readiness"
+	cases := []struct {
+		name      string
+		arguments string
+		want      []string
+	}{
+		{"missing topic", `{}`, []string{"topic 必填", allTopics}},
+		{"empty topic", `{"topic":""}`, []string{"topic 必填", allTopics}},
+		{"blank topic", `{"topic":"   "}`, []string{"topic 必填", allTopics}},
+		{"unknown topic", `{"topic":"plugins"}`, []string{"未知 topic", `"plugins"`, allTopics}},
+		{"unknown field", `{"topic":"facts","tool":"saker_facts"}`, []string{"未知参数"}},
+		{"topic wrong type", `{"topic":42}`, []string{"参数 JSON 无效"}},
+		{"malformed json", `{`, []string{"参数 JSON 无效"}},
+		{"trailing content", `{"topic":"facts"} {}`, []string{"多余内容"}},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			calls := 0
+			run := func(context.Context, commandRequest) processResult {
+				calls++
+				return processResult{stdout: "should not run\n"}
+			}
+			tools := toolsByName(t, newToolsForMode(run, time.Second, readHelpModeLayered))
+			ctx := contextWithToolEnv("", "SAKER_BIN=/turn/saker", "SAKER_AUTH=Authorization: Bearer turn-secret")
+			result, err := tools[helpToolName].Execute(ctx, test.arguments)
+			if err != nil {
+				t.Fatalf("Execute returned error: %v", err)
+			}
+			if calls != 0 {
+				t.Fatalf("saker_help ran the CLI %d times", calls)
+			}
+			if result == nil || !result.IsError {
+				t.Fatalf("invalid saker_help arguments were accepted: %#v", result)
+			}
+			text := coretool.ResultText(result)
+			for _, want := range append([]string{"saker_help 参数无效", "未读取任何数据"}, test.want...) {
+				if !strings.Contains(text, want) {
+					t.Errorf("error text %q does not contain %q", text, want)
+				}
+			}
+			if strings.Contains(text, factsToolDescription) || strings.Contains(text, "读取 Saker 事实") {
+				t.Fatalf("error text returned a contract instead of an error: %q", text)
+			}
+			if strings.Contains(text, "turn-secret") {
+				t.Fatalf("error text leaked SAKER_AUTH: %q", text)
+			}
+		})
+	}
+}
+
+// The short resident facts description is the only thing the model sees about
+// saker_facts in layered mode, so it must stay clearly shorter than the long
+// contract while keeping every honesty-critical clause and pointing at
+// saker_help({topic:"facts"}).
+func TestLayeredFactsDescriptionKeepsHonestySemantics(t *testing.T) {
+	short := factsLayeredDescription
+	long := factsToolDescription
+	if len(short) >= len(long) {
+		t.Fatalf("layered facts description = %d bytes, full = %d bytes; layered must be shorter", len(short), len(long))
+	}
+	// Measured 1205 vs 2556 bytes: half the long contract. Keep it at or under
+	// half so the A/B actually moves resident context rather than a few bytes.
+	if len(short) > len(long)/2 {
+		t.Fatalf("layered facts description = %d bytes, want at most half of the full %d bytes", len(short), len(long))
+	}
+	required := []string{
+		"只读",
+		"不带 ids", "带 ids", "fact_doc", "fact_evidence",
+		"doc_offset", "doc_limit", "evidence_offset", "evidence_limit", "next_offset",
+		"当前版本", "claim_version", "offset=0",
+		"多个 id", "有界预览", "单独传该 id",
+		"withheld", "撤回状态", "原因", "不是空事实", "未展示内容仍然存在",
+		"错误文本", "不是空结果", "仅 Saker 会话可用",
+		"type=…", "truncated", "dropped", "has_more", "next_cursor",
+		`saker_help({topic:"facts"})`,
+	}
+	for _, want := range required {
+		if !strings.Contains(short, want) {
+			t.Errorf("layered facts description is missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{"curl", "bash", "Authorization", "Bearer", "令牌"} {
+		if strings.Contains(short, forbidden) {
+			t.Errorf("layered facts description carries %q", forbidden)
+		}
+	}
+	t.Logf("facts description bytes: full=%d layered=%d; help description=%d", len(long), len(short), len(helpToolDescription))
+}
