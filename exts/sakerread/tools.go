@@ -101,15 +101,17 @@ const (
 // continue with next_offset, that several ids only get bounded previews, that
 // every read is the current version and claim_version must be checked across
 // pages, what withheld rows mean, that undisplayed content is not absent, and
-// that errors are not empty results. It points at saker_help({topic:"facts"})
-// for the full contract. Do not cut these safety clauses to shorten it.
-const factsLayeredDescription = "读取 Saker 事实（只读）。不带 ids 时列出事实（q/kind/intent 过滤，limit/cursor 分页）；带 ids 时按 id 读详情（fact_doc 正文、fact_evidence 证据 id），忽略 q/kind/intent/limit/cursor，无服务端分页。" +
-	"单个 id：doc_offset/doc_limit 读正文窗口，evidence_offset/evidence_limit 读证据 id 窗口；带任一 doc 参数只返回正文窗口，带任一 evidence 参数只返回证据窗口，元数据始终返回；按 fact_doc/fact_evidence 的 next_offset 续读。" +
-	"每次读取取当前版本，跨页核对 fact 行的 claim_version，变化时从 offset=0 重读，不拼接跨版本窗口。" +
-	"多个 id 只返回每个事实的有界预览，读完某事实须单独传该 id；仅多 id 导致整页 truncated=true 时才拆批或逐个读取。" +
+// that errors are not empty results. It also states that a single id is
+// auto-paged to the page budget, so the model does not have to guess a small
+// window, and puts the saker_help pointer (with the edge cases that call for
+// it) before the details. Do not cut these safety clauses to shorten it.
+const factsLayeredDescription = "读取 Saker 事实（只读）。遇到 blocked 单条证据、跨页版本变化、多 id 预览、错误边界或需要完整契约时，查 saker_help({topic:\"facts\"})。不带 ids 时列表（q/kind/intent 过滤，limit/cursor 分页）；带 ids 时读详情（fact_doc 正文、fact_evidence 证据 id），忽略列表参数，无服务端分页。" +
+	"单个 id 默认自动装页到预算内，无需自行猜小窗口；doc_offset/doc_limit 读正文窗口，evidence_offset/evidence_limit 读证据 id 窗口；带任一 doc 参数只返回正文，带任一 evidence 参数只返回证据，元数据始终返回；按 fact_doc/fact_evidence 的 next_offset 续读。" +
+	"每次读取取当前版本，跨页核对 claim_version，变化时从 offset=0 重读，不拼接跨版本窗口。" +
+	"多个 id 只给有界预览，读完某事实须单独传该 id；仅多 id 导致整页 truncated=true 时才拆批或逐个读取。" +
 	"withheld=true 的 fact 行只给身份、撤回状态与原因，不是空事实或不存在，也没有字段窗口。" +
 	"未展示内容仍然存在，不要当成空事实、0 条或不存在；错误返回错误文本，不是空结果；仅 Saker 会话可用。" +
-	"输出为 type=… 行与末尾 truncated/dropped/has_more/next_cursor trailer；完整契约与续读规则见 saker_help({topic:\"facts\"})。"
+	"输出为 type=… 行与末尾 truncated/dropped/has_more/next_cursor trailer。"
 
 type boardArgs struct{}
 

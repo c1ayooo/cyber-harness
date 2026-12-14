@@ -51,7 +51,7 @@ func TestHelpToolDefinitionListsRequiredTopicAndTopics(t *testing.T) {
 	if len(help.Description()) >= 400 {
 		t.Errorf("saker_help description is %d bytes; it should stay short", len(help.Description()))
 	}
-	for _, want := range []string{"完整契约", "只读", "不调用 Saker CLI", "不读取账本", "topic 必填", "board、wake、focus、facts、changes、readiness"} {
+	for _, want := range []string{"完整契约", "只读", "不调用 Saker CLI", "不读取账本", "blocked", "先查", "topic 必填", "board、wake、focus、facts、changes、readiness"} {
 		if !strings.Contains(help.Description(), want) {
 			t.Errorf("saker_help description is missing %q: %q", want, help.Description())
 		}
@@ -223,8 +223,9 @@ func TestLayeredFactsDescriptionKeepsHonestySemantics(t *testing.T) {
 	if len(short) >= len(long) {
 		t.Fatalf("layered facts description = %d bytes, full = %d bytes; layered must be shorter", len(short), len(long))
 	}
-	// Measured 1205 vs 2556 bytes: half the long contract. Keep it at or under
-	// half so the A/B actually moves resident context rather than a few bytes.
+	// Measured 1272 vs 2556 bytes: just under half the long contract. Keep it
+	// at or under half so the A/B actually moves resident context rather than a
+	// few bytes.
 	if len(short) > len(long)/2 {
 		t.Fatalf("layered facts description = %d bytes, want at most half of the full %d bytes", len(short), len(long))
 	}
@@ -232,11 +233,13 @@ func TestLayeredFactsDescriptionKeepsHonestySemantics(t *testing.T) {
 		"只读",
 		"不带 ids", "带 ids", "fact_doc", "fact_evidence",
 		"doc_offset", "doc_limit", "evidence_offset", "evidence_limit", "next_offset",
+		"默认自动装页到预算内", "无需自行猜小窗口",
 		"当前版本", "claim_version", "offset=0",
 		"多个 id", "有界预览", "单独传该 id",
 		"withheld", "撤回状态", "原因", "不是空事实", "未展示内容仍然存在",
 		"错误文本", "不是空结果", "仅 Saker 会话可用",
 		"type=…", "truncated", "dropped", "has_more", "next_cursor",
+		"blocked", "错误边界",
 		`saker_help({topic:"facts"})`,
 	}
 	for _, want := range required {
@@ -248,6 +251,11 @@ func TestLayeredFactsDescriptionKeepsHonestySemantics(t *testing.T) {
 		if strings.Contains(short, forbidden) {
 			t.Errorf("layered facts description carries %q", forbidden)
 		}
+	}
+	// The help pointer is part of the discoverability fix: it must come before
+	// the detailed clauses, not only as a trailing afterthought.
+	if helpAt, detailsAt := strings.Index(short, "saker_help"), strings.Index(short, "不带 ids"); helpAt < 0 || helpAt > detailsAt {
+		t.Errorf("layered facts description should point at saker_help before the details (help at %d, details at %d)", helpAt, detailsAt)
 	}
 	t.Logf("facts description bytes: full=%d layered=%d; help description=%d", len(long), len(short), len(helpToolDescription))
 }
