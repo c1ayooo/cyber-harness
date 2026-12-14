@@ -149,7 +149,7 @@ func TestStaleCancelStopsActiveAutomaticRun(t *testing.T) {
 
 // A late cancel for an older turn must not suppress the automatic continuation
 // of a newer explicit run. The control plane has moved on; only the named turn
-// (if it is still active) is cancelled.
+// (if it is still active) is canceled.
 func TestLateCancelAfterNewExplicitRunKeepsAutomaticContinuation(t *testing.T) {
 	provider := &runtimeSemanticProvider{blockOn: 2, started: make(chan struct{}), release: make(chan struct{})}
 	rt := newBareRuntime(t, nil, provider)
@@ -190,7 +190,7 @@ func TestLateCancelAfterNewExplicitRunKeepsAutomaticContinuation(t *testing.T) {
 	}
 	select {
 	case <-second.done:
-		t.Fatal("late cancel cancelled the newer explicit run")
+		t.Fatal("late cancel canceled the newer explicit run")
 	default:
 	}
 

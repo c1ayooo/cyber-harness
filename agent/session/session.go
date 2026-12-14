@@ -965,7 +965,7 @@ func (rt *Runtime) CancelSessionRun(sessionID, turnID string) error {
 	// runtime owns automatic turns: the named turn may already have ended and
 	// an automatic continuation may be pending or running while the control
 	// plane still remembers only the turn it dispatched. Stop automatic
-	// continuation before cancelling, so a finishing automatic turn cannot
+	// continuation before canceling, so a finishing automatic turn cannot
 	// kick the next one.
 	state.stopAutomaticContinuation()
 	state.inbox.clearAutomaticPending()
@@ -1357,7 +1357,7 @@ func (s *sessionState) startRun(ctx context.Context, input RunInput) (*Run, erro
 		return nil, fmt.Errorf("run input is empty")
 	}
 	if input.automatic && s.automaticContinuationStopped() {
-		// The session was cancelled after the turn the control plane named.
+		// The session was canceled after the turn the control plane named.
 		// Do not let the mailbox start a new automatic turn for it.
 		s.inbox.clearAutomaticPending()
 		return nil, fmt.Errorf("automatic continuation is stopped")
@@ -1554,7 +1554,7 @@ func runInputContent(input RunInput) []*aop.Content {
 }
 
 // stopAutomaticContinuation prevents the mailbox from starting another
-// automatic turn for this session. It survives the cancelled turn: the control
+// automatic turn for this session. It survives the canceled turn: the control
 // plane only names the turn it dispatched, while the runtime may already have
 // started an automatic continuation. An explicit run clears it.
 func (s *sessionState) stopAutomaticContinuation() {

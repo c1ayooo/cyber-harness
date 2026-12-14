@@ -19,7 +19,8 @@ func SessionToProto(value *proc.Info) *ptypb.Session {
 		Shape: string(value.Shape), ActivitySeq: value.ActivitySeq, OutputBytes: value.OutputBytes,
 		State: string(value.State), KillCause: value.Reason,
 		// Pid and ExitCode stay populated for clients that predate Process.
-		Pid: int32(value.ProcessID()), ExitCode: int32(value.ExitStatus()),
+		Pid: int32(value.ProcessID()), ExitCode: int32(value.ExitStatus()), //nolint:staticcheck // Session.pid is deprecated, and is kept populated for clients that predate Process
+
 	}
 	if value.Proc != nil {
 		info.Process = &ptypb.Process{

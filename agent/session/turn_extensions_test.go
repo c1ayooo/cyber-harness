@@ -34,7 +34,9 @@ func TestTurnExtensionsRideTheContextAndEmptyIsNoOp(t *testing.T) {
 	if operation.ContextWithTurnExtensions(context.Background(), nil) != context.Background() {
 		t.Fatal("an empty attach must hand back the same context")
 	}
-	if operation.ContextWithTurnExtensions(nil, extensions) != nil || operation.TurnExtensionsFromContext(nil) != nil {
+	// A nil parent is the case under test; staticcheck flags the nil literal.
+	var nilContext context.Context
+	if operation.ContextWithTurnExtensions(nilContext, extensions) != nil || operation.TurnExtensionsFromContext(nilContext) != nil {
 		t.Fatal("a nil context must stay nil")
 	}
 }

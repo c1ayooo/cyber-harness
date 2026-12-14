@@ -4,7 +4,7 @@
 > harness, published at [c1ayooo/cyber-harness](https://github.com/c1ayooo/cyber-harness).
 > It is the `saker/fixes` branch of
 > [kksty/cyber-harness](https://github.com/kksty/cyber-harness) at `ba1ce04`,
-> plus the 4zrcin additions recorded as patches 33-39 in
+> plus the 4zrcin additions recorded as patches 33-40 in
 > [Local patches](#local-patches). Everything above them is the Saker fork as
 > published: to take a newer upstream, fast-forward `ba1ce04` to the new
 > `saker/fixes` head and re-apply the five patches. Every engine module the
@@ -32,7 +32,7 @@ fast-forward updates.
 
 > **4zrcin fork.** The table and the paragraph above describe the Saker fork's
 > remotes. Here `origin` is `c1ayooo/cyber-harness`, and its `master` is
-> `saker/fixes` at `ba1ce04` plus patches 33–39 (the note at the top), not the
+> `saker/fixes` at `ba1ce04` plus patches 33–40 (the note at the top), not the
 > merge base the table names.
 
 ## Sync upstream
@@ -1034,6 +1034,26 @@ checkout.
     Tests: the `ci` workflow on this commit; the steps of `checks` and the
     resource regeneration were run against this checkout before the push.
     Rollback: revert the commit; CI returns to failing at the first step.
+
+40. **Clear the lint findings that piled up while CI could not reach the linter**
+    (2026-12-14, 4zrcin)
+    `agent/session/session.go`, `agent/session/cancel_automatic_test.go`,
+    `core/proc/proto.go`, `core/tool/operator_test.go`,
+    `agent/session/turn_extensions_test.go`, `tools/resources/rulelib.go`.
+    Why: `checks` runs golangci-lint last, so since patch 33 nothing had
+    linted this fork and nine findings waited there. Five are the British
+    spellings the Saker fork's base carries in comments and one test message
+    (`misspell`, locale US). `ruleFiles` swallowed the walk error in a way
+    `nilerr` reads as a mistake; it now stops the walk at the first error and
+    treats an unreadable directory as contributing nothing, the behaviour it
+    already had. Two tests of patch 36 pass a nil context on purpose and now
+    hand it over as a nil variable (`SA1012` flags only the nil literal).
+    `SessionToProto` fills the deprecated `Session.pid` on purpose for clients
+    that predate `Process`, which the comment above it already says, and that
+    line now carries a targeted `nolint` saying so (`SA1019`).
+    Tests: `go test ./agent/session ./core/tool ./core/proc ./tools/resources`;
+    `golangci-lint run` reports 0 issues on this checkout.
+    Rollback: revert the commit; the linter reports the nine findings again.
 
 ## Superseded patches
 

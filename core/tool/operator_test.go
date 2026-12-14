@@ -13,7 +13,9 @@ func TestOperatorCommandMarker(t *testing.T) {
 	if IsOperatorCommand(context.Background()) {
 		t.Fatal("a bare context reads as an operator command")
 	}
-	if IsOperatorCommand(nil) {
+	// A nil parent is the case under test; staticcheck flags the nil literal.
+	var nilContext context.Context
+	if IsOperatorCommand(nilContext) {
 		t.Fatal("a nil context reads as an operator command")
 	}
 	type otherKey struct{}

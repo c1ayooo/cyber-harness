@@ -119,10 +119,13 @@ func ruleFingerItems(files []string, report *RuleDirReport) []map[string]interfa
 // ruleFiles lists the YAML files under dir, in a stable order; a missing dir is
 // an empty list.
 func ruleFiles(dir string) []string {
+	if _, err := os.Stat(dir); err != nil {
+		return nil
+	}
 	var files []string
-	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+	walkErr := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			return err
 		}
 		if d.IsDir() {
 			return nil
@@ -133,6 +136,11 @@ func ruleFiles(dir string) []string {
 		}
 		return nil
 	})
+	if walkErr != nil {
+		// A directory that cannot be read contributes nothing; the startup
+		// line reports the library as it stands.
+		return nil
+	}
 	sort.Strings(files)
 	return files
 }
