@@ -4,7 +4,7 @@
 > harness, published at [c1ayooo/cyber-harness](https://github.com/c1ayooo/cyber-harness).
 > It is the `saker/fixes` branch of
 > [kksty/cyber-harness](https://github.com/kksty/cyber-harness) at `ba1ce04`,
-> plus the 4zrcin additions recorded as patches 33-42 in
+> plus the 4zrcin additions recorded as patches 33-43 in
 > [Local patches](#local-patches). Everything above them is the Saker fork as
 > published: to take a newer upstream, fast-forward `ba1ce04` to the new
 > `saker/fixes` head and re-apply the five patches. Every engine module the
@@ -32,7 +32,7 @@ fast-forward updates.
 
 > **4zrcin fork.** The table and the paragraph above describe the Saker fork's
 > remotes. Here `origin` is `c1ayooo/cyber-harness`, and its `master` is
-> `saker/fixes` at `ba1ce04` plus patches 33–42 (the note at the top), not the
+> `saker/fixes` at `ba1ce04` plus patches 33–43 (the note at the top), not the
 > merge base the table names.
 
 ## Sync upstream
@@ -1076,14 +1076,27 @@ checkout.
     Why: the `test` job runs every package under `-race` with coverage and
     gave each one five minutes. Nothing had run there since patch 33, and the
     two scanner packages do not fit that budget: `cmd/cyber-scan` takes about
-    205 s and `exts/scanner` about 215 s on a fast workstation (mostly
-    `TestInboxCLIProcessWorkflow` and the two direct-scanner-mode tests, which
-    drive real CLI processes), and a hosted runner is one and a half times
-    slower again. Both died with `test timed out after 5m0s` while ordinary
+    205 s and `exts/scanner` about 215 s on a fast workstation (their slowest
+    tests drive real CLI processes), and a hosted runner is one and a half
+    times slower again. Both died with `test timed out after 5m0s` while ordinary
     tests were still passing. The budget is now twenty minutes; a hanging test
     still fails, just later.
     Tests: the `test` job on this commit.
     Rollback: revert the commit; the two packages time out again.
+
+43. **Wait for the IOA relay to listen before stopping it in its test**
+    (2026-12-14, 4zrcin)
+    `cmd/cyber-scan/ioa_serve_test.go`.
+    Why: `TestRunIOAServePersistsToTheDataDirectory` polled for the database
+    file and cancelled the context the moment it appeared. The Saker fork's
+    command creates that file inside the extension load, long before it
+    listens, so on a slow hosted runner under `-race` the cancel landed while
+    the load was still running and came back as `load extension 0
+    (*server.Extension): context canceled`. The test now also waits until the
+    port accepts a connection, which is the state it meant to reach; the
+    command is unchanged.
+    Tests: the test itself, 60 runs under `-race`; the `test` job on this commit.
+    Rollback: revert the commit; the test races the load again.
 
 ## Superseded patches
 

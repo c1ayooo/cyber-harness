@@ -58,6 +58,23 @@ func TestRunIOAServePersistsToTheDataDirectory(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 
+	// The database file appears while the extensions are still loading, so it
+	// only says the store was opened. Wait for the listener as well: a cancel
+	// that lands before the load is finished comes back as the context error
+	// from the load, not as a clean stop. 4z
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		conn, dialErr := net.DialTimeout("tcp", addr, 200*time.Millisecond)
+		if dialErr == nil {
+			_ = conn.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("serve did not listen on %s: %v", addr, dialErr)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
 	cancel()
 	select {
 	case err := <-done:
