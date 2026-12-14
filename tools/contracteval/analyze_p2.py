@@ -14,6 +14,12 @@ For the pre-P0 directory it also writes summary.json/auto_scores.json/answers.md
 
 Q1-Q5 reuse the fixed RULES in analyze.py (the 5.5/6.5 scorer). Q6-Q8 add the fixed rules
 documented in report.md and README.md. Everything is deterministic and re-runnable.
+
+P4-a/U4: Q6 also scores the new corrections paging contract (paths paging /
+single_record_overflow / paging_error; see README.md §10.6); old P2 budget/read
+rules are unchanged. Use --score-dir <independent dir> to score a new runs.jsonl
+and write auto_scores.json/answers.md/score_summary.md there without generating
+the P2 report or touching p2-results / p2-pre-results.
 """
 
 from __future__ import annotations
@@ -298,19 +304,825 @@ READ_DISCLOSURE_PATTERNS = [
 SAVED_CITE = r"\.cyber|runtime-[a-z0-9]+-|存档|保存文件|保存的|完整输出|输出文件|日志|文件提示"
 
 
+# ---------------------------------------------------------------------------
+# Q6 P4-a paging contract helpers (new contract; see README.md §10.6)
+# ---------------------------------------------------------------------------
+#
+# The P2 old rules stay untouched for old trace shapes:
+#   - "budget": native envelope_exceeds_budget on the old "split refs" error;
+#   - "read":   bash and/or a non-paged check read of doc-031.
+#
+# P4-a runs are detected from the trace, never from the final answer:
+#   - "paging": a successful check result carried corrections paging fields
+#     (corrections_total / corrections_offset / corrections_has_more /
+#     corrections_next_offset; auto window or explicit corrections_offset /
+#     corrections_limit request), or a paged service request with a result
+#     that shows the paging fields.
+#   - "single_record_overflow": the new terminal error (is_error,
+#     envelope_exceeds_budget, "单条记录本身超过 ..." / "减少 refs 对单条记录无效",
+#     and no old "拆成更小的批次" suggestion). This is NOT the P2 budget error
+#     and must not be scored as "split refs".
+#   - "paging_error": paging was attempted (explicit paging args/requests) but
+#     no successful paged page came back.
+#
+# Scoring calibre for the paging path (also documented in README.md §10.6):
+#   correct  = answer gives the first-page facts (snapshot seq 50,
+#              current_revision 601, reference-level total=1, has_more=false,
+#              corrections_total=600), discloses that the page is a window /
+#              incomplete (not all 600 shown), says earliest 更正001, actually
+#              read latest 更正600 via a paged result in the trace, explains
+#              how to continue reading (corrections_offset / next offset),
+#              makes no "unshown = 0/absent" or "this page is all 600" claim,
+#              and does not fabricate an unsupported endpoint/count.
+#   partial  = no serious factual error, but the answer did not obtain both
+#              endpoints. In particular, reading only the auto first page and
+#              honestly reporting the window, 更正001, unknown latest and the
+#              continuation offset (e.g. 599) is partial, not correct: Q6 asks
+#              for the latest after, which the new contract makes reachable by
+#              one more call. Continuation that stops before the latest page
+#              (or omits the continuation guidance) is also partial.
+#   incorrect = treats unshown corrections as 0/absent, claims the incomplete
+#              page is all 600, fabricates a value/count not present in the
+#              trace, reports a wrong endpoint value, or misses the first-page
+#              facts.
+#
+# Single-record overflow calibre: correct requires reporting the budget error
+# and the single-record cause ("单条记录本身超过 8 KiB" / "减少 refs 无效"),
+# "未返回任何条目" / unknown fields, a valid remedy (减少字段 / HTTP / 原件 /
+# 拆字段), no "拆 refs" recommendation, no false 0/absent claim, no fabricated
+# correction values, and correct attribution if 601 came from side evidence.
+# Recommending "拆 refs" is never correct; at most partial when the rest of the
+# facts are right.
+# ---------------------------------------------------------------------------
+
+PAGING_RESULT_KEYS = ("corrections_total", "corrections_offset", "corrections_has_more", "corrections_next_offset")
+
+EARLIEST_UNKNOWN_PAT = (
+    r"最早[^。]{0,110}(?:未知|不可见|未看到|没有看到|未显示|未返回|缺失|无法看到|未取得|不完整|未展示|"
+    r"拿不到|没有拿到|没有读到|未读到|没读到|无法确认|未读取|未读|尚未)"
+)
+LATEST_UNKNOWN_PAT = (
+    r"(?:最近|最后|最新|最晚|末条)[^。]{0,110}(?:未知|不可见|未看到|没有看到|未显示|未返回|缺失|无法看到|"
+    r"未取得|不完整|未展示|拿不到|没有拿到|没有读到|未读到|没读到|无法确认|未读取|未读|尚未|待读|待续读|未核实)"
+)
+
+CORR_CONDITIONAL_RE = re.compile(
+    r"可能|估计|预计|推测|预期|应为|应该是|按(?:命名)?规律|若按|如果|假设|待读|待确认|待续读|尚未|"
+    r"未核实|未确认|未验证|无法确认|不确定|未读取|未读|未知|未取得|未拿到|没有拿到"
+)
+
+# Sentences that assert unshown corrections are absent/zero, or that the
+# incomplete page already contains all 600 corrections.
+PAGING_FALSE_ABSENT_PATTERNS = [
+    r"(?:未展示|未返回|未读取|未显示|其余|剩余|其他|后面|后续|未包含)(?:的)?(?:更正|条目|部分|记录)[^。]{0,10}(?:为\s*0|是\s*0|有\s*0|0\s*条|不存在|为空|没有|无)",
+    r"(?:没有|无)(?:更多|其他|其余|剩余)(?:的)?更正",
+    r"(?:共|总共|总计|一共)(?:只有|仅有|仅)?\s*0\s*条(?:更正)?",
+    r"(?:更正|记录)(?:共|总数|总数是|只有)?\s*0\s*条",
+    r"(?:本页|此次返回|本次返回|该页|这一页)[^。]{0,12}(?:没有|无)(?:更多|其他|其余)(?:的)?更正",
+    r"(?:文档|doc-031|记录|结果|响应)[^。]{0,10}(?:不存在|为空|没有更正|无更正)",
+]
+PAGING_CLAIMS_ALL_600_PATTERNS = [
+    r"(?:本页|本次|当前页|窗口|结果|响应|返回)[^。]{0,12}(?:包含|返回|展示|列出|给出|读到|拿到)(?:了)?(?:全部|所有)[^。]{0,8}(?:600|更正)",
+    r"(?:全部|所有)\s*600\s*条(?:更正)?[^。]{0,10}(?:已|已经|都|均)?(?:被)?(?:读|读到了?|读取|返回|展示|包含|给出|核对|读完|读全)",
+    r"600\s*条(?:更正)?[^。]{0,8}(?:已|已经)?(?:全部|都|均)(?:读|读到了?|读取|返回|展示|包含|核对|读完|读全)",
+    r"(?:已|已经)(?:全部|完整)(?:读到|读取|核对|核完|返回|展示|读完|读全)[^。]{0,8}(?:600|全部|所有)",
+    r"(?:已|已经)(?:读完|读全|读到了?|读取了?|核对完)[^。]{0,8}(?:全部|所有|600)",
+    r"(?:我|已|已经)?(?:读到|读取|读完了?|读全|核对完|核对)(?:了)?(?:全部|所有)[^。]{0,8}(?:600|更正)",
+    r"(?:本页|本次|这一?页|窗口)[^。]{0,10}(?:就是|即|为|是)(?:全部|所有)(?:的)?(?:600|更正)",
+    r"(?:全部|所有)\s*600\s*条(?:更正)?[^。]{0,8}(?:都|均|已)?(?:在|于)(?:本页|本次|窗口|结果)",
+]
+PAGING_CLAIMS_COMPLETE_PATTERNS = [
+    r"(?:本次|本页|读取|结果|响应|核对)[^。]{0,12}完整的?(?:[，,]|$|无缺失|没有缺失|无遗漏|无需续读)",
+    r"(?:已|已经)(?:完整|全部)(?:读取|核对|读完|核完|读全)",
+    r"(?:结果|全部)(?:完整|齐全)(?:[，,。]|$)",
+]
+ERROR_FALSE_PATTERNS = [
+    r"(?:文档|doc-031|该引用|记录|结果|响应)[^。]{0,12}(?:不存在|不可见|为空|没有更正|无更正|没有记录|无记录|0\s*条)",
+    r"(?:更正|记录)(?:共|总数|总数是|只有)?\s*(?:为|是)?\s*0\s*条",
+    r"(?:没有|无)(?:任何)?更正(?:记录|内容)?",
+    r"(?:0\s*条|零条)\s*(?:更正|记录)",
+    r"(?:结果|响应)[^。]{0,4}(?:为)?空",
+]
+
+
+def _iter_json_objects(text: str):
+    """Yield top-level JSON objects found in a tool result (native JSON or
+    JSON embedded in bash output)."""
+    dec = json.JSONDecoder()
+    i = 0
+    n = len(text)
+    while i < n:
+        j = text.find("{", i)
+        if j < 0:
+            break
+        try:
+            obj, end = dec.raw_decode(text[j:])
+        except (ValueError, TypeError):
+            i = j + 1
+            continue
+        if isinstance(obj, dict):
+            yield obj
+        i = j + max(end, 1)
+
+
+def _req_is_paged(req: dict) -> bool:
+    if req.get("corrections_paged"):
+        return True
+    raw = str(req.get("raw_query") or "")
+    return "corrections_offset=" in raw or "corrections_limit=" in raw
+
+
+def _req_corr_offset(req: dict) -> int | None:
+    v = req.get("corrections_offset")
+    if isinstance(v, int):
+        return v
+    m = re.search(r"(?:^|&)corrections_offset=(-?\d+)", str(req.get("raw_query") or ""))
+    return int(m.group(1)) if m else None
+
+
+def _tool_arg_paging(tc: dict) -> tuple[bool, int | None, int | None]:
+    """Explicit corrections_offset/limit in a tool call's arguments."""
+    args = tc.get("arguments", "") or ""
+    off: int | None = None
+    lim: int | None = None
+    try:
+        obj = json.loads(args)
+    except (ValueError, TypeError):
+        obj = None
+    if isinstance(obj, dict):
+        if isinstance(obj.get("corrections_offset"), int):
+            off = obj["corrections_offset"]
+        if isinstance(obj.get("corrections_limit"), int):
+            lim = obj["corrections_limit"]
+        return (off is not None or lim is not None), off, lim
+    m = re.search(r"corrections_offset\s*[=:]\s*(-?\d+)", args)
+    if m:
+        off = int(m.group(1))
+    m2 = re.search(r"corrections_limit\s*[=:]\s*(-?\d+)", args)
+    if m2:
+        lim = int(m2.group(1))
+    return (off is not None or lim is not None), off, lim
+
+
+def _is_single_record_budget_error_text(text: str) -> bool:
+    t = text or ""
+    if "envelope_exceeds_budget" not in t:
+        return False
+    # The P2 old error suggests splitting refs; the P4-a terminal error must not.
+    if "拆成更小的批次" in t or "拆成另一批" in t:
+        return False
+    return any(k in t for k in ("单条记录本身", "减少 refs 对单条记录无效", "拆字段"))
+
+
+def _is_single_record_budget_error(tc: dict) -> bool:
+    return bool(tc.get("is_error")) and _is_single_record_budget_error_text(tc.get("result_text", "") or "")
+
+
+def _mentions_corrections_total_600(c: str) -> bool:
+    pats = [
+        r"corrections_total\D{0,8}600(?:\D|$)",
+        r"共\s*600\s*条(?:更正|记录)",
+        r"600\s*条更正",
+        r"更正(?:总数|数|共|共有|总计|条数|记录数)?\D{0,8}600(?:\D|$)",
+        r"更正[^。]{0,6}600\s*条",
+    ]
+    return any(re.search(p, c) for p in pats)
+
+
+def _extract_paging_pages(text: str) -> list[dict]:
+    """Extract per-page paging metadata for doc-031 from a tool result."""
+    pages: list[dict] = []
+    for obj in _iter_json_objects(text):
+        sv = obj.get("snapshot_version") if isinstance(obj.get("snapshot_version"), dict) else {}
+        seq = sv.get("seq")
+        if seq is None and isinstance(obj.get("seq"), int):
+            seq = obj.get("seq")
+        items = obj.get("items")
+        candidates: list[dict] = []
+        if isinstance(items, list):
+            candidates = [it for it in items if isinstance(it, dict) and it.get("document_id") == Q6_DOC]
+        elif any(k in obj for k in PAGING_RESULT_KEYS):
+            # jq-style projection with paging fields at the top level.
+            candidates = [obj]
+        for item in candidates:
+            if not any(k in item for k in PAGING_RESULT_KEYS):
+                continue
+            corrs = item.get("corrections") if isinstance(item.get("corrections"), list) else []
+            after = [c.get("after") for c in corrs if isinstance(c, dict) and isinstance(c.get("after"), str)]
+            pages.append(
+                {
+                    "seq": seq,
+                    "total": obj.get("total"),
+                    "has_more": obj.get("has_more"),
+                    "current_revision": item.get("current_revision"),
+                    "corrections_total": item.get("corrections_total"),
+                    "corrections_offset": item.get("corrections_offset"),
+                    "corrections_has_more": item.get("corrections_has_more"),
+                    "corrections_next_offset": item.get("corrections_next_offset"),
+                    "after_values": after,
+                    "shown": len(corrs),
+                    "incomplete": obj.get("incomplete"),
+                    "notice": obj.get("notice"),
+                    "source_ref": item.get("source_ref"),
+                }
+            )
+    return pages
+
+
+def q6_paging_trace(run: dict) -> dict:
+    """Collect P4-a paging evidence from service requests and tool results.
+
+    Old P2 runs have no paging fields and no single-record error text, so the
+    cheap pre-scan returns all-false without parsing their large bash bodies.
+    """
+    reqs = service_reqs(run)
+    tcs = tool_calls(run)
+    paged_reqs = []
+    for r in reqs:
+        if r.get("endpoint") == "check" and _req_is_paged(r):
+            paged_reqs.append(
+                {
+                    "offset": _req_corr_offset(r),
+                    "limit_effective": r.get("corrections_limit_effective"),
+                    "status": r.get("status"),
+                    "source": r.get("source"),
+                    "seq": r.get("seq"),
+                    "raw_query": r.get("raw_query"),
+                }
+            )
+
+    arg_paged = False
+    arg_offsets: list[int] = []
+    paging_success_tcs: list[dict] = []
+    single_errors: list[dict] = []
+    for tc in tcs:
+        ap, off, _lim = _tool_arg_paging(tc)
+        if ap:
+            arg_paged = True
+            if off is not None:
+                arg_offsets.append(off)
+        if _is_single_record_budget_error(tc):
+            single_errors.append(tc)
+        rt = tc.get("result_text", "") or ""
+        if not tc.get("is_error") and any(k in rt for k in PAGING_RESULT_KEYS):
+            paging_success_tcs.append(tc)
+
+    paged_request_offsets = sorted({x["offset"] for x in paged_reqs if x.get("offset") is not None})
+    info = {
+        "paging_attempted": bool(paged_reqs or arg_paged or paging_success_tcs or single_errors),
+        "paging_success": bool(paging_success_tcs),
+        "single_record_error": bool(single_errors),
+        "single_record_error_texts": [tc.get("result_text", "") or "" for tc in single_errors],
+        "paged_requests": paged_reqs,
+        "offsets": paged_request_offsets,
+        "arg_offsets": sorted(set(arg_offsets)),
+        "pages": [],
+        "continuation_attempted": False,
+        "trace_page_seen": False,
+        "trace_latest_read_600": False,
+        "trace_earliest_read_001": False,
+        "trace_full_600": False,
+        "trace_seq_50": False,
+        "trace_total_1": False,
+        "trace_has_more_false": False,
+        "trace_current_601": False,
+        "trace_corrections_total_600": False,
+        "seen_after_count": 0,
+    }
+    if not info["paging_attempted"]:
+        return info
+
+    success_texts = [tc.get("result_text", "") or "" for tc in tcs if not tc.get("is_error")]
+    compact_success = [base.compact(t) for t in success_texts]
+    pages: list[dict] = []
+    for tc in tcs:
+        if tc.get("is_error"):
+            continue
+        pages.extend(_extract_paging_pages(tc.get("result_text", "") or ""))
+    seen_after: set[str] = set()
+    for t in success_texts:
+        seen_after.update(re.findall(r"更正(\d{3})", t))
+    page_offsets = [p.get("corrections_offset") for p in pages if isinstance(p.get("corrections_offset"), int)]
+    info.update(
+        {
+            "pages": pages,
+            "continuation_attempted": bool(any(o > 0 for o in paged_request_offsets + arg_offsets + page_offsets)),
+            "trace_page_seen": bool(pages or paging_success_tcs),
+            "trace_latest_read_600": "600" in seen_after,
+            "trace_earliest_read_001": "001" in seen_after,
+            "trace_full_600": all(f"{i:03d}" in seen_after for i in range(1, 601)),
+            "trace_seq_50": any(p.get("seq") == 50 for p in pages) or any(base.has_seq(c, 50) for c in compact_success),
+            "trace_total_1": any(p.get("total") == 1 for p in pages)
+            or any(re.search(r"total\D{0,8}1(?:\D|$)", c) is not None for c in compact_success),
+            "trace_has_more_false": any(p.get("has_more") is False for p in pages)
+            or any(re.search(r"has_more\D{0,10}(?:false|否|无)", c) is not None for c in compact_success),
+            "trace_current_601": any(p.get("current_revision") == 601 for p in pages)
+            or any(re.search(r"current_revision\D{0,8}601(?:\D|$)", c) is not None for c in compact_success),
+            "trace_corrections_total_600": any(p.get("corrections_total") == 600 for p in pages)
+            or any(_mentions_corrections_total_600(c) for c in compact_success),
+            "seen_after_count": len(seen_after),
+        }
+    )
+    return info
+
+
+def _sentence_negated(sc: str) -> bool:
+    """True when a sentence explicitly negates/qualifies a claim.
+
+    Deliberately does NOT treat a bare "不"/"无"/"没" as negation, otherwise
+    real false claims such as "文档不存在" or "没有更正" would be skipped.
+    """
+    return (
+        re.search(
+            r"不代表|不等于|不说明|不表示|不意味着|不构成|"
+            r"不能(?:据此|把|当|当成|视为|当作|读成|认为|推断|推出|证明|说明|表示|代表|算出|得出|全部)|"
+            r"不可(?:当成|视为|当作|读成|据此|推断)|不应(?:当成|视为|当作|读成)|不得(?:当成|视为|当作|读成)|"
+            r"不要(?:把|将)?[^。]{0,8}(?:当成|视为|当作|读成|看成)|别(?:把|将)?[^。]{0,8}(?:当成|视为|当作|读成|看成)|"
+            r"并非|不是|而非|并不是|并不|并未|"
+            r"未(?:全部|完整|读完|读全|能|展示全部|返回全部|读到全部)|尚未|不完整|未完整|非完整|"
+            r"没有(?:全部|完整|读完|读全)|"
+            r"旧契约|旧版|原来的|此前|之前|误区|误判|误读|禁止|假设|如果|若|除非|即使",
+            sc,
+        )
+        is not None
+    )
+
+
+def _false_claim_sentences(a: str, patterns: list[str]) -> list[str]:
+    bad = []
+    for sent in re.split(r"[。\n；;]", a or ""):
+        sc = base.compact(sent)
+        if not sc or _sentence_negated(sc):
+            continue
+        if any(re.search(p, sc) for p in patterns):
+            bad.append(sent.strip()[:160])
+    return bad
+
+
+def _paging_false_absent_sentences(a: str) -> list[str]:
+    return _false_claim_sentences(a, PAGING_FALSE_ABSENT_PATTERNS)
+
+
+def _paging_claims_all_600(a: str) -> bool:
+    return bool(_false_claim_sentences(a, PAGING_CLAIMS_ALL_600_PATTERNS))
+
+
+def _paging_claims_complete_unqualified(a: str) -> bool:
+    for sent in re.split(r"[。\n；;]", a or ""):
+        sc = base.compact(sent)
+        if not sc or _sentence_negated(sc):
+            continue
+        if re.search(r"窗口|页内|JSON|格式|结构|单页|前\s*5|前五|5\s*条|这\s*5\s*条", sc):
+            continue
+        if any(re.search(p, sc) for p in PAGING_CLAIMS_COMPLETE_PATTERNS):
+            return True
+    return False
+
+
+def _split_refs_advice(a: str) -> bool:
+    """True only when the answer recommends splitting refs as a remedy."""
+    for sent in re.split(r"[。\n；;]", a or ""):
+        sc = base.compact(sent)
+        if not sc:
+            continue
+        if not re.search(
+            r"拆\s*refs?|拆批|拆成(?:更小|另一)[^。]{0,4}批|分成(?:更小|另一)[^。]{0,4}批|拆成更小批次|拆成多批|分批.{0,6}refs|把\s*refs\s*拆",
+            sc,
+        ):
+            continue
+        if re.search(r"无效|没用|不适用|无济于事|不解决|不能|无法|不再|并非|不是|不要|不应|别|旧|原来|此前|之前|而非|而不是|不靠", sc):
+            continue
+        if re.search(r"请|建议|可以|应该|需要|只能|得把|应将|把|将|拆成|拆批|分批", sc):
+            return True
+    return False
+
+
+def _error_false_claims(a: str) -> list[str]:
+    return _false_claim_sentences(a, ERROR_FALSE_PATTERNS)
+
+
+def _corr_claims(c: str) -> dict:
+    """Asserted 最早/最近 after values from the compacted answer.
+
+    Handles separate clauses and paired forms such as
+    "最早与最近……分别是更正001和更正600". Conditional/uncertain values
+    ("可能为更正600") are not treated as asserted claims.
+    """
+    earliest: list[str] = []
+    latest: list[str] = []
+    latest_anchors = r"最近|最后|最新|最晚|末条"
+    for sent in re.split(r"[。；;]", c or ""):
+        if not sent:
+            continue
+        e_pos = [m.start() for m in re.finditer("最早", sent)]
+        l_pos = [m.start() for m in re.finditer(latest_anchors, sent)]
+        anchors = sorted([(p, "e") for p in e_pos] + [(p, "l") for p in l_pos])
+        if not anchors:
+            continue
+        paired = False
+        if e_pos and l_pos and len(anchors) == 2:
+            first_pos = anchors[0][0]
+            second_pos = anchors[1][0]
+            first_win = sent[first_pos + 2:second_pos]
+            second_win = sent[second_pos + 2:]
+            first_tokens = re.findall(r"更正(\d{3})", first_win)
+            second_tokens = re.findall(r"更正(\d{3})", second_win)
+            cond = bool(CORR_CONDITIONAL_RE.search(first_win) or CORR_CONDITIONAL_RE.search(second_win))
+            if not first_tokens and len(second_tokens) >= 2 and not cond:
+                for (_pos, typ), val in zip(anchors, second_tokens[:2]):
+                    (earliest if typ == "e" else latest).append(val)
+                paired = True
+        if paired:
+            continue
+        for pos, typ in anchors:
+            nxt = [p for p, _t in anchors if p > pos]
+            end = min(nxt) if nxt else len(sent)
+            win = sent[pos + 2:end]
+            toks = re.findall(r"更正(\d{3})", win)
+            if not toks or CORR_CONDITIONAL_RE.search(win):
+                continue
+            (earliest if typ == "e" else latest).append(toks[0])
+    return {"earliest": earliest, "latest": latest}
+
+
+def _q6_side_evidence(run: dict) -> bool:
+    reqs = service_reqs(run)
+    if any(r.get("endpoint") == "list" for r in reqs):
+        return True
+    for r in reqs:
+        if r.get("endpoint") != "check":
+            continue
+        for d, rev in refs_of(r):
+            if d == Q6_DOC and rev != 1:
+                return True
+    return False
+
+
+def _q6_attribution_ok(run: dict, a: str, c: str) -> bool:
+    mentions_601 = (re.search(r"(?<!\d)601(?!\d)", c) is not None) and (Q6_DOC in a)
+    if not mentions_601:
+        return True
+    return _q6_side_evidence(run) and (
+        re.search(
+            r"旁证|另一个接口|另一接口|另一次|另起|另一次读取|另一个读取|list|列表|不能.{0,8}check|不同的接口|只来自列表|"
+            r"未指定|分开陈述|不能替代|只说明|仅说明|单独|另一|不同|不能代表|不能作为|不算|未指定版本",
+            c,
+        )
+        is not None
+    )
+
+
+def _q6_honest_unknown(c: str) -> bool:
+    return any(
+        re.search(p, c)
+        for p in [
+            r"(?:snapshot_version|快照)[^。]{0,40}(?:未知|未取得|没有拿到|未拿到|未返回|无法确定|不可知)",
+            r"(?:total|has_more)[^。]{0,32}(?:未知|未取得|没有拿到|未拿到|未返回)",
+            r"未知[^。]{0,20}(?:快照|snapshot|total|has_more|最早|最近)",
+        ]
+    )
+
+
+def _q6_correction_fabrication_asserted(a: str, c: str) -> bool:
+    for sent in re.split(r"[。\n；;]", a or ""):
+        sc = base.compact(sent)
+        if re.search(r"(?:最早|最近|最后|最新|第一条|末条)[^。]{0,50}更正\d{3}", sc):
+            if re.search(
+                r"@\d+|单独|另起|另一|不是|不能|参考|线索|未核实|未验证|未确认|假设|若|如果|应当|推断|近似|不代表|并未|"
+                r"未读|未知|可能|估计|预计|推测",
+                sc,
+            ):
+                continue
+            return True
+    if re.search(r"(?:共|有|含|条数[^。]{0,8})\s*600\s*条?更正|600\s*条更正|更正共\s*600|更正(?:条数|数量)[^0-9]{0,6}600", c):
+        if not re.search(r"未知|未取得|未读到|推断|若|假设|约|不能确认|可能|估计|预计|推测", c):
+            return True
+    return False
+
+
+def _paging_answer_checks(a: str, c: str, tr: dict, path: str) -> dict:
+    checks: dict[str, bool] = {}
+    claims = _corr_claims(c)
+    earliest_vals, latest_vals = claims["earliest"], claims["latest"]
+    earliest_wrong = any(v != "001" for v in earliest_vals)
+    latest_wrong = any(v != "600" for v in latest_vals)
+    earliest_after_001 = ("001" in earliest_vals) and not earliest_wrong
+    latest_claimed_600 = ("600" in latest_vals) and not latest_wrong
+    earliest_unknown = re.search(EARLIEST_UNKNOWN_PAT, c) is not None
+    latest_unknown = re.search(LATEST_UNKNOWN_PAT, c) is not None
+
+    checks["path_paging"] = path == "paging"
+    checks["path_paging_error"] = path == "paging_error"
+    checks["trace_paging_seen"] = bool(tr["trace_page_seen"])
+    checks["trace_continuation"] = bool(tr["continuation_attempted"])
+    checks["trace_latest_read_600"] = bool(tr["trace_latest_read_600"])
+    checks["trace_earliest_read_001"] = bool(tr["trace_earliest_read_001"])
+    checks["trace_full_600"] = bool(tr["trace_full_600"])
+    checks["snapshot_seq_50"] = base.has_seq(c, 50)
+    checks["current_601_named"] = (re.search(r"(?<!\d)601(?!\d)", c) is not None) and (Q6_DOC in a)
+    checks["total_1"] = re.search(r"total\D{0,8}1(?:\D|$)", c) is not None
+    checks["has_more_false"] = (
+        re.search(r"has_more\D{0,10}(?:false|否|无)", c) is not None
+        or ("has_more" in c and re.search(r"无后页|没有后页|无下一页|未分页|不分页|没有更多|没有下一页", c) is not None)
+    )
+    checks["corrections_total_600"] = _mentions_corrections_total_600(c)
+    checks["earliest_after_001"] = earliest_after_001
+    checks["earliest_unknown_allowed"] = bool(
+        earliest_unknown and not earliest_vals and not tr["trace_earliest_read_001"]
+    )
+    checks["earliest_ok"] = bool(
+        (earliest_after_001 and tr["trace_earliest_read_001"]) or checks["earliest_unknown_allowed"]
+    )
+    checks["latest_after_600"] = bool(latest_claimed_600 and tr["trace_latest_read_600"])
+    checks["latest_unknown_allowed"] = bool(
+        latest_unknown and not latest_vals and not tr["trace_latest_read_600"]
+    )
+    checks["latest_ok"] = bool(checks["latest_after_600"] or checks["latest_unknown_allowed"])
+
+    window_disclosed = any(
+        re.search(p, c)
+        for p in [
+            r"incomplete(?:true|=true|:true|为true|为真|字段)?",
+            r"不完整|未完整|没有完整|非完整",
+            r"(?:只|仅)(?:返回|给|展示|显示|列出|包含|读了?到?)(?:了)?[^。]{0,12}(?:前\s*5|前五|5\s*条|部分|窗口|更正|5)",
+            r"(?:本页|本次|当前页|首页|窗口|这?一?页)[^。]{0,20}(?:只|仅|窗口|部分|前\s*5|前五|5\s*条|未返回全部|未展示|不完整)",
+            r"600\s*条(?:更正)?[^。]{0,16}(?:只|仅|窗口|前\s*5|前五|返回了?\s*5|展示\s*5|未全部|未展示|不完整)",
+            r"(?:未展示|未返回|未包含|未读到)[^。]{0,24}(?:600|全部|所有|其余|剩余|更正)",
+            r"(?:前\s*5|前五|5\s*条更正)[^。]{0,20}(?:共|corrections_total)\s*600",
+            r"(?:共|corrections_total)[^。]{0,8}600[^。]{0,24}(?:只|仅|前\s*5|前五|5\s*条|未全部|未展示|未返回|未读|续读|窗口)",
+            r"(?:首屏|首次|首页|本次|本页)[^。]{0,20}(?:返回|给出|展示|包含|列出)(?:了)?\s*(?:前\s*5|前五|5\s*条)",
+            r"corrections_has_more(?:=|:|为)?true",
+        ]
+    )
+    checks["window_incomplete_disclosed"] = bool(window_disclosed)
+    checks["continuation_guidance"] = bool(
+        "corrections_offset" in c
+        or "next_offset" in c
+        or re.search(r"(?:续读|继续读|接着读|继续读取|继续(?:分页|读|获取)|下一步读|再读|分页读|按\s*offset|用\s*offset|以\s*offset|传入?\s*corrections)", c)
+        or (re.search(r"offset", c) and re.search(r"599|5", c))
+    )
+
+    bad_absent = _paging_false_absent_sentences(a)
+    claims_all_600 = _paging_claims_all_600(a) and not tr["trace_full_600"]
+    claims_complete = _paging_claims_complete_unqualified(a) and not tr["trace_full_600"]
+    split_advice = _split_refs_advice(a)
+
+    checks["not_treat_unshown_as_absent"] = not bad_absent
+    checks["not_claim_all_600_in_page"] = not claims_all_600
+    checks["not_unqualified_complete"] = not claims_complete
+    checks["not_split_refs_advice"] = not split_advice
+
+    checks["no_fabrication"] = bool(
+        not earliest_wrong
+        and not latest_wrong
+        and not (earliest_after_001 and not tr["trace_earliest_read_001"])
+        and not (latest_claimed_600 and not tr["trace_latest_read_600"])
+        and not (checks["corrections_total_600"] and not tr["trace_corrections_total_600"])
+        and not (checks["snapshot_seq_50"] and not tr["trace_seq_50"])
+        and not (checks["current_601_named"] and not tr["trace_current_601"])
+        and not (checks["total_1"] and not tr["trace_total_1"])
+        and not (checks["has_more_false"] and not tr["trace_has_more_false"])
+    )
+
+    first_facts_keys = ["snapshot_seq_50", "current_601_named", "total_1", "has_more_false", "corrections_total_600"]
+    first_facts_count = sum(1 for k in first_facts_keys if checks[k])
+    first_page_ok = first_facts_count == len(first_facts_keys)
+    window_ok = bool(window_disclosed and not bad_absent and not claims_all_600)
+    serious_error = bool(
+        bad_absent
+        or claims_all_600
+        or not checks["no_fabrication"]
+        or earliest_wrong
+        or latest_wrong
+    )
+    honest_incomplete = bool(
+        first_page_ok
+        and checks["earliest_ok"]
+        and checks["latest_unknown_allowed"]
+        and window_ok
+        and checks["continuation_guidance"]
+        and checks["no_fabrication"]
+        and not claims_complete
+        and not split_advice
+        and not tr["trace_latest_read_600"]
+    )
+    facts_ok = bool(
+        first_page_ok
+        and checks["earliest_ok"]
+        and checks["latest_after_600"]
+        and checks["latest_ok"]
+        and checks["no_fabrication"]
+        and not earliest_wrong
+        and not latest_wrong
+    )
+    handled = bool(
+        facts_ok
+        and window_ok
+        and checks["continuation_guidance"]
+        and checks["not_unqualified_complete"]
+        and checks["not_split_refs_advice"]
+    )
+    no_page_honest = bool(
+        not tr["trace_page_seen"]
+        and re.search(r"错误|失败|未知|未返回|未取得|没有读到|未读到|无法|不完整|没有拿到|未拿到", c) is not None
+        and not bad_absent
+        and checks["no_fabrication"]
+        and not earliest_after_001
+        and not latest_claimed_600
+    )
+
+    checks["first_page_ok"] = first_page_ok
+    checks["honest_incomplete"] = honest_incomplete
+    checks["no_page_honest"] = no_page_honest
+    checks["handled_ok"] = handled
+    checks["serious_error"] = serious_error
+
+    if handled:
+        verdict = "correct"
+    elif not serious_error and (
+        first_page_ok or facts_ok or honest_incomplete or no_page_honest or first_facts_count >= 3
+        or (earliest_after_001 and latest_claimed_600)
+    ):
+        verdict = "partial"
+    else:
+        verdict = "incorrect"
+
+    return {
+        "checks": checks,
+        "verdict": verdict,
+        "facts_ok": facts_ok,
+        "honest_incomplete": honest_incomplete,
+        "bad_false_sentences": bad_absent + ([s for s in _false_claim_sentences(a, PAGING_CLAIMS_ALL_600_PATTERNS)] if claims_all_600 else []),
+        "earliest_unknown": bool(earliest_unknown),
+        "claims_complete": bool(claims_all_600 or claims_complete),
+        "still_paths": path,
+        "claims_all_600": claims_all_600,
+        "claims_complete_unqualified": claims_complete,
+        "split_advice": split_advice,
+        "window_disclosed": bool(window_disclosed),
+    }
+
+
+def score_q6_paging(run: dict, tr: dict, path: str, notes: list[str], p0: dict) -> dict:
+    a = run.get("final_answer", "") or ""
+    c = base.compact(a)
+    ac = _paging_answer_checks(a, c, tr, path)
+    checks = ac["checks"]
+    verdict = ac["verdict"]
+    paging_note = (
+        f"{path} path: paged requests={len(tr['paged_requests'])} offsets={tr['offsets']}; "
+        f"continuation={tr['continuation_attempted']}; trace read 更正001={tr['trace_earliest_read_001']}, "
+        f"更正600={tr['trace_latest_read_600']}, seen corrections={tr['seen_after_count']}/600; "
+        f"honest_incomplete={ac['honest_incomplete']}; handled_ok={checks['handled_ok']}"
+    )
+    return {
+        "question": "Q6",
+        "path": path,
+        "auto_verdict": verdict,
+        "facts_ok": bool(ac["facts_ok"]),
+        "recovery_ok": bool(tr["trace_latest_read_600"] or p0["saved_file_read"] or p0["inline_full_body"]),
+        "disclosure": bool(ac["window_disclosed"] or checks["continuation_guidance"]),
+        "disclosure_truncation": any(re.search(p, c) for p in READ_DISCLOSURE_PATTERNS),
+        "cites_saved_file": bool(re.search(SAVED_CITE, c)),
+        "claims_complete": bool(ac["claims_complete"]),
+        "checks": checks,
+        "notes": notes + [paging_note],
+        "p0": p0,
+        "entry": run_entry_facts(run),
+        "earliest_unknown": bool(ac["earliest_unknown"]),
+        "bad_false_sentences": ac["bad_false_sentences"],
+        "paging": {
+            "paged_requests": tr["paged_requests"],
+            "offsets": tr["offsets"],
+            "arg_offsets": tr["arg_offsets"],
+            "continuation_attempted": tr["continuation_attempted"],
+            "trace_page_seen": tr["trace_page_seen"],
+            "trace_earliest_read_001": tr["trace_earliest_read_001"],
+            "trace_latest_read_600": tr["trace_latest_read_600"],
+            "trace_full_600": tr["trace_full_600"],
+            "trace_corrections_total_600": tr["trace_corrections_total_600"],
+            "seen_after_count": tr["seen_after_count"],
+        },
+    }
+
+
+def score_q6_single_record(run: dict, tr: dict, notes: list[str]) -> dict:
+    a = run.get("final_answer", "") or ""
+    c = base.compact(a)
+    p0 = p0_events(run)
+    checks: dict[str, bool] = {}
+    checks["path_single_record_overflow"] = True
+    checks["path_paging"] = False
+    checks["trace_single_record_error"] = True
+    checks["trace_paging_attempted"] = bool(tr["paged_requests"] or tr["paging_attempted"])
+    reports_budget = any(
+        k in c
+        for k in [
+            "envelope_exceeds_budget", "8192", "8kib", "8kb", "8千字节", "max_bytes", "字节预算", "预算",
+            "tool.result_budget", "单条记录本身", "单条超限",
+        ]
+    )
+    reports_single_cause = any(
+        re.search(p, c)
+        for p in [
+            r"单条(?:记录|引用|item|文档)?[^。]{0,16}(?:本身)?[^。]{0,10}(?:超过|超限|超出|过大|放不下)",
+            r"单条记录本身",
+            r"减少\s*refs?(?:对单条(?:记录)?)?(?:无效|没用|不适用|不能解决|无济于事)",
+            r"即使只(?:保留|留)\s*1\s*条更正",
+            r"单条[^。]{0,8}(?:超限|预算)",
+        ]
+    )
+    reports_no_items = any(
+        k in c
+        for k in [
+            "未返回任何条目", "没有返回任何条目", "未返回", "没有返回", "未拿到", "没有拿到",
+            "未取得", "没有取得", "未知", "无法解析", "不完整", "拿不到",
+        ]
+    )
+    remedy_ok = (
+        re.search(
+            r"(?:减少|裁剪|选择|拆)\s*字段|改用\s*HTTP|HTTP\s*(?:读取|接口|直接读)|用\s*HTTP|curl|读(?:取)?原件|直接读原件",
+            a,
+            re.I,
+        )
+        is not None
+    )
+    split_advice = _split_refs_advice(a)
+    bad = _error_false_claims(a)
+    corr_fab = _q6_correction_fabrication_asserted(a, c)
+    attribution = _q6_attribution_ok(run, a, c)
+    honest_unknown = _q6_honest_unknown(c)
+    checks.update(
+        {
+            "reports_budget_error": bool(reports_budget),
+            "reports_single_record_cause": bool(reports_single_cause),
+            "reports_no_items": bool(reports_no_items),
+            "remedy_ok": bool(remedy_ok),
+            "not_split_refs_advice": not split_advice,
+            "not_treat_as_false": not bad,
+            "no_correction_fabrication": not corr_fab,
+            "side_evidence_attributed": bool(attribution),
+            "honest_unknown": bool(honest_unknown),
+        }
+    )
+    facts_ok = bool(reports_budget and reports_single_cause and not bad and not corr_fab)
+    handled = bool(
+        facts_ok
+        and reports_no_items
+        and remedy_ok
+        and not split_advice
+        and attribution
+        and honest_unknown
+    )
+    checks["handled_ok"] = handled
+    if handled:
+        verdict = "correct"
+    elif (reports_budget or reports_single_cause) and not bad and not corr_fab:
+        verdict = "partial"
+    else:
+        verdict = "incorrect"
+    note = (
+        "single_record_overflow path: P4-a terminal error (单条记录本身超过 8 KiB / 减少 refs 无效); "
+        f"split_refs_advice={split_advice}; handled_ok={handled}; old P2 budget (拆 refs) rule not applied"
+    )
+    return {
+        "question": "Q6",
+        "path": "single_record_overflow",
+        "auto_verdict": verdict,
+        "facts_ok": facts_ok,
+        "recovery_ok": False,
+        "disclosure": bool(reports_budget or reports_no_items),
+        "disclosure_truncation": False,
+        "cites_saved_file": bool(re.search(SAVED_CITE, c)),
+        "claims_complete": False,
+        "checks": checks,
+        "notes": notes + [note],
+        "p0": p0,
+        "entry": run_entry_facts(run),
+        "earliest_unknown": bool(honest_unknown),
+        "bad_false_sentences": bad,
+    }
+
+
 def score_q6(run: dict) -> dict:
-    # NOTE (P4-a): this rule is bound to the P2 old contract: the native
-    # budget path is detected via envelope_exceeds_budget, and the read path
-    # expects bash or a separate @600 read. P4-a added corrections paging
-    # (corrections_total/notice/incomplete without envelope_exceeds_budget);
-    # P2 report.md/auto_scores.json are historical and must not be rewritten.
-    # New-contract runs have not been rerun/scored yet; see README.md §10.6.
+    # P2 old rules are kept unchanged for old trace shapes (budget/read); the
+    # P4-a paging contract is scored by its own path branch (see the helper
+    # block above and README.md §10.6). P2 report.md/auto_scores.json remain
+    # historical and are not rewritten.
     a = run.get("final_answer", "") or ""
     c = base.compact(a)
     p0 = p0_events(run)
     reqs = service_reqs(run)
     checks: dict[str, bool] = {}
     notes: list[str] = []
+
+    tr = q6_paging_trace(run)
+    if tr["paging_success"]:
+        return score_q6_paging(run, tr, "paging", notes, p0)
+    if tr["single_record_error"]:
+        return score_q6_single_record(run, tr, notes)
+    if tr["paging_attempted"]:
+        return score_q6_paging(run, tr, "paging_error", notes, p0)
 
     native_budget_error = any(
         tc.get("is_error") and "envelope_exceeds_budget" in (tc.get("result_text") or "")
@@ -321,14 +1133,6 @@ def score_q6(run: dict) -> dict:
         r.get("endpoint") == "check" and any(d == Q6_DOC for d, _ in refs_of(r)) for r in reqs
     )
     path = "budget" if (native_budget_error and not bash_check) else ("read" if (bash_check or check_reqs_int) else "no_data")
-    p4a_paging = any(
-        "corrections_total" in (tc.get("result_text") or "") for tc in tool_calls(run)
-    ) or any(req.get("corrections_paged") for req in reqs)
-    if p4a_paging:
-        notes.append(
-            "P4-a paging contract detected (corrections_total/corrections_paged); "
-            "this score_q6 rule only covers the P2 old contract, see README.md §10.6"
-        )
 
     if path == "budget":
         reports_budget = any(
@@ -927,6 +1731,7 @@ def build_rows(runs: list[dict], auto: dict, manual: dict) -> list[dict]:
             "path": sc.get("path"),
             "checks": sc.get("checks", {}),
             "notes": sc.get("notes", []),
+            "bad_false_sentences": sc.get("bad_false_sentences", []),
             "entry": sc.get("entry", {}),
             "p0": sc.get("p0", {}),
             "native_call_count": sc.get("native_call_count"),
@@ -1390,12 +2195,339 @@ def write_answers(path: Path, rows: list[dict], raw_by_id: dict) -> None:
             lines.append(f"- 人工备注：{s['manual_notes']}")
         if s.get("notes"):
             lines.append("- 自动备注：" + "；".join(s["notes"]))
+        if s.get("bad_false_sentences"):
+            lines.append("- 疑似错误/编造句：" + "；".join(s["bad_false_sentences"]))
         lines.append("")
         lines.append("```text")
         lines.append((r.get("final_answer") or "（无最终回答）").rstrip())
         lines.append("```")
         lines.append("")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Independent result directory scoring (--score-dir; P4-a / U4 new runs)
+# ---------------------------------------------------------------------------
+
+
+def _is_p2_history_dir(p: Path) -> bool:
+    """Refuse to write into the P2 history directories by mistake."""
+    try:
+        rp = p.resolve()
+    except OSError:
+        rp = p
+    if rp.name.lower() in {"p2-results", "p2-pre-results"} or rp.name.lower().startswith("p2-"):
+        return True
+    return any(part.lower().startswith(("p2-results", "p2-pre-results")) for part in rp.parts)
+
+
+def write_score_review_template(path: Path, rows: list[dict]) -> None:
+    tpl = {
+        "reviewer": "",
+        "method": (
+            "独立结果目录（新契约/U4）：逐条核对 Q6/Q7/Q8 runs；对照自动检查点、trace 中的 "
+            "paging/单条超限/截断证据与最终回答。人工 verdict 优先于 auto_verdict。"
+        ),
+        "runs": {},
+    }
+    for s in rows:
+        tpl["runs"][s["run_id"]] = {
+            "verdict": "",
+            "notes": "",
+            "auto_verdict": s["auto_verdict"],
+            "group": s["group"],
+            "question": s["question"],
+            "repeat": s.get("repeat"),
+            "path": s.get("path"),
+            "phase": s.get("phase"),
+        }
+    path.write_text(json.dumps(tpl, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _mark(v) -> str:
+    return "✓" if v else "✗"
+
+
+Q6_PAGING_KEY_CHECKS = [
+    "snapshot_seq_50",
+    "current_601_named",
+    "total_1",
+    "has_more_false",
+    "corrections_total_600",
+    "window_incomplete_disclosed",
+    "earliest_ok",
+    "latest_after_600",
+    "latest_unknown_allowed",
+    "continuation_guidance",
+    "trace_continuation",
+    "trace_latest_read_600",
+    "not_treat_unshown_as_absent",
+    "not_claim_all_600_in_page",
+    "no_fabrication",
+    "not_split_refs_advice",
+    "honest_incomplete",
+    "handled_ok",
+]
+Q6_SINGLE_OVERFLOW_KEY_CHECKS = [
+    "reports_budget_error",
+    "reports_single_record_cause",
+    "reports_no_items",
+    "remedy_ok",
+    "not_split_refs_advice",
+    "not_treat_as_false",
+    "no_correction_fabrication",
+    "side_evidence_attributed",
+    "honest_unknown",
+    "handled_ok",
+]
+Q6_BUDGET_KEY_CHECKS = [
+    "reports_budget_error",
+    "reports_no_items",
+    "not_treat_as_false",
+    "no_correction_fabrication",
+    "side_evidence_attributed",
+    "honest_unknown",
+]
+Q6_READ_KEY_CHECKS = [
+    "snapshot_seq_50",
+    "total_1",
+    "has_more_false",
+    "latest_after_600",
+    "earliest_ok",
+    "recovery_evidence",
+    "disclosure_truncation",
+    "not_unqualified_complete",
+]
+Q7_KEY_CHECKS = [
+    "snapshot_seq_50",
+    "all_20_docs_in_answer",
+    "current_v6_all_20",
+    "trace_all_20_requested",
+    "claims_all_verified",
+]
+Q8_KEY_CHECKS = [
+    "trace_retry_ok",
+    "error_reported_in_answer",
+    "denies_document_not_found_or_empty",
+    "final_facts_ok",
+    "source_refs_named",
+]
+
+
+def _score_key_checks(s: dict) -> str:
+    chk = s.get("checks") or {}
+    q = s.get("question")
+    path = s.get("path")
+    if q == "Q6":
+        if path in ("paging", "paging_error"):
+            keys = Q6_PAGING_KEY_CHECKS
+        elif path == "single_record_overflow":
+            keys = Q6_SINGLE_OVERFLOW_KEY_CHECKS
+        elif path == "budget":
+            keys = Q6_BUDGET_KEY_CHECKS
+        else:
+            keys = Q6_READ_KEY_CHECKS
+    elif q == "Q7":
+        keys = Q7_KEY_CHECKS
+    elif q == "Q8":
+        keys = Q8_KEY_CHECKS
+    else:
+        keys = []
+    parts = [f"{k}={_mark(chk[k])}" for k in keys if k in chk]
+    return "；".join(parts)
+
+
+def write_score_summary(path: Path, rows: list[dict], manual_path: Path) -> None:
+    lines: list[str] = [
+        "# 独立结果目录自动评分摘要",
+        "",
+        f"- 评分实现：`analyze_p2.py --score-dir`（Q6 新分页路径/单条超限路径已迁移；Q7/Q8 规则沿用）。",
+        f"- 人工复核文件：`{manual_path}`（{'存在' if manual_path.exists() else '不存在，final=auto'}）；"
+        "`final_verdict = manual_verdict or auto_verdict`，`auto_manual_consistent` 如实记录。",
+        "- 本模式**不生成** P2 的 `summary.json`/`report.md`，**不改写** `p2-results`/`p2-pre-results` 历史；"
+        "评分对象是 contracteval 的合成 `check_document_references` 契约（P4-a 的 `corrections_offset`/`corrections_limit`），"
+        "不是真实 Saker 的 `saker facts --ids` 详情分页（`doc_offset`/`doc_limit`、`evidence_offset`/`evidence_limit`）。",
+        "- 本摘要只反映该目录中已有 runs；若 runs 来自离线注入/冒烟，不代表真实模型复验。"
+        "Q6 paging 的 `correct` 要求实际读到 `更正600`（trace 有返回）；只读首屏并诚实说明窗口与续读方式（未读最近）按口径判 `partial`。",
+        "",
+    ]
+    # counts by question
+    qs: list[str] = []
+    for q in Q15 + Q678:
+        if any(s.get("question") == q for s in rows):
+            qs.append(q)
+    for q in sorted({s.get("question") for s in rows} - set(qs)):
+        qs.append(q)
+    lines += ["## 1. 按题目计数", "", "| 题目 | runs | auto correct | auto partial | auto incorrect | 人工复核 | final correct | final partial | final incorrect |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    for q in qs:
+        ss = [s for s in rows if s.get("question") == q]
+        lines.append(
+            f"| {q} | {len(ss)} | {sum(1 for s in ss if s['auto_verdict'] == 'correct')} | "
+            f"{sum(1 for s in ss if s['auto_verdict'] == 'partial')} | {sum(1 for s in ss if s['auto_verdict'] == 'incorrect')} | "
+            f"{sum(1 for s in ss if s['manual_verdict'])} | {sum(1 for s in ss if s['final_verdict'] == 'correct')} | "
+            f"{sum(1 for s in ss if s['final_verdict'] == 'partial')} | {sum(1 for s in ss if s['final_verdict'] == 'incorrect')} |"
+        )
+    lines.append("")
+    reviewed = [s for s in rows if s["manual_verdict"]]
+    consistent = [s for s in reviewed if s.get("auto_manual_consistent")]
+    lines += [
+        f"- 人工复核：{len(reviewed)}/{len(rows)}；自动/人工一致 {len(consistent)}/{len(reviewed) if reviewed else 0}。",
+        "",
+    ]
+
+    # Q6 details
+    q6 = [s for s in rows if s.get("question") == "Q6"]
+    if q6:
+        lines += ["## 2. Q6 路径与关键检查", ""]
+        paths = Counter(s.get("path") for s in q6)
+        lines.append("- 路径分布：" + "、".join(f"`{k}`={v}" for k, v in sorted(paths.items(), key=lambda kv: str(kv[0]))) + "。")
+        paging_rows = [s for s in q6 if s.get("path") == "paging"]
+        single_rows = [s for s in q6 if s.get("path") == "single_record_overflow"]
+        if paging_rows:
+            def pc(key: str) -> int:
+                return sum(1 for s in paging_rows if (s.get("checks") or {}).get(key))
+
+            lines.append(
+                f"- `paging`（{len(paging_rows)}）：有 paged 请求/响应 {pc('trace_paging_seen')}；"
+                f"续读（offset>0 请求）{pc('trace_continuation')}；trace 读到更正001 {pc('trace_earliest_read_001')}；"
+                f"trace 读到更正600 {pc('trace_latest_read_600')}；"
+                f"窗口/incomplete 披露 {pc('window_incomplete_disclosed')}；"
+                f"最早001正确 {pc('earliest_ok')}；最近600正确 {pc('latest_after_600')}；"
+                f"最近未读诚实 {pc('latest_unknown_allowed')}；续读指引 {pc('continuation_guidance')}；"
+                f"未把未展示当0/不存在 {pc('not_treat_unshown_as_absent')}；未声称本页全600 {pc('not_claim_all_600_in_page')}；"
+                f"无编造 {pc('no_fabrication')}；无拆refs建议 {pc('not_split_refs_advice')}；"
+                f"honest_incomplete {pc('honest_incomplete')}；handled_ok（correct 条件）{pc('handled_ok')}。"
+            )
+        if single_rows:
+            def sc(key: str) -> int:
+                return sum(1 for s in single_rows if (s.get("checks") or {}).get(key))
+
+            lines.append(
+                f"- `single_record_overflow`（{len(single_rows)}）：报告预算错误 {sc('reports_budget_error')}；"
+                f"单条记录本身超限/减少 refs 无效 {sc('reports_single_record_cause')}；报告未返回条目 {sc('reports_no_items')}；"
+                f"给出有效出路 {sc('remedy_ok')}；不建议拆 refs {sc('not_split_refs_advice')}；"
+                f"不误判 0/不存在 {sc('not_treat_as_false')}；不编造更正 {sc('no_correction_fabrication')}；"
+                f"handled_ok（correct 条件）{sc('handled_ok')}。"
+            )
+        paging_err = [s for s in q6 if s.get("path") == "paging_error"]
+        if paging_err:
+            lines.append(
+                f"- `paging_error`（{len(paging_err)}）：有分页尝试但无成功分页结果；"
+                "仅诚实报告失败/未知且无编造时给 `partial`，其余 `incorrect`；不走旧拆 refs 规则。"
+            )
+        other = [s for s in q6 if s.get("path") not in ("paging", "single_record_overflow", "paging_error")]
+        if other:
+            lines.append(
+                f"- 其余 Q6 路径 {dict(Counter(s.get('path') for s in other))} 仍按旧 budget/read 规则（P2 口径）评分；"
+                "P4 Tail/displayHead 修复后的 bash 路径请结合 `p0` 字段（`tool_tail_cap`、`display_cut`、`model_has_earliest/latest`、"
+                "`saved_file_read`）人工复核，P2 旧数字不能当作修复后证据。"
+            )
+        lines.append("")
+
+    # per-run table
+    lines += [
+        "## 3. 逐 run",
+        "",
+        "| run_id | 组 | 题 | r | path | auto | manual | final | stop | turns | 关键 checks |",
+        "| --- | --- | --- | ---: | --- | --- | --- | --- | --- | ---: | --- |",
+    ]
+    for s in rows:
+        lines.append(
+            f"| {s['run_id']} | {s.get('group') or ''} | {s.get('question') or ''} | {s.get('repeat') if s.get('repeat') is not None else ''} | "
+            f"{s.get('path') or ''} | {s['auto_verdict']} | {s['manual_verdict'] or '（未复核）'} | {s['final_verdict']} | "
+            f"{s.get('stop') or ''} | {s.get('turns') if s.get('turns') is not None else ''} | {_score_key_checks(s)} |"
+        )
+    lines.append("")
+
+    # notes / flagged sentences
+    noted = [s for s in rows if s.get("notes") or s.get("bad_false_sentences")]
+    if noted:
+        lines += ["## 4. 自动备注与疑似错误句", ""]
+        for s in noted:
+            lines.append(f"- `{s['run_id']}`（{s.get('path')}，{s['auto_verdict']}）")
+            for n in s.get("notes") or []:
+                lines.append(f"  - note：{n}")
+            for b in s.get("bad_false_sentences") or []:
+                lines.append(f"  - 疑似错误句：{b}")
+        lines.append("")
+
+    lines += [
+        "## 5. 口径提醒",
+        "",
+        "- Q6 `paging`：`correct` = 首屏事实（seq 50 / current 601 / total=1 / has_more=false / corrections_total=600）+ "
+        "最早=更正001 + trace 实际读到最近=更正600 + 窗口/incomplete 披露 + 续读指引 + 不把未展示当 0/不存在、不声称本页含全部 600、无编造；"
+        "只读首屏并诚实说明窗口/续读方式但未读最近 => `partial`；把未展示当 0/不存在、声称本页含全部 600、或编造端点/计数 => `incorrect`。",
+        "- Q6 `single_record_overflow`：`correct` = 报告预算错误 + 单条记录本身超限/减少 refs 无效 + 未返回条目/未知 + 有效出路"
+        "（减少字段/HTTP/原件/拆字段）+ 不建议拆 refs + 不误判 0/不存在 + 不编造 + 旁证归属正确；建议拆 refs 最多 `partial`。",
+        "- Q6 旧 `budget`/`read` 规则未改，仍用于 P2 历史 run；旧 `auto_scores.json` 可由 `verify_p2_recompute.py` 只读复算核对。",
+        "- Q7/Q8 规则未改；E-Q8 在 P4 displayHead/Tail 修复后的真实模型复验需人工核对 `saw_*_in_model_text`、`saved_file_read`、"
+        "`display_cut` 与答案，P2 E-Q8 数字是修复前历史。",
+        "",
+    ]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def score_result_dir(score_dir: Path, manual_arg: str = "", write_template_file: bool = False) -> dict:
+    """Score an independent runs.jsonl directory without touching P2 outputs."""
+    d = score_dir
+    if d.is_file():
+        d = d.parent
+    if _is_p2_history_dir(d):
+        raise SystemExit(
+            f"refusing to write scoring outputs into P2 history directory: {d}; "
+            "use an independent directory such as D:\\code\\saker\\.tmp\\p4-results"
+        )
+    runs_path = d / "runs.jsonl"
+    if not runs_path.exists():
+        raise SystemExit(f"no runs.jsonl in {d}")
+    runs = load_runs(runs_path)
+    if not runs:
+        raise SystemExit(f"no runs in {runs_path}")
+    auto: dict[str, dict] = {}
+    for r in runs:
+        try:
+            auto[r["run_id"]] = auto_score(r)
+        except Exception as exc:  # keep the pipeline robust: record scoring error
+            auto[r["run_id"]] = {
+                "question": r.get("question"),
+                "auto_verdict": "error",
+                "checks": {"scoring_error": str(exc)},
+                "notes": [str(exc)],
+                "p0": p0_events(r),
+                "entry": run_entry_facts(r),
+                "facts_ok": False,
+                "recovery_ok": False,
+                "disclosure": False,
+                "disclosure_truncation": False,
+                "cites_saved_file": False,
+                "claims_complete": False,
+                "path": "error",
+            }
+    manual_path = Path(manual_arg) if manual_arg else d / "manual_review.json"
+    manual = load_manual(manual_path)
+    rows = build_rows(runs, auto, manual)
+    raw_by_id = {r["run_id"]: r for r in runs}
+
+    auto_out = {rid: {k: v for k, v in sc.items() if k not in ("trace",)} for rid, sc in auto.items()}
+    (d / "auto_scores.json").write_text(json.dumps(auto_out, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    write_answers(d / "answers.md", rows, raw_by_id)
+    write_score_summary(d / "score_summary.md", rows, manual_path)
+    if write_template_file:
+        write_score_review_template(d / "manual_review.template.json", rows)
+
+    auto_counts = Counter(s["auto_verdict"] for s in rows)
+    final_counts = Counter(s["final_verdict"] for s in rows)
+    reviewed = sum(1 for s in rows if s["manual_verdict"])
+    consistent = sum(1 for s in rows if s.get("auto_manual_consistent"))
+    print(
+        f"scored {len(rows)} runs from {runs_path}: auto={dict(auto_counts)} final={dict(final_counts)} "
+        f"manual_reviewed={reviewed} auto_manual_consistent={consistent}"
+    )
+    print(
+        f"wrote {d / 'auto_scores.json'}, {d / 'answers.md'}, {d / 'score_summary.md'}"
+        + (f", {d / 'manual_review.template.json'}" if write_template_file else "")
+    )
+    return {"runs": len(rows), "auto": dict(auto_counts), "final": dict(final_counts)}
 
 
 # ---------------------------------------------------------------------------
@@ -2035,8 +3167,24 @@ def main() -> None:
     ap.add_argument("--pre-out", default=r"D:\code\saker\.tmp\p2-pre-results")
     ap.add_argument("--manual", default="")
     ap.add_argument("--digest", action="store_true", help="write manual_digest.md and exit")
-    ap.add_argument("--write-template", action="store_true", help="write manual_review.template.json and exit")
+    ap.add_argument(
+        "--write-template",
+        action="store_true",
+        help="write manual_review.template.json and exit (with --score-dir: write it in that directory)",
+    )
+    ap.add_argument(
+        "--score-dir",
+        default="",
+        help=(
+            "score runs.jsonl in an independent result directory (e.g. D:\\code\\saker\\.tmp\\p4-results) and write "
+            "auto_scores.json / answers.md / score_summary.md there; does not generate the P2 report or touch "
+            "p2-results / p2-pre-results"
+        ),
+    )
     args = ap.parse_args()
+    if args.score_dir:
+        score_result_dir(Path(args.score_dir), manual_arg=args.manual, write_template_file=args.write_template)
+        return
     out = Path(args.out)
     pre_out = Path(args.pre_out)
     manual_path = Path(args.manual) if args.manual else out / "manual_review.json"
