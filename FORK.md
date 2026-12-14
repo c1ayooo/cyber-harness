@@ -4,7 +4,7 @@
 > harness, published at [c1ayooo/cyber-harness](https://github.com/c1ayooo/cyber-harness).
 > It is the `saker/fixes` branch of
 > [kksty/cyber-harness](https://github.com/kksty/cyber-harness) at `ba1ce04`,
-> plus the 4zrcin additions recorded as patches 33-40 in
+> plus the 4zrcin additions recorded as patches 33-41 in
 > [Local patches](#local-patches). Everything above them is the Saker fork as
 > published: to take a newer upstream, fast-forward `ba1ce04` to the new
 > `saker/fixes` head and re-apply the five patches. Every engine module the
@@ -32,7 +32,7 @@ fast-forward updates.
 
 > **4zrcin fork.** The table and the paragraph above describe the Saker fork's
 > remotes. Here `origin` is `c1ayooo/cyber-harness`, and its `master` is
-> `saker/fixes` at `ba1ce04` plus patches 33–40 (the note at the top), not the
+> `saker/fixes` at `ba1ce04` plus patches 33–41 (the note at the top), not the
 > merge base the table names.
 
 ## Sync upstream
@@ -1054,6 +1054,21 @@ checkout.
     Tests: `go test ./agent/session ./core/tool ./core/proc ./tools/resources`;
     `golangci-lint run` reports 0 issues on this checkout.
     Rollback: revert the commit; the linter reports the nine findings again.
+
+41. **Make the curl scratch-directory tests hold on every platform**
+    (2026-12-14, 4zrcin)
+    `tools/curl/client_test.go`.
+    Why: the Saker fork added two tests for a write whose parent directory does
+    not exist yet (`curl -o /tmp/f.json`). A POSIX-looking absolute path lands
+    under the working directory only on Windows; on Linux and macOS it is a
+    real absolute path, so both tests wrote into the system's `/tmp` and then
+    failed looking for the file under the case directory, which is what the
+    `test` job runs into on Linux. The path under test is now a helper that
+    keeps `/tmp/<name>` on Windows and spells the same missing-parent case as
+    the relative `tmp/<name>` everywhere else; the code under test is the same
+    line either way and nothing is written outside the case directory.
+    Tests: `go test ./tools/curl` on Linux; the `windows-test` path is unchanged.
+    Rollback: revert the commit; the two tests fail again on Linux.
 
 ## Superseded patches
 

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -314,6 +315,18 @@ func TestOutputToFile(t *testing.T) {
 	}
 }
 
+// scratchPath is where the two scratch-directory tests write. On Windows a
+// POSIX-looking absolute path lands under the working directory, so that is
+// the path the bug was seen with. Everywhere else such a path is really
+// absolute and would write into the system's /tmp, so the same missing-parent
+// case is spelled as a relative one. 4z
+func scratchPath(name string) string {
+	if runtime.GOOS == "windows" {
+		return "/tmp/" + name
+	}
+	return "tmp/" + name
+}
+
 // A POSIX absolute path is not absolute on Windows: /tmp/x lands under the
 // working directory. The case directory does not always have that scratch
 // subdirectory, so writing must create it instead of failing the whole command
@@ -326,7 +339,7 @@ func TestOutputToMissingScratchDirectory(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "tmp")); !os.IsNotExist(err) {
 		t.Fatalf("fixture precondition: scratch dir already exists")
 	}
-	if _, _, err := run(t, []string{"-o", "/tmp/f.json", srv.URL}, "", dir); err != nil {
+	if _, _, err := run(t, []string{"-o", scratchPath("f.json"), srv.URL}, "", dir); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "tmp", "f.json"))
@@ -342,7 +355,7 @@ func TestCookieJarToMissingScratchDirectory(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	if _, _, err := run(t, []string{"-c", "/tmp/jar.txt", srv.URL}, "", dir); err != nil {
+	if _, _, err := run(t, []string{"-c", scratchPath("jar.txt"), srv.URL}, "", dir); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "tmp", "jar.txt")); err != nil {
