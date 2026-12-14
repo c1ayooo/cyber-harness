@@ -67,7 +67,7 @@ func TestCloseSessionCancelsActiveRunsAndAttachedChildren(t *testing.T) {
 	select {
 	case err := <-closed:
 		if err != nil {
-			t.Fatalf("close waited for the in-flight runs instead of cancelling them: %v", err)
+			t.Fatalf("close waited for the in-flight runs instead of canceling them: %v", err)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("close did not return while the runs were active")

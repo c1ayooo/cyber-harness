@@ -1115,7 +1115,7 @@ Numbers are stable identifiers used by commits and history; entries marked
     `.github/actions/checkout-siblings/action.yml` (new),
     `.github/workflows/ci.yml`, `.github/workflows/scanner-regression.yml`,
     `.github/workflows/release-build.yml`.
-    Why: patches 33 and 37 made `go.mod` replace three modules with sibling
+    Why: patches 35 and 39 made `go.mod` replace three modules with sibling
     directories (`../4zcontrol`, `../4zops`, `../4zwebshell`), so the root
     module no longer resolves from a lone checkout. The workflows each check
     out this repository on its own, so `checks` failed in its first step
@@ -1137,12 +1137,15 @@ Numbers are stable identifiers used by commits and history; entries marked
 42. **Clear the lint findings that piled up while CI could not reach the linter**
     (2026-12-14, 4zrcin)
     `agent/session/session.go`, `agent/session/cancel_automatic_test.go`,
-    `core/proc/proto.go`, `core/tool/operator_test.go`,
-    `agent/session/turn_extensions_test.go`, `tools/resources/rulelib.go`.
+    `agent/session/close_cancel_test.go`, `core/proc/proto.go`,
+    `core/tool/operator_test.go`, `agent/session/turn_extensions_test.go`,
+    `tools/resources/rulelib.go`.
     Why: `checks` runs golangci-lint last, so since patch 35 nothing had
     linted this fork and nine findings waited there. Five are the British
     spellings the Saker fork's base carries in comments and one test message
-    (`misspell`, locale US). `ruleFiles` swallowed the walk error in a way
+    (`misspell`, locale US). The 2026-12-14 upstream sync brought a tenth with
+    Saker patch 33 (`cancelling` in `agent/session/close_cancel_test.go`),
+    corrected the same way. `ruleFiles` swallowed the walk error in a way
     `nilerr` reads as a mistake; it now stops the walk at the first error and
     treats an unreadable directory as contributing nothing, the behaviour it
     already had. Two tests of patch 38 pass a nil context on purpose and now
