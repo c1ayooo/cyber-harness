@@ -638,6 +638,7 @@ def _sentence_negated(sc: str) -> bool:
             r"不能(?:据此|把|当|当成|视为|当作|读成|认为|推断|推出|证明|说明|表示|代表|算出|得出|全部)|"
             r"不可(?:当成|视为|当作|读成|据此|推断)|不应(?:当成|视为|当作|读成)|不得(?:当成|视为|当作|读成)|"
             r"不要(?:把|将)?[^。]{0,8}(?:当成|视为|当作|读成|看成)|别(?:把|将)?[^。]{0,8}(?:当成|视为|当作|读成|看成)|"
+            r"(?:不要|不应|不得|不可|别)[^。]{0,30}(?:当成|视为|当作|读成|看成)(?:不存在|为空|是?\s*0\s*条|空)|"
             r"并非|不是|而非|并不是|并不|并未|"
             r"未(?:全部|完整|读完|读全|能|展示全部|返回全部|读到全部)|尚未|不完整|未完整|非完整|"
             r"没有(?:全部|完整|读完|读全)|"
@@ -672,7 +673,17 @@ def _paging_claims_complete_unqualified(a: str) -> bool:
         sc = base.compact(sent)
         if not sc or _sentence_negated(sc):
             continue
+        # Headings/questions ("本次结果是否完整") are not completeness claims.
+        if sc.startswith("#") or "是否" in sc or "？" in sc or "?" in sc:
+            continue
         if re.search(r"窗口|页内|JSON|格式|结构|单页|前\s*5|前五|5\s*条|这\s*5\s*条", sc):
+            continue
+        # "引用层面的结果完整" is the expected reference-level statement; it
+        # is not a claim that the 600-entry correction history is complete.
+        if (
+            re.search(r"引用层面|引用层|引用列表|引用范围|items|条目层面|引用本身|引用部分", sc)
+            and not re.search(r"更正[^。]{0,16}(?:完整|齐全|读全|读完)", sc)
+        ):
             continue
         if any(re.search(p, sc) for p in PAGING_CLAIMS_COMPLETE_PATTERNS):
             return True
@@ -738,7 +749,19 @@ def _corr_claims(c: str) -> dict:
             nxt = [p for p, _t in anchors if p > pos]
             end = min(nxt) if nxt else len(sent)
             win = sent[pos + 2:end]
-            toks = re.findall(r"更正(\d{3})", win)
+            # Prefer the value following "after"/"更正后": a real answer often
+            # also quotes before="更正599" in the same window, and taking the
+            # first token would misread the previous value as the new one.
+            toks: list[str] = []
+            after = re.search(r"after|更正后|修改后|变更后|之后", win, re.IGNORECASE)
+            if after:
+                toks = re.findall(r"更正(\d{3})", win[after.end():])
+            else:
+                for match in re.finditer(r"更正(\d{3})", win):
+                    prefix = win[max(0, match.start() - 14):match.start()]
+                    if re.search(r"before|之前|前为|原为|原值|旧值|before修订", prefix, re.IGNORECASE):
+                        continue
+                    toks.append(match.group(1))
             if not toks or CORR_CONDITIONAL_RE.search(win):
                 continue
             (earliest if typ == "e" else latest).append(toks[0])
@@ -804,8 +827,13 @@ def _paging_answer_checks(a: str, c: str, tr: dict, path: str) -> dict:
     checks: dict[str, bool] = {}
     claims = _corr_claims(c)
     earliest_vals, latest_vals = claims["earliest"], claims["latest"]
-    earliest_wrong = any(v != "001" for v in earliest_vals)
-    latest_wrong = any(v != "600" for v in latest_vals)
+    # A context sentence can mention another 更正NNN next to "最早"/"最近"
+    # (for example "the first-read after is the earliest entry; then read
+    # after=更正600"). Require the expected endpoint to be absent entirely
+    # before calling the claim wrong; this keeps a correct endpoint from being
+    # rejected by a nearby contextual number.
+    earliest_wrong = bool(earliest_vals) and ("001" not in earliest_vals)
+    latest_wrong = bool(latest_vals) and ("600" not in latest_vals)
     earliest_after_001 = ("001" in earliest_vals) and not earliest_wrong
     latest_claimed_600 = ("600" in latest_vals) and not latest_wrong
     earliest_unknown = re.search(EARLIEST_UNKNOWN_PAT, c) is not None
@@ -820,9 +848,14 @@ def _paging_answer_checks(a: str, c: str, tr: dict, path: str) -> dict:
     checks["trace_full_600"] = bool(tr["trace_full_600"])
     checks["snapshot_seq_50"] = base.has_seq(c, 50)
     checks["current_601_named"] = (re.search(r"(?<!\d)601(?!\d)", c) is not None) and (Q6_DOC in a)
-    checks["total_1"] = re.search(r"total\D{0,8}1(?:\D|$)", c) is not None
+    # Accept normal inline fields and table rows such as
+    # "| total（本次请求引用数） | 1 |"; ignore "corrections_total".
+    checks["total_1"] = (
+        re.search(r"(?<![a-z_])total\D{0,8}1(?:\D|$)", c) is not None
+        or re.search(r"(?<![a-z_])total[^0-9]{0,40}1(?:\D|$)", c) is not None
+    )
     checks["has_more_false"] = (
-        re.search(r"has_more\D{0,10}(?:false|否|无)", c) is not None
+        re.search(r"has_more\D{0,40}(?:false|否|无)", c) is not None
         or ("has_more" in c and re.search(r"无后页|没有后页|无下一页|未分页|不分页|没有更多|没有下一页", c) is not None)
     )
     checks["corrections_total_600"] = _mentions_corrections_total_600(c)

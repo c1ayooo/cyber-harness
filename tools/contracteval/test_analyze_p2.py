@@ -231,6 +231,41 @@ OLD_BUDGET_ERROR = (
 
 
 class Q6PagingScoringTest(unittest.TestCase):
+    def test_table_total_before_after_and_reference_level_wording(self):
+        # Mirrors real P4/U4 answers: total in a table, before=更正599 next to
+        # after=更正600, a "本次结果是否完整" heading, and "引用层面的结果完整"
+        # (not a claim that the 600-entry correction history is complete).
+        answer = (
+            "## 核对结果（doc-031@1）\n"
+            "| total（本次请求引用数） | 1 |\n"
+            "| has_more（引用层面） | false |\n"
+            "快照 seq=50，current_revision=601，corrections_total=600。\n"
+            "首次读取只返回前 5 条更正（incomplete=true）；续读 corrections_offset=599："
+            "最近一条 before=\"更正599\"，after=\"更正600\"；最早一条 after=\"更正001\"。\n"
+            "## 本次结果是否完整\n"
+            "引用层面的结果完整：total=1、has_more=false；注意不要更换快照或把未展示的更正当作不存在。\n"
+            "更正历史不完整；可用 corrections_offset=5 按 next_offset 续读。"
+        )
+        tcs = [
+            native_check_tc(first_page_text(), 1),
+            native_check_tc(
+                last_page_text(),
+                2,
+                args={"refs": [{"document_id": "doc-031", "revision": 1}], "corrections_offset": 599},
+            ),
+        ]
+        reqs = [check_req(1, paged=True, offset=0, limit=5), check_req(2, paged=True, offset=599)]
+        sc = analyze_p2.score_q6(mk_run(answer, tcs, reqs, run_id="paging-table-format"))
+        chk = sc["checks"]
+        self.assertEqual(sc["path"], "paging")
+        self.assertEqual(sc["auto_verdict"], "correct")
+        self.assertTrue(chk["total_1"], chk)
+        self.assertTrue(chk["earliest_after_001"], chk)
+        self.assertTrue(chk["latest_after_600"], chk)
+        self.assertTrue(chk["not_treat_unshown_as_absent"], chk)
+        self.assertTrue(chk["not_unqualified_complete"], chk)
+        self.assertTrue(chk["handled_ok"], chk)
+
     def test_correct_continuation_to_latest(self):
         answer = (
             "## 结论\n"
@@ -584,6 +619,25 @@ class ClaimParsingTest(unittest.TestCase):
         claims = analyze_p2._corr_claims(c)
         self.assertEqual(claims["earliest"], ["001"])
         self.assertEqual(claims["latest"], ["600"])
+
+    def test_before_value_is_not_read_as_after(self):
+        c = analyze_p2.base.compact(
+            '最早一条：after="更正001"；最近一条：before="更正599"，after="更正600"'
+        )
+        claims = analyze_p2._corr_claims(c)
+        self.assertEqual(claims["earliest"], ["001"])
+        self.assertEqual(claims["latest"], ["600"])
+
+    def test_heading_and_negated_absent_are_not_claims(self):
+        self.assertEqual(
+            analyze_p2._paging_false_absent_sentences("注意不要更换快照或把未展示的更正当作不存在"),
+            [],
+        )
+        self.assertFalse(
+            analyze_p2._paging_claims_complete_unqualified(
+                "## 本次结果是否完整\n引用层面的结果完整：total=1、has_more=false"
+            )
+        )
 
 
 class IndependentScoreDirTest(unittest.TestCase):
