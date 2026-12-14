@@ -391,6 +391,45 @@ func TestModelToolResultErrorCauseVisibleAtHeadAndTail(t *testing.T) {
 	}
 }
 
+// A single huge line in the middle (a long error reason, a minified JSON body)
+// must still be represented at both boundaries. Complete-line-only windows used
+// to skip that line entirely in the head and tail, leaving only the short
+// surrounding lines while the byte budget went unused.
+func TestModelToolResultHugeMiddleLineKeepsPrefixAndSuffix(t *testing.T) {
+	reason := "上游暂不可用，请稍后重试。" + strings.Repeat("原因填充", 5000) + "末尾原因：本次未返回任何条目。"
+	text := "check_document_references 读取失败\n" +
+		"失败环节(stage): service.call\n" +
+		"错误码(code): http_503\n" +
+		"原因(reason): " + reason + "\n" +
+		"未知: snapshot_version, requested, items, total, has_more"
+	original := &aop.ToolResult{
+		CallId: "c", Name: "check_document_references", IsError: true, Terminate: true,
+		Output: []*aop.Content{aop.Text(text)},
+	}
+	const budget = 2048
+	projected := provider.MessageToolResult(modelToolResultMessage(original, budget))
+	model := coretool.ResultText(projected)
+	if len(model) > budget {
+		t.Fatalf("model text %d bytes exceeds budget %d", len(model), budget)
+	}
+	if !hasDisplayMarker(model) {
+		t.Fatalf("no display marker: %q", model)
+	}
+	for _, want := range []string{
+		"错误码(code): http_503",       // head keeps the short lines
+		"原因(reason): 上游暂不可用",     // head keeps the prefix of the huge line
+		"末尾原因：本次未返回任何条目。", // tail keeps the suffix of the huge line
+		"未知: snapshot_version",       // tail keeps the trailing short line
+	} {
+		if !strings.Contains(model, want) {
+			t.Fatalf("missing %q in projection (%d bytes):\n%s", want, len(model), model)
+		}
+	}
+	if coretool.ResultText(original) != text {
+		t.Fatal("canonical error result mutated")
+	}
+}
+
 func TestModelToolResultTinyBudgetKeepsContentAndMetadata(t *testing.T) {
 	raw := e1ResultJSON(t)
 	for _, budget := range []int{32, 64} {

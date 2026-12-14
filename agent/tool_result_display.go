@@ -167,7 +167,10 @@ func displayLineBudgets(text string) (headLines, tailLines int) {
 // displayHead uses truncate.Head for complete lines. If the first line alone is
 // wider than the head budget, truncate.Head returns empty content with
 // FirstLineExceedsLimit; this boundary then keeps a UTF-8 byte prefix instead of
-// dropping the structured opening entirely.
+// dropping the structured opening entirely. The same byte fallback applies when
+// a later line does not fit the remaining head bytes: a single huge line (for
+// example a long error reason) would otherwise be skipped entirely while the
+// head window leaves part of its byte budget unused.
 func displayHead(text string, maxBytes, maxLines int) string {
 	if maxBytes <= 0 {
 		return ""
@@ -176,7 +179,22 @@ func displayHead(text string, maxBytes, maxLines int) string {
 	if head.FirstLineExceedsLimit || head.Content == "" {
 		return utf8Prefix(text, maxBytes)
 	}
-	return head.Content
+	if !head.Truncated || head.TruncatedBy != truncate.ByBytes || len(head.Content) >= maxBytes || head.OutputLines >= maxLines {
+		return head.Content
+	}
+	lines := displaySplitLines(text)
+	if head.OutputLines >= len(lines) {
+		return head.Content
+	}
+	remaining := maxBytes - len(head.Content) - 1 // newline before the partial line
+	if remaining <= 0 {
+		return head.Content
+	}
+	prefix := utf8Prefix(lines[head.OutputLines], remaining)
+	if prefix == "" {
+		return head.Content
+	}
+	return head.Content + "\n" + prefix
 }
 
 func displayTail(text string, maxBytes, maxLines int) string {
@@ -212,4 +230,17 @@ func utf8Prefix(s string, maxBytes int) string {
 		end--
 	}
 	return s[:end]
+}
+
+// displaySplitLines mirrors truncate.splitLines so OutputLines indexes the same
+// line list (a trailing newline does not create an extra line).
+func displaySplitLines(text string) []string {
+	if text == "" {
+		return nil
+	}
+	lines := strings.Split(text, "\n")
+	if len(lines) > 0 && lines[len(lines)-1] == "" && strings.HasSuffix(text, "\n") {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
 }
