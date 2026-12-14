@@ -30,6 +30,9 @@ type Options struct {
 	APIKey      string
 	Mode        string
 	Proxy       string
+	// RuleDir is a control plane's rule library (fingers/ and pocs/), read at
+	// start. 4z
+	RuleDir string
 }
 
 // Set owns the scanner resource bytes and compiled SDK engines used by cyber.
@@ -44,7 +47,9 @@ type Set struct {
 	NeutronConfig    *neutron.Config
 	Fingers          *fingers.Engine
 	Neutron          *neutron.Engine
-	configs          map[string]map[string][]byte
+	// RuleDir is what the rule library contributed. 4z
+	RuleDir RuleDirReport
+	configs map[string]map[string][]byte
 }
 
 // Init loads scanner resources once for cyber and prepares SDK configs.
@@ -114,6 +119,17 @@ func Init(ctx context.Context, opts Options) (*Set, error) {
 				finalTemplates = mergeTemplates(finalTemplates, rt.Templates())
 			}
 		}
+	}
+
+	// 4z: the rule library is read after every other source, so what a control
+	// plane synced last is what the node runs with.
+	if opts.RuleDir != "" {
+		libFingers, libPOCs, report := loadRuleDir(opts.RuleDir)
+		set.RuleDir = report
+		if len(libFingers) > 0 {
+			finalFullFingers = mergeFullFingers(finalFullFingers, (fingers.FullFingers{}).Merge(libFingers, nil))
+		}
+		finalTemplates = mergeTemplates(finalTemplates, libPOCs)
 	}
 
 	finalFingers := finalFullFingers.Fingers()

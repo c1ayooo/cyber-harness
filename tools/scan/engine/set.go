@@ -57,6 +57,15 @@ func InitWithOptions(ctx context.Context, opts resources.Options, logger telemet
 		return nil, err
 	}
 	set.Resources = resourceSet
+	// 4z: the rule library is a source like cyberhub, so it gets the same
+	// startup line, and its rejected files are named.
+	if r := resourceSet.RuleDir; r.Fingers+r.POCs > 0 || len(r.Rejected) > 0 {
+		logger.Infof("%s", telemetry.StartupOK("rule-library", fmt.Sprintf("%s fingers · %s pocs",
+			truncate.FormatNumber(r.Fingers), truncate.FormatNumber(r.POCs))))
+		for _, rejected := range r.Rejected {
+			logger.Warnf("%s", telemetry.StartupLine("skip", "rule-library", rejected))
+		}
+	}
 	if resourceSet.RemoteEnabled {
 		logger.Infof("%s", telemetry.StartupOK("cyberhub", fmt.Sprintf("%s · %s fingers · %s neutron",
 			resourceSet.Mode,

@@ -38,6 +38,9 @@ import (
 func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxyext.Extension, guardrailConfig guardrailext.Config) ([]extension.Extension, []ptyext.Option, error) {
 	config.DataDir = cfg.ResolveDataDir(config.DataDir)
 	config.Scanner.Resources.CacheDir = filepath.Join(config.DataDir, "cache")
+	// 4z: the control plane names its rule library through the environment; a
+	// node started without one keeps the embedded resources alone.
+	config.Scanner.Resources.RuleDir = os.Getenv("CYBER_RULES_DIR")
 
 	bundle, err := EmbeddedBundle()
 	if err != nil {

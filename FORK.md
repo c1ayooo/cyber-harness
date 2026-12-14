@@ -4,7 +4,7 @@
 > harness, published at [c1ayooo/cyber-harness](https://github.com/c1ayooo/cyber-harness).
 > It is the `saker/fixes` branch of
 > [kksty/cyber-harness](https://github.com/kksty/cyber-harness) at `ba1ce04`,
-> plus the 4zrcin additions recorded as patches 33-37 in
+> plus the 4zrcin additions recorded as patches 33-38 in
 > [Local patches](#local-patches). Everything above them is the Saker fork as
 > published: to take a newer upstream, fast-forward `ba1ce04` to the new
 > `saker/fixes` head and re-apply the five patches. Every engine module the
@@ -32,7 +32,7 @@ fast-forward updates.
 
 > **4zrcin fork.** The table and the paragraph above describe the Saker fork's
 > remotes. Here `origin` is `c1ayooo/cyber-harness`, and its `master` is
-> `saker/fixes` at `ba1ce04` plus patches 33–37 (the note at the top), not the
+> `saker/fixes` at `ba1ce04` plus patches 33–38 (the note at the top), not the
 > merge base the table names.
 
 ## Sync upstream
@@ -979,6 +979,37 @@ checkout.
     checkout.
     Rollback: revert the commit and drop the two module lines. No stored data
     or protocol change.
+
+38. **Bake the project's templates in and read a rule library at start**
+    (2026-12-14, 4zrcin)
+    `.gitmodules`, `tools/templates`, `tools/resources/data/*.bin`,
+    `tools/proton/resources/data/*.bin`, `tools/resources/resources.go`,
+    `tools/resources/rulelib.go` (new), `tools/resources/rulelib_test.go` (new),
+    `tools/scan/engine/set.go`, `cmd/cyber-scan/extensions.go`.
+    Why: the embedded resources are generated from the `tools/templates`
+    submodule, which pointed at `chainreactors/templates@cc5dd3f` — six months
+    behind the project's own rules. The submodule now reads
+    `c1ayooo/templates` at its `master`, the one branch that carries the
+    upstream templates, the project's fingerprints and POCs, and the world
+    knowledge entries the control plane fetches at build time. That closes the
+    build-time half; the runtime half is the control plane's rule library
+    (`<data>/rules`), which it syncs from the same branch commit by commit.
+    A node is told where that library is (`CYBER_RULES_DIR`) and reads it when
+    it starts, after the embedded and cyberhub sources, so what was synced
+    last is what it runs with; a rule with the same name replaces the embedded
+    one. The library is read only at start: the engine has no file watch, and a
+    running node keeps the set it started with. A file that does not parse is
+    rejected on its own and named on the startup line, so one bad rule cannot
+    keep a node from starting. A node started without the variable loads
+    exactly what it loaded before.
+    Tests: `go test ./tools/resources ./tools/scan/... ./cmd/cyber-scan`.
+    `TestLoadRuleDirReadsBothKindsAndRejectsOnlyTheBadFile` pins the layout,
+    the generator's protocol and category defaults, and the single-file
+    rejection; `TestInitRuleDirWinsOverTheEmbeddedSnapshot` checks a synced
+    rule replaces the embedded one of the same name and new ones are added;
+    `TestInitWithoutARuleDirReportsNothing` pins the unchanged path.
+    Rollback: revert the commit and `git submodule sync`. The generated data
+    is derived from the submodule; no stored data or protocol change.
 
 ## Superseded patches
 
