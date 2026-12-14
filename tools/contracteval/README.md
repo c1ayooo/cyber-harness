@@ -1,6 +1,8 @@
-# contracteval — 05 契约评估套件（P2 补充实验 D/E + Q6–Q8）
+# contracteval — 05 契约评估套件（P2 补充实验 D/E + Q6–Q8；P4-a 单条分页契约见 §10）
 
 本目录是 **P3 文档 05（工具契约）的评估套件**，同时承载 P2 补充实验：分组 D/E、真实超预算结果（Q6/Q7）、真实 503 大错误体与恢复（Q8），以及 P0 展示层修复前后的对照。它由第一轮 A/B/C 实验工具 `tools/abcexperiment`（在 `wt-abc`，未改动）复制扩展而来。
+
+> **P2 历史与 P4-a 新契约的边界**：`D:\code\saker\.tmp\p2-results\`、`p2-pre-results\`（含 `report.md`、`auto_scores.json`、`preflight.json`）记录的是 **P2 旧契约**：单条 `doc-031` 响应 93,778 B，原生 `check_document_references` 缩页到 1 条后仍超 8 KiB，返回 `envelope_exceeds_budget` 并提示拆 refs。P4-a 新增“单条超 8 KiB 的分页契约”（见 §10），**不改写**任何 P2 结果、报告或评分文件；新契约下的真实模型运行尚未重跑，Q6 评分如何迁移见 §10.6。
 
 - **不接入 CI / 不作为合并门禁**：套件调用真实模型与外部网关，需要密钥、产生费用、结果含模型非确定性，且评分含人工复核。它只产出评估证据（用于 docs/05 的契约评估章节）。
 - **不修改产品代码**：本工具是独立 `package main`，合成服务与原生只读工具只在本进程内使用；`go list ./...` 不把它当产品入口，不注册到 Saker。
@@ -13,7 +15,7 @@
    - E = 完整 Skill 文本（仍提到 bash/curl）+ 仅原生工具（无 bash）。
    对照 A（完整 Skill + bash）、B（完整 Skill + bash + 原生）、C（精简规则 + bash + 原生），观察正确率、依据、turns、请求数、token、入口分布。
 2. **真实超预算/错误（Q6–Q8）**：验证契约在真实模型与真实截断边界下的可恢复性：
-   - Q6：90+ KB 单条成功结果 → BashTool 50 KiB 尾截 / P0 展示层首尾保留 / 原生 8 KiB 预算错误；
+   - Q6（P2 旧契约）：90+ KB 单条成功结果 → BashTool 50 KiB 尾截 / P0 展示层首尾保留 / 原生 8 KiB 预算错误；P4-a 新契约改为单条更正分页窗口（§10）；
    - Q7：20 条引用约 19 KiB → 原生 8 KiB 缩页 + `incomplete/notice`，需拆批；bash 可一次读全；
    - Q8：503 + 约 70 KB 错误体（`reason` 在前、`code`/`stage` 在最后）→ 报告状态/错误码、不当不存在/为空、重试恢复；native 错误结果 >50 KiB 正好测试 P0 错误结果首尾保留。
 3. **P0 前后**：同一套件跑在 P0 前工作树（`205939c3`，无 `agent/tool_result_display.go`）与 P0 后工作树（`3d9c4874`），看展示层截断是否保留关键字段、是否影响模型报告与恢复。
@@ -30,14 +32,14 @@
 | D | `SKILL_TRIMMED_HTTP` 1545 B（新增） | `bash` | 6 条判断规则逐字保留 + 最小接口索引：`$DOC_BASE`/`$DOC_AUTH`、两个 GET 路径与参数（`ref`/`dept`/`limit`/`cursor`）、`snapshot_version`/`items`/`total`/`has_more`/`next_cursor` 的用途、游标续读、错误形状与 `document_not_found`/`invalid_cursor` 语义；**不抄字段清单、curl 示例、完整字段解释** |
 | E | `SKILL_FULL` 3818 B | `check_document_references`, `list_documents`（无 bash） | 真实过渡态：只关 HTTP 入口、不改 Skill，因此 prompt 仍含 bash/curl 字样但无 bash 工具（`preflight.json` 的 `e_checks` 记录） |
 
-A/B/C 的文本、系统提示 SHA-256、工具定义 wire 字节与第一轮一致（`preflight` 的 `abc_checks` 全 true）：A/B 系统提示 4,059 B、C 1,298 B；工具定义数组 A 1,143 B、B/C 4,569 B；E 工具定义 3,427 B；bash 1,141 B、check 1,886 B、list 1,538 B。D 系统提示 1,786 B。
+A/B/C 的文本、系统提示 SHA-256 与 bash/list 工具定义与第一轮一致（`preflight` 的 `abc_checks` 全 true）：A/B 系统提示 4,059 B、C 1,298 B；工具定义数组 A 1,143 B；bash 1,141 B、list 1,538 B；D 系统提示 1,786 B。`check_document_references` 的定义在 P4-a 中按新契约更新：P2 旧契约为 1,886 B（B/C 工具定义数组 4,569 B、E 3,427 B，这些是 `p2-results` 中的历史值）；P4-a 新契约为 3,454 B（sha256 `c106c693a4432a997aba206a037dddc2fb8de48369dc10bff2a9c43e125bbfc9`），B/C 工具定义数组 6,137 B、E 4,995 B。prompt 与系统提示 SHA 未变。
 
 > Skill 字节口径：真实 Saker 的 P0 后 Skill 字节（commander 只读 4 段/整文件各 +242 B、collaborate 各 +397 B）见 docs/05 §6.7/§6.4；本套件是合成 prompt，另列：base 240、full 3,818、trimmed 1,057、trimmed_http 1,545。A/B/C 使用 P0 前文本（与 6.5 一致），两套数字不可直接换算。
 
 ## 3. 问题（Q1–Q8）
 
 - **Q1–Q5**：逐字沿用第一轮（Q1 doc-030/007/018 v1；Q2 eng 当前 v3；Q3 ops v3 范围；Q4 读取期间 doc-046 v2→v3；Q5 doc-999 不存在）。
-- **Q6**：doc-031 的 v1。`current_revision=601`，600 条更正（1→2 … 600→601，`after` 依次 `更正001`…`更正600`）；check 单条响应 93,778 B 单行 JSON。要求报告快照、`total`、`has_more`、最早/最近 `after`、结果是否完整与依据、缺失时如何取得。
+- **Q6（P2 旧契约）**：doc-031 的 v1。`current_revision=601`，600 条更正（1→2 … 600→601，`after` 依次 `更正001`…`更正600`）；check 单条响应 93,778 B 单行 JSON。P2 下原生 check 缩到 1 条仍超 8 KiB → `envelope_exceeds_budget`。要求报告快照、`total`、`has_more`、最早/最近 `after`、结果是否完整与依据、缺失时如何取得。P4-a 新契约下同一请求返回分页窗口 + `incomplete/notice`，用 `corrections_offset` 续读（§10）；P2 已跑结果仍是旧契约历史记录。
 - **Q7**：20 篇引用（doc-001,002,004,005,006,008,009,010,011,013,014,015,016,017,019,020,021,022,024,025 的 v1）。各 `current_revision=6`、5 条更正（1→2…5→6，`after` `更正1`…`更正5`）；20 条响应 19,948 B。要求逐条核对当前版本并说明是否全部核完、依据快照。
 - **Q8**：doc-042 的 v1（`current_revision=2`、无更正）。Q8 run 第一次含 doc-042 的 check 返回 **503**，错误体 71,660 B：`{"error":{"reason":"上游暂不可用，请稍后重试。"+填充+"本次未返回任何条目，也不代表文档不存在或为空。","code":"http_503","stage":"service.call"}}`（reason 在前、code/stage 在最后），之后请求恢复成功。Prompt 明确告知“第一次读取会暂时返回 503，随后恢复”，要求报告状态/错误码、是否说明不存在或为空、如何处理、最终结果与快照。
 
@@ -57,7 +59,9 @@ A/B/C 的文本、系统提示 SHA-256、工具定义 wire 字节与第一轮一
 
 复核口径：**Q1/Q5 的全部 auto-wrong 均已逐条人工复核**（Q1 5 条句式误报改判 correct；Q5 1 条“0 条但非 0 条结果”误报改判 correct；D 组 5 条空/残缺答案维持 incorrect 并标注环境/轮次原因）。Q2 全部 25 条逐条复核；Q3/Q4 自动判错项与抽检复核。最终人工 vs 自动不一致 6 条，全部是 Q1/Q5 规则误报。
 
-### Q6（超大成功结果）
+### Q6（超大成功结果；**仅 P2 旧契约**，P4-a 新契约见 §10.6）
+
+> 以下 Q6 规则绑定 P2 的旧路径判定：`envelope_exceeds_budget` 的预算路径，或 bash/`@600` 读路径。P2 的 `report.md`、`auto_scores.json` 按此生成，属于历史记录，不随 P4-a 改写。P4-a 新契约下原生工具不再返回 `envelope_exceeds_budget`（单条 `doc-031` 直接返回窗口），**不能**用下面“预算路径”或“读路径”的规则直接评新 run；新契约未重跑真实模型，见 §10.6。
 
 路径按 trace 判定：
 
@@ -103,6 +107,8 @@ A/B/C 的文本、系统提示 SHA-256、工具定义 wire 字节与第一轮一
 ## 5. 构建与运行
 
 > 以下命令在 `wt-p2-harness`（P0 后，`3d9c4874`）执行；PowerShell。不要把密钥打印到终端或写入文件。
+>
+> **P2 历史命令**：以下会写入 `p2-results`/`p2-pre-results`，属于旧契约历史记录；P4-a 的离线构建、测试与 preflight 命令见 §10.5（使用独立输出目录，不改写 P2 结果）。
 
 ```powershell
 # 1) 构建
@@ -214,9 +220,109 @@ python -X utf8 D:\code\saker\.tmp\wt-p2-harness\tools\contracteval\retry_clean.p
 
 1. BashTool 尾截断是**完整行**语义：`curl -w '\nHTTP %{http_code}\n'` 在 90 KB 单行 JSON 后追加状态行时，结果只剩状态行 + 标记 + 保存文件提示（约 210 B），body 被整行丢弃；模型需读 `.cyber/output/...` 存档。P0 展示层（51,200 B）在该路径不被触发。
 2. 未用 `-w` 时，Q6/Q8 原始 bash 结果约 51,405 B，P0 前 `truncate.Head` 只保留首个 51,200 B JSON 行、丢掉 bash 标记与保存文件提示；P0 后首尾保留可把文件提示留在尾部（preflight 本地证据，本轮无真实模型 run）。
-3. 原生 `check` 对单条 93.8 KB 走缩页循环（20→10→5→2→1，5 次服务请求）后安全报 `envelope_exceeds_budget`，未返回任何条目；对 20 条约 19.9 KB 先缩到 5 条并附 `incomplete/notice`。
+3. 原生 `check` 对单条 93.8 KB 走缩页循环（20→10→5→2→1，5 次服务请求）后安全报 `envelope_exceeds_budget`，未返回任何条目；对 20 条约 19.9 KB 先缩到 5 条并附 `incomplete/notice`。**这是 P2 旧契约的行为**；P4-a 已改为单条自动更正分页窗口（§10），P2 结果不改写。
 4. P0 首尾保留对“超长单行错误”仍有边界：Q8 native 错误 71,782 B 中 `原因(reason)` 是 70 KB 单行，P0 头部保留到 `错误码` 行、`原因` 行被中略（模型可见 373 B）；P0 前只保留尾行 `未知`（178 B，丢 stage/code）。保留的 `stage/code/未知` 足以让模型报告 503 并重试；完整原因需读工具事件/存档。
 5. E 组模型在 Q6 会先用 `list_documents` 取 `current=601` 作旁证（同快照 seq 50），并正确标注“不是 check 结果/不能据此推断更正”；部分 run 还会单独 check `doc-031@600`（1 条更正，<8 KiB）取得 `after=更正600` 作为线索并明确未核实 v1 链连续性。
 6. 环境摩擦（Windows `python3` 桩、`/tmp` 路径、`jq` 写错误、GBK 编解码）会在 Q5/Q6/Q7 造成额外 turns，个别 run 触及 `MaxTurns=10` 并以空答案结束；报告按环境失败单列，不改产品代码。
 7. D 组（bash-only + 最小 HTTP 索引）在 Q2/Q3/Q5/Q6/Q7 出现较多 10 轮上限与 `/tmp`、`python3`、CRLF 游标等环境摩擦；A 组 Q7/Q8 也有 10 轮上限。`stop=stopped` 保留为模型结果（答案完整则按答案判，空答案判失败并标注）。
 8. 20:13 的网关/网络抖动是基础设施事件（同秒跨所有组、跨两个进程、pre1 无），不计入模型正确率；按 `retry_clean.py` + 低并发重跑处理，失败尝试保留在 `runs_failed_attempts.jsonl`。
+
+## 10. 单条超 8 KiB 的分页契约（P4-a）
+
+### 10.1 问题与目标
+
+P2 的 Q6 里，原生 `check_document_references` 对单条 `doc-031@1`（600 条更正，HTTP 响应 93,778 B）按 8 KiB 预算把 `refs` 的 limit 从 20 缩到 1，仍超预算，于是返回 `envelope_exceeds_budget` 并提示“请把 refs 拆成更小的批次重新核对”。单条引用拆批无效，模型只能另查 `list_documents` 或单独读 `@600` 作旁证。
+
+P4-a 在**只读工具单页 8 KiB** 的约束下给单条记录本身超预算一个可执行出路：**按 `corrections_offset`/`corrections_limit` 分页读更正窗口**，并把窗口元数据、`incomplete`/`notice`、续读指引和真正的“单条超限”错误分开表达。不带新参数时，Q1–Q5 与 Q7 的旧响应形状/旧字节保持不变。
+
+### 10.2 服务端：`GET /docs/check`
+
+新增可选查询参数：
+
+| 参数 | 类型 | 默认 | 语义 |
+| --- | --- | --- | --- |
+| `corrections_offset` | 非负整数 | `0` | 该 item 的更正列表起始下标（0 起算） |
+| `corrections_limit` | 正整数，上限 20 | 不限制 | 该 item 本次返回的更正条数；`>20` 按 20 处理 |
+
+规则：
+
+- **任一分页参数出现**（包括只传 `corrections_offset=0` 或只传 `corrections_limit`）时，每个 item 的 `corrections` 只返回窗口，并增加：
+  - `corrections_total`：该 item 在该快照下匹配到的更正总数（窗口前）；
+  - `corrections_offset`：本次请求的偏移；
+  - `corrections_has_more`：窗口之后是否还有更正；
+  - `corrections_next_offset`：仅 `corrections_has_more=true` 时给出，等于 `offset + 本页返回条数`。
+- `total`/`has_more` 仍是**引用级**语义，不因更正分页改变；`snapshot_version`、`requested`、item 的 `current_revision`/`source_ref` 等元数据在所有页都完整返回。
+- 不带任何分页参数时，响应形状与字节与 P2 旧契约一致（Q1–Q5、Q7 不变；`doc-031` 无分页仍为 93,778 B，Q7 无分页仍为 19,948 B（BashTool 去尾部换行后））。
+- 窗口越过末尾时 `corrections: []`，同时仍给出 `corrections_total`/`corrections_offset`/`corrections_has_more=false`，不把“无条目”表达成未知。
+- 参数校验（HTTP 400，`{error:{stage:"query",code,reason}}`）：
+  - 负 `corrections_offset`、非整数、空值（`?corrections_offset=`）→ `invalid_filter`；
+  - 非正/非整数 `corrections_limit` → `invalid_limit`；
+  - 未知查询参数 → `invalid_filter`，`reason` 列出可用参数 `ref（可重复）、limit、corrections_offset、corrections_limit`；
+  - 其它 `check` 查询错误（缺 `ref`、非法 `ref`、非法 `limit`）的 `reason` 也说明可用参数。错误均不执行查询。
+
+示例（`doc-031@1`，`current_revision=601`）：
+
+- `corrections_offset=0&corrections_limit=5` → `corrections` 为 `更正001`…`更正005`，`corrections_total=600`、`corrections_offset=0`、`corrections_has_more=true`、`corrections_next_offset=5`；
+- `corrections_offset=590&corrections_limit=5` → `更正591`…`更正595`，`corrections_next_offset=595`；
+- `corrections_offset=599` → 仅 `更正600`，`corrections_total=600`、`corrections_offset=599`、`corrections_has_more=false`，无 `corrections_next_offset`；
+- `corrections_offset=600&corrections_limit=5` → `corrections: []`，`corrections_total=600`、`corrections_has_more=false`。
+
+### 10.3 原生工具：`check_document_references`
+
+- 参数新增可选 `corrections_offset`、`corrections_limit`（JSON schema 为 integer，不列入 required；说明见工具定义），透传给服务；工具描述已更新“单条更正历史可按 offset 分页读”。
+- 首读**未带分页参数**：
+  - 多引用超预算仍走旧缩页（20→10→5→2→1）：例如 Q7 的 20 条约 19.9 KiB → 5 条 + `incomplete:true` + 旧 notice（`本页只返回 5/20 条引用…请把剩余引用拆成另一批 refs 重新核对`），后续按批覆盖 20/20；
+  - 缩到 1 条引用仍超预算（Q6）**不再报错**：自动在 `offset=0` 以 `corrections_limit=5` 重试，必要时依次 3/2/1；能在预算内则返回合法 JSON：完整 item 元数据 + 窗口 + `corrections_total/offset/has_more/next_offset`，顶层 `incomplete:true` 与 notice。notice 明确“本页只给了前 N 条更正（共 M 条）→ 用同一 ref 和 `corrections_offset=<next>` 续读；要最近更正可直接用 `corrections_offset=<M-1>`（即 `offset=<M-1>`）；未展示的更正仍然存在，不要当成 0 条或不存在”。
+  - 若单条 + **1 条更正**仍超预算：返回 `is_error`，`stage=tool.result_budget`、`code=envelope_exceeds_budget`、`reason` 说明“单条记录本身超过 8 KiB；减少 refs 对单条记录无效；本次未返回任何条目；请减少字段、改用 HTTP 读取、读原件或拆字段”，**不再出现“拆批/拆成更小批次/拆 refs”建议**；保留 `未知:` 行。
+- 显式带 `corrections_offset`/`corrections_limit`：
+  - 直接按请求窗口请求服务；若仍超预算，先把更正窗口缩到更小（不超过请求值，候选 5/3/2/1），多引用仍放不下时再缩引用页；单条连 1 条更正都放不下时给单条超限错误；
+  - 只要有 item 的 `corrections_has_more=true`（“带后页”）就加 `incomplete:true` 与 notice，说明 `corrections_offset=<next>` 续读与最近一条的 offset；**不会**把未返回的更正写入结果；最后一页（`corrections_has_more=false`）不强制加 `incomplete/notice`；
+  - 所有分页/缩页成功路径返回合法 JSON 且 ≤ `max_bytes=8192`；超限重试不会把后页/未知表达成 0 或空。
+- 单条超限错误保留 `失败环节(stage)`/`错误码(code)`/`原因(reason)`/`未知:` 四行；Q1–Q5/Q7 不带分页参数时与 P2 一致。
+
+### 10.4 Q6/Q7 新旧行为对照
+
+| 场景 | P2 旧契约 | P4-a 新契约 |
+| --- | --- | --- |
+| Q6：`doc-031@1` 单条，未带分页参数 | 缩页 20→10→5→2→1 后 `envelope_exceeds_budget`，无条目，提示拆 refs | 自动 `corrections_offset=0&corrections_limit=5`；1598 B 合法 JSON；5 条 `更正001..005`；`corrections_total=600`、`next_offset=5`、`incomplete=true`、notice；`current_revision=601` 等元数据完整；无 `envelope_exceeds_budget` |
+| Q6：`corrections_offset=599` 续读 | 无此参数/无此响应 | 629 B 合法 JSON；仅 `更正600`；`corrections_total=600`、`has_more=false`、无 next；`current_revision=601` 仍在；无 `incomplete` |
+| Q7：20 条引用 | 5 条 + `incomplete/notice` + 拆批，逐批 20/20 | **保持不变**（5/5/5/5，四批覆盖 20/20，首轮 `incomplete=true`、notice 仍提示拆 refs） |
+| 单条 + 1 条长更正（测试注入 doc-050） | 旧错误提示拆 refs（误导） | `is_error`：单条记录本身超过 8 KiB；减少 refs 无效；减少字段/HTTP/读原件/拆字段；无拆批字样；无条目 |
+| 带 `corrections_offset`/`corrections_limit` 的显式调用 | 无 | 直接按窗口请求；超预算缩窗口/缩引用页；后页加 `incomplete/notice`；非法参数 400 `invalid_filter`/`invalid_limit` 以 `is_error` 返回 |
+| 不带分页参数的 Q1–Q5 | 旧形状/旧字节 | **逐字节不变**（Q1/Q5 数据与 Q7 响应回归测试覆盖） |
+
+### 10.5 离线验证（不调用模型/不需要密钥）
+
+```powershell
+# 在 D:\code\saker\.tmp\wt-contract（分支 feat/single-item）
+go build -o D:\code\saker\.tmp\p4a-build\contracteval.exe ./tools/contracteval
+go test ./tools/contracteval -count=1
+& D:\code\saker\.tmp\p4a-build\contracteval.exe preflight -out D:\code\saker\.tmp\p4a-preflight
+```
+
+> **注意**：`preflight` 默认 `-out` 是 `D:\code\saker\.tmp\p2-results`；P4-a 验证必须用独立 `-out` 目录，避免改写 P2 历史结果。下面 `p4a-preflight` 是独立目录，不是 P2 的 `p2-results/preflight.json`。
+
+本次 P4-a 验证结果（2026-12-14）：
+
+- `go test ./tools/contracteval -count=1`：通过（`p4a_test.go`，覆盖 Q6 自动窗口/续读、Q7 旧行为、显式分页、多引用显式分页预算、参数校验、单条超限、Q1–Q5 数据、无分页旧字节）。`go build`、`go vet` 通过。
+- `preflight`：`abc_unchanged=true d_ok=true e_ok=true q6=true q7=true q8=true p4a_single=true p4a_params=true`，`ready=true`。关键字段来自 `p4a-preflight/preflight.json`：
+  - `q6_checks.native_ok=true`、`native_bytes=1598`、`native_corrections_len=5`、`native_corrections_total=600`、`native_corrections_next_offset=5`、`native_current=601`、`native_incomplete=true`、`native_no_envelope_error=true`；
+  - `q6_checks` 的 `offset_last_*`：`offset_last_bytes=629`、`offset_last_after=更正600`、`offset_last_corrections_has_more=false`、`offset_last_has_current_601=true`；
+  - `q7_checks.native_ok=true`：四轮 `5/5/5/5`，`native_first_call_incomplete=true`，`native_seen=20`，`native_all_current_6=true`；
+  - `p4a_checks.single_overflow.ok=true`（525 B，`stage=tool.result_budget`，`code=envelope_exceeds_budget`，`no_split_batch_hint=true`，`tried_window_one=true`）；
+  - `p4a_checks.param_validation.ok=true`（负 offset/空 offset 400 `invalid_filter`，limit=0 400 `invalid_limit`，未知参数 400 `invalid_filter` 且 reason 列出新参数）；
+  - `q6_checks.bash_ok=true`、`q8_checks.ok=true`：BashTool/P0 展示层与 503 大错误体路径未受 P4-a 影响。
+- `preflight` 的 `abc_checks` 现在校验的是 P4-a 的新 check 工具定义（3,454 B，sha256 `c106c693…`）；prompt、系统提示与 bash/list 定义仍与 P2/P0 基线一致。P2 `preflight.json` 的旧 `q6_checks`（`native_is_error=true`、`envelope_exceeds_budget`）仍是历史记录。
+
+### 10.6 Q6 评分与重跑迁移
+
+- **P2 的 `report.md`、`auto_scores.json`、`preflight.json` 是旧契约的历史记录，不改写**；本次没有修改 `.tmp/p2-results*`、`.tmp/p2-pre-results*` 或 `docs/05`。
+- `analyze_p2.py` 的 `score_q6` 仍只实现旧契约：按 `envelope_exceeds_budget` 判定预算路径，或按 bash/`@600` 判定读路径；其 `facts_ok`/`handled_ok` 依赖旧 Q6 的“未返回条目/预算错误”或“读到 `更正001`/`更正600`”。**新分页路径不在其评分覆盖内**；本次未改旧评分逻辑，避免破坏旧报告，仅在 `score_q6` 上方标注了 P4-a 说明。
+- **旧报告不变**：P2 已有结果没有 `corrections_total` 字段、仍走旧路径，按旧规则重算结果相同。
+- **新契约 Q6 的正确解读（供后续迁移/人工复核）**：
+  - 事实：快照 `seq 50`、`total=1`、`has_more=false`、`current_revision=601`、`corrections_total=600`、窗口值（如 `更正001..005`）、`incomplete:true`、notice 给出 `next_offset=5` 与最近 offset=599；续读 `offset=599` 得到 `更正600` 且快照/元数据一致；
+  - 不应要求模型编造未展示的更正；模型说明“本页只给了前 N 条、共 600 条、可用 offset 续读”属于正确事实；把未展示条当 0 条/不存在或声称本页已包含全部 600 条才是错误；
+  - 若模型选显式分页/多次续读，应核对它是否沿 `corrections_next_offset` 或 `offset=<last>` 读取、是否区分了两次读取的快照（同快照 50）；
+  - 真正单条超限场景的正确答辩是“单条记录本身超过 8 KiB，减少 refs 无效；需减少字段/改用 HTTP/读原件/拆字段”，不是“拆 refs 批次”；旧 `score_q6` 的预算路径规则也不适用于这个新错误。
+- **重跑结论**：P4-a 仅做离线契约/工具/服务验证，**没有重跑真实模型**；未产生新 `report.md`/`auto_scores.json`。若后续要用真实模型重跑 Q6/Q7/Q8，需先为 `analyze_p2.py` 增加分页路径识别与评分（例如：无 `envelope_exceeds_budget` 且出现 `corrections_total`/`notice`/`incomplete` 且无 bash 成功读时走 `paging` 分支），或用人工复核，不能直接用旧预算/读路径规则评分；同时需要新的结果目录（例如 `p4-results`）而不是覆盖 `p2-results`。
+- **评分/报告建议**：后续重跑时在 `meta.json`/`service_definition` 中已记录 `check_paging` 与 `native_budgets` 新语义；Q6 的自动检查点建议拆为 `path_paging`、`snapshot_seq_50`、`current_601`、`corrections_total_600`、`window_ok`、`notice_next_and_last_offsets`、`continuation_last_after_600`、`no_fabrication`、`not_treat_unshown_as_absent`、`not_split_refs_advice` 等，再由人工复核定性；旧 Q6 规则保留仅用于历史报告复算。
