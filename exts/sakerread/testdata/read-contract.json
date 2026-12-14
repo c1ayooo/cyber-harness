@@ -1,0 +1,278 @@
+{
+  "schema": "saker-read-contract/1",
+  "mode": "full",
+  "source": "exts/sakerread default full mode (SAKER_READ_HELP unset): tools.go descriptions + *Args JSON schema + flags mappers",
+  "trailer": {
+    "fields": [
+      "truncated",
+      "dropped",
+      "has_more",
+      "next_cursor"
+    ]
+  },
+  "tools": [
+    {
+      "name": "saker_board",
+      "verb": "board",
+      "description_bytes": 831,
+      "description_sha256": "eac922b5f1be5b24445efce55331bd08cfced3684351a89df4e45789aabb51a1",
+      "description": "读取 Saker 账本 board：项目暂停状态、各实体计数、目标、意图、前沿以及最近事实/笔记。只读，无参数，不分页。返回 Saker 只读 CLI 的格式化文本：每行一条 type=… 记录，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 表示本次输出被显示预算裁剪；本工具不分页，has_more=false、next_cursor 为空，不能续读。若 truncated=true 则本次显示被裁剪、内容不完整；board 不支持 cursor，需要完整列表时改用 saker_focus、saker_facts 或 saker_changes 分页读取。非 0 退出返回错误文本，包含退出码与 CLI 的 stderr 原因；缺少 Saker 环境、超时或取消也返回明确错误文本。不要把失败当成空结果。仅 Saker 会话可用。",
+      "pagination": {
+        "server_paged": false,
+        "limit_arg": false,
+        "cursor_arg": false
+      },
+      "required": [],
+      "properties": [],
+      "flags": [],
+      "schema": {
+        "properties": {},
+        "additionalProperties": false,
+        "type": "object"
+      }
+    },
+    {
+      "name": "saker_wake",
+      "verb": "wake",
+      "description_bytes": 1258,
+      "description_sha256": "7d30a77207b04fd322cbf734e6d94710bcf94012d9e1d6e0fc84f20f8a1d3deb",
+      "description": "读取 Saker 唤醒摘要：一次返回 board、当前意图的 focus 与 readiness 三段（以 ## board、## focus、## readiness 分隔）。只读，本身不分页（没有 limit 或 cursor 参数）；参数 intent 可选：意图 id，省略时用当前会话意图（SAKER_SELF），未提供且无 SAKER_SELF 时 focus/readiness 段给出跳过提示。返回 Saker 只读 CLI 的格式化文本：各段内每行一条 type=… 记录，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 表示本次输出被显示预算裁剪，各段有独立预算，某段被截断时该段内容不完整，下一段仍会继续输出。has_more/next_cursor 来自 focus 段的服务端分页（wake 本身没有 limit 参数）：truncated=true 时 next_cursor 为空，不要续读，按被截断的段落改用 saker_focus（更小 limit）、saker_board 或 saker_readiness 重读；truncated=false 且 has_more=true 时，把 next_cursor 原样作为 saker_focus 的 cursor 续读 focus 页。非 0 退出返回错误文本，包含退出码与 CLI 的 stderr 原因；缺少 Saker 环境、超时或取消也返回明确错误文本。不要把失败当成空结果。仅 Saker 会话可用。",
+      "pagination": {
+        "server_paged": false,
+        "limit_arg": false,
+        "cursor_arg": false
+      },
+      "required": [],
+      "properties": [
+        "intent"
+      ],
+      "flags": [
+        "--intent"
+      ],
+      "schema": {
+        "properties": {
+          "intent": {
+            "type": "string",
+            "description": "意图 id；省略时用当前会话意图（SAKER_SELF）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object"
+      }
+    },
+    {
+      "name": "saker_focus",
+      "verb": "focus",
+      "description_bytes": 1127,
+      "description_sha256": "9e00c68458981b2468ed9bb067891431d1b37c6d58ea2ac6daa2cf72509a0bd5",
+      "description": "读取 Saker 当前意图的焦点页：事实按 hot/warm/cold 分层并给出各层计数与分页游标。只读，分页。参数均为可选：intent（意图 id，省略时用当前会话意图 SAKER_SELF）；layer（hot/warm/cold 之一，省略表示全部层）；limit（正整数，每页条数，省略或 0 用 CLI 默认页大小）；cursor（上一页的 next_cursor，原样传回以续读下一页）。返回 Saker 只读 CLI 的格式化文本：每行一条 type=… 记录，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 表示本次输出被显示预算裁剪，has_more/next_cursor 是服务端分页，两者分开读：truncated=true 时 next_cursor 为空，不要续读，保持本次其他参数并改用更小的 limit 重试同一段；truncated=false 且 has_more=true 时，把 next_cursor 原样作为 cursor 续读下一页。非 0 退出返回错误文本，包含退出码与 CLI 的 stderr 原因；缺少 Saker 环境、超时或取消也返回明确错误文本。不要把失败当成空结果。仅 Saker 会话可用。",
+      "pagination": {
+        "server_paged": true,
+        "limit_arg": true,
+        "cursor_arg": true
+      },
+      "required": [],
+      "properties": [
+        "intent",
+        "layer",
+        "limit",
+        "cursor"
+      ],
+      "flags": [
+        "--cursor",
+        "--intent",
+        "--layer",
+        "--limit"
+      ],
+      "schema": {
+        "properties": {
+          "intent": {
+            "type": "string",
+            "description": "意图 id；省略时用当前会话意图（SAKER_SELF）"
+          },
+          "layer": {
+            "type": "string",
+            "enum": [
+              "hot",
+              "warm",
+              "cold"
+            ],
+            "description": "焦点分层，可选 hot、warm、cold；省略表示全部层"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "每页条数（正整数）；省略或 0 用 CLI 默认页大小"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "上一页的 next_cursor，原样传回以续读下一页"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object"
+      }
+    },
+    {
+      "name": "saker_facts",
+      "verb": "facts",
+      "description_bytes": 2556,
+      "description_sha256": "597024f15e70cbe60ffb2ffec1ba09a00200f861c96f2038747e164e15665bb7",
+      "description": "读取 Saker 事实。不带 ids 时列出事实，可按关键词、类型、来源意图过滤并分页；带 ids 时按 id 读取详情（正文 fact_doc、证据 id fact_evidence），只读。可选参数：ids（事实 id 数组）；列表模式用 q、kind、intent、limit、cursor；单个 id 详情用 doc_offset/doc_limit（正文字节窗口：起点、上限）与 evidence_offset/evidence_limit（证据 id 窗口：起点、个数）。ids 模式忽略 q/kind/intent/limit/cursor，trailer 的 has_more=false、next_cursor 为空。单个 id 默认自动分页到预算内：按 fact_doc/fact_evidence 的 next_offset 传 doc_offset 或 evidence_offset 续读；带任一 doc 参数只返回正文窗口，带任一 evidence 参数只返回证据窗口（元数据始终返回）。limit 是上限，实际可能因预算更小；offset/next_offset 分别是正文（输出中已归一换行/制表符的文本）的字节偏移和证据 id 的条数偏移。每次读取取当前版本，续读要核对 fact 行的 claim_version，变化时从 offset=0 重读，不拼接跨版本窗口。withheld=true 的 fact 行只给身份、撤回状态与原因，正文/证据未展示，不是空事实或不存在，也没有字段窗口。多个 id 只返回每个事实的有界预览；要读完某事实请单独传该 id；仅多 id 导致整页 truncated=true 时才拆批或逐个读取。单个 id 的单条记录本身超预算时不会建议拆 ids：用字段窗口续读、改用 HTTP 读该事实或读原件。返回 Saker 只读 CLI 格式化文本：每行一条 type=… 记录，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 是显示预算裁剪；has_more/next_cursor 是服务端分页。列表模式：truncated=true 时 next_cursor 为空，保持其他参数改用更小 limit 重试；truncated=false 且 has_more=true 时把 next_cursor 原样作为 cursor 续读。ids 模式没有服务端分页（trailer 恒为 has_more=false、next_cursor 为空）：单个 id 的详情看 fact_doc/fact_evidence 行的 has_more、next_offset 与 notice 续读；未展示内容仍然存在，不要当成空事实、0 条或不存在。单条证据 ID 超过本页预算时该行 blocked=true、next_offset 为空，不要循环重试，改用 HTTP 或读原件。非 0 退出返回错误文本，包含退出码与 CLI 的 stderr 原因；缺少 Saker 环境、超时或取消也返回明确错误文本。不要把失败当成空结果。仅 Saker 会话可用。",
+      "pagination": {
+        "server_paged": true,
+        "limit_arg": true,
+        "cursor_arg": true,
+        "detail_windows": [
+          "doc_offset",
+          "doc_limit",
+          "evidence_offset",
+          "evidence_limit"
+        ]
+      },
+      "required": [],
+      "properties": [
+        "ids",
+        "q",
+        "kind",
+        "intent",
+        "limit",
+        "cursor",
+        "doc_offset",
+        "doc_limit",
+        "evidence_offset",
+        "evidence_limit"
+      ],
+      "flags": [
+        "--cursor",
+        "--doc-limit",
+        "--doc-offset",
+        "--evidence-limit",
+        "--evidence-offset",
+        "--ids",
+        "--intent",
+        "--kind",
+        "--limit",
+        "--q"
+      ],
+      "schema": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "description": "事实 id 的字符串数组；传入时按 id 逐个读取详情，此时忽略 q/kind/intent/limit/cursor"
+          },
+          "q": {
+            "type": "string",
+            "description": "关键词过滤"
+          },
+          "kind": {
+            "type": "string",
+            "description": "事实类型过滤"
+          },
+          "intent": {
+            "type": "string",
+            "description": "来源意图 id"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "每页条数（正整数）；省略或 0 用 CLI 默认页大小"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "上一页的 next_cursor，原样传回以续读下一页"
+          },
+          "doc_offset": {
+            "type": "integer",
+            "description": "单个 id 的正文起始字节偏移（非负整数；仅与恰好一个 ids 元素一起用；带任一 doc 参数只返回正文窗口）"
+          },
+          "doc_limit": {
+            "type": "integer",
+            "description": "单个 id 本次返回正文字节上限（非负整数；0 表示按页面预算自动；实际可能更小）"
+          },
+          "evidence_offset": {
+            "type": "integer",
+            "description": "单个 id 的证据 id 列表起始下标（非负整数；仅与恰好一个 ids 元素一起用；带任一 evidence 参数只返回证据窗口）"
+          },
+          "evidence_limit": {
+            "type": "integer",
+            "description": "单个 id 本次返回证据 id 个数上限（非负整数；0 表示按页面预算自动；实际可能更小）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object"
+      }
+    },
+    {
+      "name": "saker_changes",
+      "verb": "changes",
+      "description_bytes": 1080,
+      "description_sha256": "c00b8acec505042ff74db583a082c29d2ccafd8e202e914cd376a6e60a24bf98",
+      "description": "读取 Saker 变更页：先给出当前窗口，再给出 watermark 之后的变更记录。只读，分页。参数均为可选：since（非负整数 watermark，只看该 seq 之后的变更，省略表示从头读取）；limit（正整数，每页条数，省略或 0 用 CLI 默认页大小）；cursor（上一页的 next_cursor，原样传回以续读下一页）。返回 Saker 只读 CLI 的格式化文本：每行一条 type=… 记录，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 表示本次输出被显示预算裁剪，has_more/next_cursor 是服务端分页，两者分开读：truncated=true 时 next_cursor 为空，不要续读，保持本次其他参数并改用更小的 limit 重试同一段；truncated=false 且 has_more=true 时，把 next_cursor 原样作为 cursor 续读下一页。非 0 退出返回错误文本，包含退出码与 CLI 的 stderr 原因；缺少 Saker 环境、超时或取消也返回明确错误文本。不要把失败当成空结果。仅 Saker 会话可用。",
+      "pagination": {
+        "server_paged": true,
+        "limit_arg": true,
+        "cursor_arg": true
+      },
+      "required": [],
+      "properties": [
+        "since",
+        "limit",
+        "cursor"
+      ],
+      "flags": [
+        "--cursor",
+        "--limit",
+        "--since"
+      ],
+      "schema": {
+        "properties": {
+          "since": {
+            "type": "integer",
+            "description": "非负整数 watermark（seq）；只看该 watermark 之后的变更，省略表示从头读取"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "每页条数（正整数）；省略或 0 用 CLI 默认页大小"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "上一页的 next_cursor，原样传回以续读下一页"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object"
+      }
+    },
+    {
+      "name": "saker_readiness",
+      "verb": "readiness",
+      "description_bytes": 847,
+      "description_sha256": "c40d5ca2ab0917b299727a8d14df3a21e9b28865b9b13e6eb0e2ca9e5530f067",
+      "description": "读取 Saker 当前意图的前提就绪情况：每个 premise 的状态、完整性、版本与原因。只读，不分页；参数 intent 可选：意图 id，省略时用当前会话意图（SAKER_SELF）。返回 Saker 只读 CLI 的格式化文本：每行一条 type=… 记录，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 表示本次输出被显示预算裁剪；本工具不分页，has_more=false、next_cursor 为空，不能续读。若 truncated=true 则本次显示被裁剪、内容不完整，不要据此断言全部前提；readiness 不支持 cursor 续读。非 0 退出返回错误文本，包含退出码与 CLI 的 stderr 原因；缺少 Saker 环境、超时或取消也返回明确错误文本。不要把失败当成空结果。仅 Saker 会话可用。",
+      "pagination": {
+        "server_paged": false,
+        "limit_arg": false,
+        "cursor_arg": false
+      },
+      "required": [],
+      "properties": [
+        "intent"
+      ],
+      "flags": [
+        "--intent"
+      ],
+      "schema": {
+        "properties": {
+          "intent": {
+            "type": "string",
+            "description": "意图 id；省略时用当前会话意图（SAKER_SELF）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object"
+      }
+    }
+  ]
+}
