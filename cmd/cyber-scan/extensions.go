@@ -9,6 +9,7 @@ import (
 	opsext "github.com/c1ayooo/4zops/extension"
 	githubtool "github.com/c1ayooo/4zops/github/tool"
 	opstool "github.com/c1ayooo/4zops/ops/tool"
+	pierext "github.com/c1ayooo/4zpier/extension"
 	webshellext "github.com/c1ayooo/4zwebshell/extension"
 	"github.com/chainreactors/cyber/agent"
 	"github.com/chainreactors/cyber/agent/prompt"
@@ -105,6 +106,9 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 		webshellext.New(webshellext.Config{NodeID: cfg.DefaultNodeID}),
 		opsext.New(opsext.Config{}))
 	opsExtension := extensions[len(extensions)-1].(*opsext.Extension)
+	// Pier tools (4zpier/tools): pier_deploy puts a service on a Linux host
+	// over SSH, pier_tunnel publishes local ports through a SOCKS5 BIND relay.
+	extensions = append(extensions, pierext.New(pierext.Config{}))
 	ptyOptions := []ptyext.Option{
 		ptyext.WithOpener("ssh", opsExtension.TerminalOpener()),
 		ptyext.WithOpener("file", opsExtension.FileOpener()),

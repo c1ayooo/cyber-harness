@@ -4,7 +4,7 @@
 > harness, published at [c1ayooo/cyber-harness](https://github.com/c1ayooo/cyber-harness).
 > It is the `saker/fixes` branch of
 > [kksty/cyber-harness](https://github.com/kksty/cyber-harness) at `205939c`,
-> plus the 4zrcin additions recorded as patches 35-46 in
+> plus the 4zrcin additions recorded as patches 35-47 in
 > [Local patches](#local-patches). Everything above them is the Saker fork as
 > published: to take a newer upstream, fast-forward `205939c` to the new
 > `saker/fixes` head and re-apply the eleven patches. They were numbered 33-43
@@ -1244,6 +1244,28 @@ Numbers are stable identifiers used by commits and history; entries marked
     through the Hub and a node.
     Rollback: revert the commit. Nodes read the rule library at start only;
     no stored data or protocol change.
+
+47. **Expose pier_deploy and pier_tunnel tools in the scan node**
+    (2026-12-15, 4zrcin)
+    `cmd/cyber-scan/extensions.go`, `go.mod`, `go.sum`, `cmd/audit/go.mod`,
+    `cmd/audit/go.sum`.
+    Why: the control plane's one-click node deployment and the relay
+    publication were only reachable from the operator console; a session
+    that reaches a host itself (a pivot, a second machine) had no tool to
+    put a service there or publish a port. `github.com/c1ayooo/4zpier/tools`
+    now gives the model `pier_deploy` (deploy/status/stop/start/restart/
+    remove/logs/probe over SSH, same 4zpier deploy building block) and
+    `pier_tunnel` (publish/status/stop on a SOCKS5 BIND relay through the
+    4zrouter engine), and `4zpier/extension` installs them next to the
+    webshell and ops extensions. Both run under the existing tool approval
+    model. The module requires `4zpier` (replaced to the sibling checkout)
+    and names `4zrouter`; quic-go is pinned back to v0.57.1 because nothing
+    compiled into cyber-scan imports gost, while imroc/req v3.57 does not
+    build against quic-go v0.63.
+    Tests: `go test ./cmd/cyber-scan ./pkg/config ./tools/scan/... ./exts/scanner`
+    and `go test ./tools ./extension` in 4zpier.
+    Rollback: revert the commit; the tools leave the tool list and the
+    shared configuration is unchanged.
 
 ## Superseded patches
 
