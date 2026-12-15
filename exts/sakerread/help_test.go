@@ -249,12 +249,13 @@ func TestLayeredFactsDescriptionKeepsHonestySemantics(t *testing.T) {
 		"blocked=true", "evidence_offset=<offset+1>", "不要循环同一 offset", "该条走 HTTP/原件",
 		"整批原子", "错误文本含失败 id", "要部分结果逐个传",
 		"truncated=true 时 next_cursor 空", "has_more=true 时 next_cursor 原样给 cursor",
-		// pending evidence is a count of declared-but-unregistered evidence:
-		// evidence=0 with pending_evidence is not "no evidence", and the field
-		// name must match the CLI head/list output.
-		"pending_evidence=N", "evidence 只算已登记证据",
-		"有已声明未登记证据时另给 pending_evidence=N",
-		"evidence=0 且有 pending_evidence 不是「没有证据」",
+		// A declared path set not confirmed fully registered is not "no
+		// evidence"; its size is the declared-original count, not a pending
+		// count, and the per-path gap is not recorded. Field names match the CLI.
+		"declared_evidence", "evidence_incomplete", "evidence_note",
+		"evidence 是已登记证据数",
+		"evidence=0 且有 declared_evidence 不是「没有证据」",
+		"具体未登记项账本未记录、无法确定",
 		// record_version is the current record/row revision; claim_version stays
 		// the assertion version. Source provenance states and the undeclared
 		// claim_form are visible on the same read surface.

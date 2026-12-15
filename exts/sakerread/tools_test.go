@@ -132,7 +132,9 @@ func TestToolDescriptionsStateTheReadContractV2(t *testing.T) {
 			"列表行与详情头另给 confidence_state（not_recorded|declared|legacy_unrecorded）、proof 与 proof_state",
 			"ids 详情头在 claim_version 旁另给 record_version（当前记录/行修订版本",
 			"claim_form 空=未声明（不默认 observation）",
-			"pending_evidence=N",
+			"declared_evidence=N",
+			"evidence_incomplete=true",
+			"evidence_note",
 			"has_more=false 时忽略 next_cursor（可能仍是 watermark）",
 			"fact_meta 给完整摘要（最多 400 字符，裁剪时 summary_truncated=true）、claim_form 空=未声明（不默认 observation）、applies_to（kind:value 或空）、entity_ref、observed_at/effective_at（空=未提供）、source_ref、severity、tags",
 			"时间为空不是 0 或当前时间",
@@ -171,7 +173,10 @@ func TestToolDescriptionsStateTheReadContractV2(t *testing.T) {
 			"HTTP ?verify_bytes=1",
 			"claim_version 为 0 或未知省略",
 			"premise_out_of_scope=true 仅跨目标前提",
-			"pending_evidence=N",
+			"evidence（已登记证据数）",
+			"declared_evidence=N",
+			"evidence_incomplete=true",
+			"evidence_note",
 			"review_id/verifier_run 仅在当前断言存在有效通过核验时出现",
 		},
 	}
@@ -196,8 +201,9 @@ func TestToolDescriptionsStateTheReadContractV2(t *testing.T) {
 // rather than full fact text; temperature is a per-task reference reason (not
 // truth or evidence), missing is an absent snapshot row (not an unloaded page)
 // and an absent applies_to is unrecorded scope (not a tested whole host);
-// pending_evidence is a count of declared-but-unregistered evidence and
-// evidence=0 with a pending count is not "no evidence"; readiness review
+// declared_evidence is the whole declared-original count (not a pending count)
+// and evidence=0 with declared_evidence is not "no evidence"; the note says the
+// per-path gap is not recorded; readiness review
 // references exist only for a valid passing proof of the current assertion and
 // their absence is not a verdict; and a change row's version is the ledger
 // record version, not the assertion's claim_version. Each clause is the only
@@ -216,9 +222,10 @@ func TestToolDescriptionsPinTheReadContractClarifications(t *testing.T) {
 			"没有 applies_to 是作用域未记录，不是整主机已测",
 		},
 		factsToolName: {
-			"可见的列表行与详情 head（含多 id 预览）的 evidence 只算已登记证据",
-			"存在已声明但未登记的证据时另给 pending_evidence=N（只计数，不返回已声明证据的路径或正文；未登记证据不进入证据窗口）",
-			"evidence=0 且 pending_evidence>0 不是「没有证据」",
+			"可见的列表行与详情 head（含多 id 预览）的 evidence 是已登记证据数",
+			"另给 declared_evidence=N（整份声明原件数，不是未登记数；其中可能已有登记项）、evidence_incomplete=true 与 evidence_note（具体未登记项账本未记录，无法确定）",
+			"evidence=0 且有 declared_evidence 不是「没有证据」",
+			"不要用 evidence 与 declared_evidence 相减推断未登记数量",
 		},
 		changesToolName: {
 			"行里的 version 是该事件写行后的记录版本（事件版本），不是当前记录的 record_version，也不是断言的 claim_version",
@@ -226,7 +233,8 @@ func TestToolDescriptionsPinTheReadContractClarifications(t *testing.T) {
 			"断言版本用 saker_facts/saker_focus 的 claim_version",
 		},
 		readinessToolName: {
-			"有已声明未登记证据时另给 pending_evidence=N（只计数；未登记证据不参与 integrity，不会被当成已通过）",
+			"另给 declared_evidence=N（整份声明原件数，不是未登记数；其中可能已有登记项）、evidence_incomplete=true、evidence_note（具体未登记项账本未记录，无法确定；可能尚未收口或保全失败）",
+			"未确认保全的声明不计入 integrity 通过",
 			"review_id/verifier_run 仅在当前断言存在有效通过核验时出现，缺失不等于未核验或未通过，这里只给核验引用，不提供核验正文",
 		},
 	}
@@ -245,7 +253,7 @@ func TestToolDescriptionsPinTheReadContractClarifications(t *testing.T) {
 }
 
 // fullDescriptionBaseline pins the six full-mode descriptions to the exact
-// bytes the model sees (read-contract-v2 plus the goal/pending-evidence/focus/
+// bytes the model sees (read-contract-v2 plus the goal/declared-evidence/focus/
 // review/version clarifications; previously harness 3c6b2060). The default arm
 // of the A/B must not move: SAKER_READ_HELP unset or any value other than
 // "layered" keeps these strings, and saker_help returns them verbatim. Update
@@ -259,9 +267,9 @@ var fullDescriptionBaseline = []struct {
 	{boardToolName, 1708, "aa6874187d9cf6b4447ee1a7acfe71792f6b677c89de05107125a0bb6a22416c"},
 	{wakeToolName, 1240, "155cacaa264c8f552d66acb0cba786c5c95b070e1d5a85f4a24b88f10e89685c"},
 	{focusToolName, 2156, "376261fb36bd0d90ad9c897ec28bf3ab73e239a0ba0f40e0f4aeff4aa246e49d"},
-	{factsToolName, 5252, "e45d8c5c57690152d9f94ebb6d0a203753d19b1fe656199179d4ce8155d332ed"},
+	{factsToolName, 5579, "2d4000f848caf476df84356c9724db1dec1dc92b81e9a879ea46643b234a4a12"},
 	{changesToolName, 1431, "664d71033697097253b1191b8218b41d87df6978d7ebf9d2bfbd5d9f6af7ce21"},
-	{readinessToolName, 1529, "1cbfa375e713e01b1e3f6116fdb43183c386040ff7afa17cf73d613998bf8aea"},
+	{readinessToolName, 1780, "dc39c37acd66733ffc1c1176b6d52bfd12f4e805ff708a82a9c68d415435adab"},
 }
 
 // The default surface is the A arm of the A/B: six read tools, no saker_help,
