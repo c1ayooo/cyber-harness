@@ -223,7 +223,7 @@ func TestLayeredFactsDescriptionKeepsHonestySemantics(t *testing.T) {
 	if len(short) >= len(long) {
 		t.Fatalf("layered facts description = %d bytes, full = %d bytes; layered must be shorter", len(short), len(long))
 	}
-	// Measured 1754 vs 3523 bytes: under half the long contract. Keep it at or
+	// Measured 1979 vs 4000 bytes: under half the long contract. Keep it at or
 	// under half so the A/B actually moves resident context rather than a few
 	// bytes. The short text still has to carry the v2 trailer, blocked,
 	// multi-id atomic, page/summary/evidence and pending-evidence clauses below.
@@ -255,6 +255,10 @@ func TestLayeredFactsDescriptionKeepsHonestySemantics(t *testing.T) {
 		"pending_evidence=N", "evidence 只算已登记证据",
 		"有已声明未登记证据时另给 pending_evidence=N",
 		"evidence=0 且有 pending_evidence 不是「没有证据」",
+		// record_version is the current record/row revision; claim_version stays
+		// the assertion version. Source provenance states and the undeclared
+		// claim_form are visible on the same read surface.
+		"record_version", "confidence_state", "proof_state", "claim_form 空=未声明",
 	}
 	for _, want := range required {
 		if !strings.Contains(short, want) {

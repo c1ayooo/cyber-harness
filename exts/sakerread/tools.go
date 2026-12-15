@@ -83,22 +83,22 @@ const (
 
 	focusToolDescription = "读取 Saker 当前意图焦点页：事实按 hot/warm/cold 分层，给计数与游标。只读，分页。参数可选：intent（省略用 SAKER_SELF）；layer（hot/warm/cold/focus；省略或 focus=hot+warm 焦点索引、不含 cold，cold 用 layer=cold；输出 layer=focus 可照抄回传）；limit；cursor（上一页 next_cursor 原样传回）。" +
 		paginatedOutputGuide +
-		"首行 counts 给各层计数、total 与快照 epoch、seq（0 表示该层无行，不是数据缺失）；total 为当前 layer 行数（focus=hot+warm，cold=cold），非三层之和。行给身份、withdrawn、missing、temperature、reasons；可见行再给 claim_version（为 0 或未知时省略，省略不是 0 版本）、title、summary（最多 400 字符，裁剪时 summary_truncated=true）、applies_to、observed_at、effective_at。temperature（hot/warm/cold）来自 reasons，说明本任务为何引用该行（required/pinned/reference 为 hot，provenance/same_recorded_entity/same_recorded_scope 为 warm，其余为 cold），不代表该事实为真或已有证据；missing 表示本任务引用但当前快照缺该行，不是「未加载」；没有 applies_to 是作用域未记录，不是整主机已测。withheld=true 的行只给身份、状态、temperature、reasons、withheld_reason、withheld_note，不给 title/summary/claim_version/applies_to/时间，不是空事实或不存在。" +
+		"首行 counts 给各层计数、total 与快照 epoch、seq（0 表示该层无行，不是数据缺失）；total 为当前 layer 行数（focus=hot+warm，cold=cold），非三层之和。行给身份、withdrawn、missing、temperature、reasons；可见行再给 claim_version（断言版本；为 0 或未知时省略，省略不是 0 版本）、record_version（该行在快照里的记录/行修订版本；缺失时省略）、title、summary（最多 240 字符，裁剪时末尾追加省略号并标 summary_truncated=true）、applies_to、observed_at、effective_at。temperature（hot/warm/cold）来自 reasons，说明本任务为何引用该行（required/pinned/reference 为 hot，provenance/same_recorded_entity/same_recorded_scope 为 warm，其余为 cold），不代表该事实为真或已有证据；missing 表示本任务引用但当前快照缺该行，不是「未加载」；没有 applies_to 是作用域未记录，不是整主机已测。withheld=true 的行只给身份、状态、temperature、reasons、withheld_reason、withheld_note，不给 title/summary/claim_version/record_version/applies_to/时间，不是空事实或不存在。" +
 		errorGuide
 
 	factsToolDescription = "读取 Saker 事实（只读）。不带 ids 时列表（q、kind、intent 过滤，limit、cursor 分页）；带 ids 时按 id 读详情（fact_meta 元数据、fact_doc 正文、fact_evidence 证据 id）；ids 模式忽略列表参数，trailer 的 has_more=false、next_cursor 为空。单 id 详情用 doc_offset/doc_limit（正文字节窗口）、evidence_offset/evidence_limit（证据 id 窗口）。" +
-		"列表首行固定 type=page，给 scope=facts、q/kind/intent、total、epoch、seq（零结果也输出，total=0）。行带 claim_version；summary 最多 80 字符，裁剪时 summary_truncated=true。可见的列表行与详情 head（含多 id 预览）的 evidence 只算已登记证据；存在已声明但未登记的证据时另给 pending_evidence=N（只计数，不返回已声明证据的路径或正文；未登记证据不进入证据窗口），evidence=0 且 pending_evidence>0 不是「没有证据」。续读以 has_more 为准：has_more=false 时忽略 next_cursor（可能仍是 watermark），不要续读。" +
-		"单个 id 默认自动分页到预算内：按 next_offset 传 doc_offset 或 evidence_offset；只带 doc 返回正文窗口、只带 evidence 返回证据窗口，同给时都返回；元数据与 fact_meta 始终返回；offset/next_offset 分别是正文（已归一换行/制表符）字节偏移与证据 id 条数偏移，limit 是上限。fact_meta 给完整摘要（最多 400 字符，裁剪时 summary_truncated=true）、claim_form、applies_to（kind:value 或空）、entity_ref、observed_at/effective_at（空=未提供）、source_ref、severity、tags；时间为空不是 0 或当前时间。" +
+		"列表首行固定 type=page，给 scope=facts、q/kind/intent、total、epoch、seq（零结果也输出，total=0）。列表行带 claim_version（断言版本）；summary 最多 80 字符，裁剪时 summary_truncated=true；列表行与详情头另给 confidence_state（not_recorded|declared|legacy_unrecorded）、proof 与 proof_state。ids 详情头在 claim_version 旁另给 record_version（当前记录/行修订版本；取 /api/facts/{id} 顶层 version，不是快照 epoch/seq，也不是 claim_version）。可见的列表行与详情 head（含多 id 预览）的 evidence 只算已登记证据；存在已声明但未登记的证据时另给 pending_evidence=N（只计数，不返回已声明证据的路径或正文；未登记证据不进入证据窗口），evidence=0 且 pending_evidence>0 不是「没有证据」。续读以 has_more 为准：has_more=false 时忽略 next_cursor（可能仍是 watermark），不要续读。" +
+		"单个 id 默认自动分页到预算内：按 next_offset 传 doc_offset 或 evidence_offset；只带 doc 返回正文窗口、只带 evidence 返回证据窗口，同给时都返回；元数据与 fact_meta 始终返回；offset/next_offset 分别是正文（已归一换行/制表符）字节偏移与证据 id 条数偏移，limit 是上限。fact_meta 给完整摘要（最多 400 字符，裁剪时 summary_truncated=true）、claim_form 空=未声明（不默认 observation）、applies_to（kind:value 或空）、entity_ref、observed_at/effective_at（空=未提供）、source_ref、severity、tags；时间为空不是 0 或当前时间。" +
 		"显式传任一 evidence 参数时，fact_evidence 后给 type=evidence 行（证据元数据；当前会话不可见时 unavailable=true，不暴露隐藏原件）；放不下时 type=notice 说明只给部分证据，改用更小 evidence 窗口或 HTTP；默认自动页只给证据 id。" +
 		"单条证据超预算时 fact_evidence 带 blocked=true、has_more=true、next_offset 为空：该阻塞证据未展示，需 HTTP 或读原件；若 offset+1 后还有证据，用 evidence_offset=<offset+1> 续读，不要循环同一 offset；没有后续则不再续读。" +
-		"每次读取取当前版本，续读核对 fact 行的 claim_version，变化时从 offset=0 重读。withheld=true 的 fact 行只给身份、撤回状态与原因，不是空事实或不存在，也没有字段窗口。" +
+		"每次读取取当前版本，续读核对 fact 行的 claim_version（断言版本），变化时从 offset=0 重读；record_version 是当前记录版本，claim_version 是断言版本，两者不是同一计数。withheld=true 的 fact 行只给身份、撤回状态与原因，不是空事实或不存在，也没有字段窗口。" +
 		"多个 id 整批原子：任一 id 失败即整批失败、不返回部分结果，错误文本含失败 id；要部分结果逐个传 id。多个 id 只给有界预览，读完须单独传该 id；多 id 预览整页 truncated=true 时拆批/逐个传 id（ids 忽略 limit，不是服务端分页）；单 id 记录本身超预算时不建议拆 ids，用字段窗口续读或 HTTP/原件。" +
 		factsOutputGuide +
 		errorGuide
 
 	changesToolDescription = "读取 Saker 变更页：先给当前窗口（epoch、seq、pending），再给 watermark 之后的变更。只读，分页。参数可选：since（非负 watermark，省略从头）、limit、cursor（原样传回 next_cursor）。" +
 		paginatedOutputGuide +
-		"每行 change 另含（有值才出现）fields（逗号分隔的改动字段名）、tx（事务）、reason（原因）；fields 裁到 80 字符时带 fields_truncated=true。行里的 version 是账本记录版本，不是断言的 claim_version；断言版本用 saker_facts/saker_focus 的 claim_version。变更行不打印字段值或 title：要看值或标题，用 saker_facts 按 id 读对应事实（或 HTTP）。" +
+		"每行 change 另含（有值才出现）fields（逗号分隔的改动字段名）、tx（事务）、reason（原因）；fields 裁到 80 字符时带 fields_truncated=true。行里的 version 是该事件写行后的记录版本（事件版本），不是当前记录的 record_version，也不是断言的 claim_version；当前记录版本用 saker_facts ids 或 saker_focus 的 record_version，断言版本用 saker_facts/saker_focus 的 claim_version。变更行不打印字段值或 title：要看值或标题，用 saker_facts 按 id 读对应事实（或 HTTP）。" +
 		errorGuide
 
 	readinessToolDescription = "读取 Saker 当前意图的前提就绪情况：每个 premise 的状态、完整性与原因。只读，不分页；intent 可选，省略用 SAKER_SELF。" +
@@ -118,7 +118,7 @@ const (
 // auto-paged to the page budget, so the model does not have to guess a small
 // window, and puts the saker_help pointer (with the edge cases that call for
 // it) before the details. Do not cut these safety clauses to shorten it.
-const factsLayeredDescription = "读取 Saker 事实（只读）。遇 blocked 等边界查 saker_help({topic:\"facts\"})。不带 ids 列表（q/kind/intent，limit/cursor 分页）：首行 type=page 含 total/epoch/seq，零结果也有；行带 claim_version，summary 80 字符、裁剪时 summary_truncated=true；evidence 只算已登记证据，有已声明未登记证据时另给 pending_evidence=N，evidence=0 且有 pending_evidence 不是「没有证据」。带 ids 详情（fact_meta、fact_doc、fact_evidence），无服务端分页。" +
+const factsLayeredDescription = "读取 Saker 事实（只读）。遇 blocked 等边界查 saker_help({topic:\"facts\"})。不带 ids 列表（q/kind/intent，limit/cursor 分页）：首行 type=page 含 total/epoch/seq，零结果也有；行带 claim_version（断言版本），ids 头另给 record_version（当前记录版本）；summary 80 字符、裁剪时 summary_truncated=true；列表行与详情头给 confidence_state（not_recorded|declared|legacy_unrecorded）、proof、proof_state；fact_meta 的 claim_form 空=未声明；evidence 只算已登记证据，有已声明未登记证据时另给 pending_evidence=N，evidence=0 且有 pending_evidence 不是「没有证据」。带 ids 详情（fact_meta、fact_doc、fact_evidence），无服务端分页。" +
 	"单 id 默认自动装页到预算内，无需猜小窗口；doc_offset/doc_limit 读正文窗口，evidence_offset/evidence_limit 读证据窗口；只给 doc 回正文、只给 evidence 回证据；元数据始终回；按 next_offset 续读；显式证据窗口给 type=evidence 行，默认只给证据 id。" +
 	"读取当前版本，跨页核对 claim_version，变化时 offset=0 重读。" +
 	"blocked=true 证据未展示（has_more=true、next_offset 空），该条走 HTTP/原件；notice 说还有后续时用 evidence_offset=<offset+1> 续读，不要循环同一 offset。" +
