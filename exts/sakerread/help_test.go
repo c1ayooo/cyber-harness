@@ -223,10 +223,10 @@ func TestLayeredFactsDescriptionKeepsHonestySemantics(t *testing.T) {
 	if len(short) >= len(long) {
 		t.Fatalf("layered facts description = %d bytes, full = %d bytes; layered must be shorter", len(short), len(long))
 	}
-	// Measured 1505 vs 3077 bytes: under half the long contract. Keep it at or
+	// Measured 1754 vs 3523 bytes: under half the long contract. Keep it at or
 	// under half so the A/B actually moves resident context rather than a few
 	// bytes. The short text still has to carry the v2 trailer, blocked,
-	// multi-id atomic, page/summary/evidence clauses below.
+	// multi-id atomic, page/summary/evidence and pending-evidence clauses below.
 	if len(short) > len(long)/2 {
 		t.Fatalf("layered facts description = %d bytes, want at most half of the full %d bytes", len(short), len(long))
 	}
@@ -249,6 +249,12 @@ func TestLayeredFactsDescriptionKeepsHonestySemantics(t *testing.T) {
 		"blocked=true", "evidence_offset=<offset+1>", "不要循环同一 offset", "该条走 HTTP/原件",
 		"整批原子", "错误文本含失败 id", "要部分结果逐个传",
 		"truncated=true 时 next_cursor 空", "has_more=true 时 next_cursor 原样给 cursor",
+		// pending evidence is a count of declared-but-unregistered evidence:
+		// evidence=0 with pending_evidence is not "no evidence", and the field
+		// name must match the CLI head/list output.
+		"pending_evidence=N", "evidence 只算已登记证据",
+		"有已声明未登记证据时另给 pending_evidence=N",
+		"evidence=0 且有 pending_evidence 不是「没有证据」",
 	}
 	for _, want := range required {
 		if !strings.Contains(short, want) {

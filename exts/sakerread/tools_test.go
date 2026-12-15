@@ -79,7 +79,8 @@ func TestToolsExposeTheReadOnlyContract(t *testing.T) {
 // description is the only place the model learns these rules before it calls
 // the CLI; a missing clause is how a cut page reads as the whole ledger, a
 // blocked evidence id reads as retryable at the same offset, or a multi-id
-// failure reads as a partial result.
+// failure reads as a partial result. The later goal/pending-evidence/focus/
+// review/version clarifications are pinned by the test below.
 func TestToolDescriptionsStateTheReadContractV2(t *testing.T) {
 	want := map[string][]string{
 		boardToolName: {
@@ -90,11 +91,13 @@ func TestToolDescriptionsStateTheReadContractV2(t *testing.T) {
 			"done 最多 10 行、其余每类最多 20 行",
 			"type=limits list=<list> shown=<n> total=<m> cut=true",
 			"open/stopped/waiting/running/done/frontier/findings/notes",
+			"goals.open/goals.needs_review",
 			"未裁剪不输出",
 			"limits 是服务端 top-N、不是显示裁剪",
 			"truncated=true 才是显示裁剪",
 			"完整枚举用 HTTP API /api/intents、/api/facts、/api/changes、/api/graph",
 			"/api/focus",
+			"/api/goals",
 			"saker_facts/saker_changes/saker_focus",
 		},
 		wakeToolName: {
@@ -125,6 +128,7 @@ func TestToolDescriptionsStateTheReadContractV2(t *testing.T) {
 			"零结果也输出，total=0",
 			"行带 claim_version",
 			"summary 最多 80 字符，裁剪时 summary_truncated=true",
+			"pending_evidence=N",
 			"has_more=false 时忽略 next_cursor（可能仍是 watermark）",
 			"fact_meta 给完整摘要（最多 400 字符，裁剪时 summary_truncated=true）、claim_form、applies_to（kind:value 或空）、entity_ref、observed_at/effective_at（空=未提供）、source_ref、severity、tags",
 			"时间为空不是 0 或当前时间",
@@ -143,6 +147,7 @@ func TestToolDescriptionsStateTheReadContractV2(t *testing.T) {
 			"当前窗口（epoch、seq、pending）",
 			"fields（逗号分隔的改动字段名）、tx（事务）、reason（原因）",
 			"fields 裁到 80 字符时带 fields_truncated=true",
+			"version 是账本记录版本",
 			"变更行不打印字段值或 title",
 			"用 saker_facts 按 id 读对应事实",
 		},
@@ -155,7 +160,8 @@ func TestToolDescriptionsStateTheReadContractV2(t *testing.T) {
 			"HTTP ?verify_bytes=1",
 			"claim_version 为 0 或未知省略",
 			"premise_out_of_scope=true 仅跨目标前提",
-			"review_id/verifier_run 非空才出现",
+			"pending_evidence=N",
+			"review_id/verifier_run 仅在当前断言存在有效通过核验时出现",
 		},
 	}
 	byName := toolsByName(t, newTools(nil, time.Second))
@@ -172,23 +178,78 @@ func TestToolDescriptionsStateTheReadContractV2(t *testing.T) {
 	}
 }
 
+// TestToolDescriptionsPinTheReadContractClarifications pins the model-visible
+// sentences added after the read-contract-v2 round while field names stay the
+// same: goal counts come from the ledger while the goal lists are cut and
+// type=limits names goals.open/goals.needs_review; board rows are an index
+// rather than full fact text; temperature is a per-task reference reason (not
+// truth or evidence), missing is an absent snapshot row (not an unloaded page)
+// and an absent applies_to is unrecorded scope (not a tested whole host);
+// pending_evidence is a count of declared-but-unregistered evidence and
+// evidence=0 with a pending count is not "no evidence"; readiness review
+// references exist only for a valid passing proof of the current assertion and
+// their absence is not a verdict; and a change row's version is the ledger
+// record version, not the assertion's claim_version. Each clause is the only
+// place the model hears it before reading the CLI output.
+func TestToolDescriptionsPinTheReadContractClarifications(t *testing.T) {
+	want := map[string][]string{
+		boardToolName: {
+			"counts 的 goals 行给 total/met/closed/open/needs_review（open=total-met-closed，needs_review 为账本真实总数，不是截断列表长度）",
+			"list 取 open/stopped/waiting/running/done/frontier/findings/notes/goals.open/goals.needs_review",
+			"/api/focus 与 /api/goals",
+			"board 的 fact/intent 行只是索引，不含正文；摘要、claim_form、applies_to、source_ref 等用 saker_facts 或相应 API 读",
+		},
+		focusToolName: {
+			"temperature（hot/warm/cold）来自 reasons，说明本任务为何引用该行（required/pinned/reference 为 hot，provenance/same_recorded_entity/same_recorded_scope 为 warm，其余为 cold），不代表该事实为真或已有证据",
+			"missing 表示本任务引用但当前快照缺该行，不是「未加载」",
+			"没有 applies_to 是作用域未记录，不是整主机已测",
+		},
+		factsToolName: {
+			"可见的列表行与详情 head（含多 id 预览）的 evidence 只算已登记证据",
+			"存在已声明但未登记的证据时另给 pending_evidence=N（只计数，不返回已声明证据的路径或正文；未登记证据不进入证据窗口）",
+			"evidence=0 且 pending_evidence>0 不是「没有证据」",
+		},
+		changesToolName: {
+			"行里的 version 是账本记录版本，不是断言的 claim_version",
+			"断言版本用 saker_facts/saker_focus 的 claim_version",
+		},
+		readinessToolName: {
+			"有已声明未登记证据时另给 pending_evidence=N（只计数；未登记证据不参与 integrity，不会被当成已通过）",
+			"review_id/verifier_run 仅在当前断言存在有效通过核验时出现，缺失不等于未核验或未通过，这里只给核验引用，不提供核验正文",
+		},
+	}
+	byName := toolsByName(t, newTools(nil, time.Second))
+	for _, name := range readToolNames {
+		tool, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing tool %q", name)
+		}
+		for _, clause := range want[name] {
+			if !strings.Contains(tool.Description(), clause) {
+				t.Errorf("%s description is missing clarification %q", name, clause)
+			}
+		}
+	}
+}
+
 // fullDescriptionBaseline pins the six full-mode descriptions to the exact
-// bytes the model sees (read-contract-v2; previously harness 3c6b2060). The
-// default arm of the A/B must not move: SAKER_READ_HELP unset or any value
-// other than "layered" keeps these strings, and saker_help returns them
-// verbatim. Update this table only for an intentional contract change, and
-// together with the parity fixture that records the same contract.
+// bytes the model sees (read-contract-v2 plus the goal/pending-evidence/focus/
+// review/version clarifications; previously harness 3c6b2060). The default arm
+// of the A/B must not move: SAKER_READ_HELP unset or any value other than
+// "layered" keeps these strings, and saker_help returns them verbatim. Update
+// this table only for an intentional contract change, and together with the
+// parity fixture that records the same contract.
 var fullDescriptionBaseline = []struct {
 	name   string
 	bytes  int
 	sha256 string
 }{
-	{boardToolName, 1372, "785a8c417a08a8f0a4aab23102401d6451b8e9e58b9fff61ad88e3f23c1d53ff"},
+	{boardToolName, 1708, "aa6874187d9cf6b4447ee1a7acfe71792f6b677c89de05107125a0bb6a22416c"},
 	{wakeToolName, 1240, "155cacaa264c8f552d66acb0cba786c5c95b070e1d5a85f4a24b88f10e89685c"},
-	{focusToolName, 1625, "310b953b5320c4162c16de8db13b844382dc0c56cbba5181809714d4aa0be966"},
-	{factsToolName, 3205, "e8ddb7c92de6a9f4760fd56c0236cde57d5d8d037adae428e53cc1874c55983f"},
-	{changesToolName, 1147, "e9ce64137b12c2683d9a563dbd9decde0b4cf59bbf49c4fa536641d90f56c523"},
-	{readinessToolName, 1257, "09a5b63688c206526631ac9d95e50fadce5209a490ca8e82f1640d64a298aaaa"},
+	{focusToolName, 2015, "dd1b592dc8b836c57501087204844bac4e4b4a7bdc8e4e217cba9730d0439396"},
+	{factsToolName, 3523, "b9eeba7c2e7b1111a84b9777101505daf71849e1741abdf690ee9c0b2af65d8f"},
+	{changesToolName, 1281, "42cc879664108f44eb4be58df378fae98083bbcfb7eab431a7299ccd3fb1c369"},
+	{readinessToolName, 1529, "1cbfa375e713e01b1e3f6116fdb43183c386040ff7afa17cf73d613998bf8aea"},
 }
 
 // The default surface is the A arm of the A/B: six read tools, no saker_help,
