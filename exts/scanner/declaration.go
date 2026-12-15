@@ -16,7 +16,7 @@ import (
 const connectionTimeout = 20 * time.Second
 
 func Declare(resources *resource.Registry) error {
-	if _, err := resource.Add[cfg.Section](resources, CyberhubSection(), ScanSection()); err != nil {
+	if _, err := resource.Add[cfg.Section](resources, CyberhubSection(), ScanSection(), cfg.RulesSection()); err != nil { // 4z: rules_revision rides the distributed configuration
 		return err
 	}
 	if _, err := resource.Add[hostcli.Contribution](resources, contributeFlags); err != nil {

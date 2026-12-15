@@ -7,13 +7,22 @@ import (
 	"github.com/chainreactors/cyber/core/telemetry"
 	coretool "github.com/chainreactors/cyber/core/tool"
 	"github.com/chainreactors/cyber/tools/scan/engine"
+	"github.com/chainreactors/sdk/gogo"
 )
 
 func NewCommand(engines *engine.Set, logger telemetry.Logger, proxy string, events aop.EventPublisher) (coretool.Command, error) {
-	if engines == nil || engines.Gogo == nil {
+	if engines == nil || engines.Current() == nil || engines.Current().Gogo == nil {
 		return coretool.Command{}, fmt.Errorf("gogo engine is unavailable")
 	}
-	impl := New(engines.Gogo).WithLogger(logger).WithProxy(proxy).WithEvents(events)
+	// The engine is taken from the set per run, so a reloaded generation is
+	// used from its next run on. 4z
+	impl := NewFrom(func() (*gogo.Engine, func()) {
+		e := engines.Acquire()
+		if e == nil {
+			return nil, func() {}
+		}
+		return e.Gogo, func() { engines.Release(e) }
+	}).WithLogger(logger).WithProxy(proxy).WithEvents(events)
 	return coretool.Command{
 		Name: impl.Name(), Usage: impl.Usage(), QuickReference: impl.QuickReference(),
 		DescriptionPath: "cyber://skills/cyber/okf/easm/gogo.md",

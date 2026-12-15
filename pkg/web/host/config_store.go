@@ -38,6 +38,11 @@ func SharedConfigCodec() ConfigCodec {
 	if _, err := sections.Add(services); err != nil {
 		panic(err)
 	}
+	// 4z: the rule revision the control plane sends to scan nodes passes
+	// through this Hub; the section is declared so the document validates.
+	if _, err := sections.Add(cfg.RulesSection()); err != nil {
+		panic(err)
+	}
 	sections.Seal()
 	return ConfigCodec{
 		Sections: sections,

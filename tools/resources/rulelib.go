@@ -7,7 +7,9 @@ package resources
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -115,6 +117,31 @@ func ruleFingerItems(files []string, report *RuleDirReport) []map[string]interfa
 	}
 	return items
 }
+
+// revisionFile is the control plane's mark inside a rule library: the
+// revision its content is at, written last, after the rules themselves.
+const revisionFile = ".revision"
+
+// RuleRevision reads the revision a rule library says it is at. A library
+// without the mark answers ErrNoRevision: it was not filled by a control
+// plane, so no revision can be asked of it. 4z
+func RuleRevision(dir string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, revisionFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("%w: %s", ErrNoRevision, dir)
+	}
+	if err != nil {
+		return "", err
+	}
+	rev := strings.TrimSpace(string(data))
+	if rev == "" {
+		return "", fmt.Errorf("%w: %s", ErrNoRevision, dir)
+	}
+	return rev, nil
+}
+
+// ErrNoRevision is a rule library without a revision mark.
+var ErrNoRevision = errors.New("rule library carries no revision")
 
 // ruleFiles lists the YAML files under dir, in a stable order; a missing dir is
 // an empty list.

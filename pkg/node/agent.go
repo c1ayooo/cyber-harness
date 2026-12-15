@@ -157,6 +157,21 @@ func RunWebSocketWithCapabilities(ctx context.Context, newProfile func(profile.R
 						return reloadStatus(current)
 					}
 				}
+				// A new rule library revision is applied in place by the owner of
+				// the rule engines: running scans finish on the rules they
+				// started with, and no session is rebuilt. 4z
+				if revision, only := cfg.RulesRevisionChange(currentConfig, nextConfig); configured && only {
+					if reloader, ok := current.(interface {
+						ReloadRules(context.Context, string) error
+					}); ok {
+						if reloadErr := reloader.ReloadRules(connectionCtx, revision); reloadErr != nil {
+							return &types.ReloadResult{Error: reloadErr.Error()}, nil
+						}
+						currentOption, currentConfig = nextOption, nextConfig
+						return reloadStatus(current)
+					}
+					return &types.ReloadResult{Error: "scanner engines do not support live rule reload; restart the node to apply them"}, nil
+				}
 				// Rebuilding a profile for a model/API update cancels live runs and
 				// drops their in-memory transcript. Delegate to the provider owner;
 				// active turns keep their provider snapshot and later turns use the

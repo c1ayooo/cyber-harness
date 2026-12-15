@@ -20,11 +20,18 @@ import (
 
 type Command struct {
 	toolargs.Base
-	engine *spray.Engine
+	// engine yields the scanner engine to run with and how long to keep it.
+	// 4z: engines come in generations; one is held only while this runs.
+	engine func() (*spray.Engine, func())
 }
 
 func New(engine *spray.Engine) *Command {
-	c := &Command{engine: engine}
+	return NewFrom(func() (*spray.Engine, func()) { return engine, func() {} })
+}
+
+// NewFrom builds the command on a source of engines, such as a swappable set.
+func NewFrom(source func() (*spray.Engine, func())) *Command {
+	c := &Command{engine: source}
 	c.InitLogger(nil)
 	return c
 }
@@ -84,12 +91,14 @@ func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any
 	if err != nil {
 		return nil, err
 	}
+	eng, done := c.engine()
+	defer done()
 	defer release()
 	args = toolargs.ResolveRelativePaths(args, sprayFileFlags, c.ExecutionDir(execution.Dir))
 	var buf bytes.Buffer
 	jsonOut := toolargs.BoolFlagEnabled(args, "-j") || toolargs.BoolFlagEnabled(args, "--json")
-	if c.engine != nil {
-		c.engine.InstallResourceProvider()
+	if eng != nil {
+		eng.InstallResourceProvider()
 	}
 	egress := coretool.ResolveExecutionEgress(execution, c.Proxy)
 	args = c.injectProxyURL(args, egress.ProxyURL)
@@ -97,8 +106,8 @@ func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any
 		Output:        &buf,
 		DefaultConfig: ".spray.yaml",
 		BeforePrepare: func(option *spraycore.Option) error {
-			if c.engine != nil {
-				c.engine.InstallResourceProvider()
+			if eng != nil {
+				eng.InstallResourceProvider()
 			}
 			if option != nil {
 				option.Quiet = !debug
@@ -106,10 +115,10 @@ func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any
 			return nil
 		},
 		AfterPrepare: func(option *spraycore.Option) error {
-			if c.engine == nil {
+			if eng == nil {
 				return nil
 			}
-			if err := c.engine.Init(); err != nil {
+			if err := eng.Init(); err != nil {
 				return err
 			}
 			if debug {

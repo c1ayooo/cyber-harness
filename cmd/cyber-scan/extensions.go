@@ -5,10 +5,10 @@ import (
 	"path/filepath"
 	"slices"
 
+	wafslowdownext "github.com/c1ayooo/4zcontrol/extension/wafslowdown"
 	opsext "github.com/c1ayooo/4zops/extension"
 	githubtool "github.com/c1ayooo/4zops/github/tool"
 	opstool "github.com/c1ayooo/4zops/ops/tool"
-	wafslowdownext "github.com/c1ayooo/4zcontrol/extension/wafslowdown"
 	webshellext "github.com/c1ayooo/4zwebshell/extension"
 	"github.com/chainreactors/cyber/agent"
 	"github.com/chainreactors/cyber/agent/prompt"
@@ -36,8 +36,10 @@ import (
 // extensions returns the product's extensions in load order, followed by the
 // options the PTY bridge is built with. Gateway binds configuration to the
 // existing owners before their consumers are loaded.
-func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxyext.Extension, guardrailConfig guardrailext.Config) ([]extension.Extension, []ptyext.Option, error) {
+func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxyext.Extension, guardrailConfig guardrailext.Config) ([]extension.Extension, []ptyext.Option, *scannerext.Extension, error) {
 	config.DataDir = cfg.ResolveDataDir(config.DataDir)
+	// scannerExtension is kept for the profile: a rule reload goes through it. 4z
+	var scannerExtension *scannerext.Extension
 	config.Scanner.Resources.CacheDir = filepath.Join(config.DataDir, "cache")
 	// 4z: the control plane names its rule library through the environment; a
 	// node started without one keeps the embedded resources alone.
@@ -45,11 +47,11 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 
 	bundle, err := EmbeddedBundle()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	arsenal, err := arsenalext.New(filepath.Join(config.DataDir, "arsenal"), ToolSpec.ManagerOption(bundle))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	childEnv := map[string]string{"PATH": arsenal.BinPath() + string(os.PathListSeparator) + os.Getenv("PATH")}
 
@@ -63,7 +65,7 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 		Egress:     proxy,
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	discovery, passive := discoveryExtensions(config)
 	search := searchext.New(searchext.Options{TavilyKeys: config.TavilyKeys})
@@ -128,10 +130,11 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 		// CYBER_EXCLUDE_TOOLS=benchmark builds the scanner extension without
 		// the benchmark role contract; the tool surface is identical.
 		if toolExcluded("benchmark") {
-			extensions = append(extensions, scannerext.NewTools(config.Scanner, workDir))
+			scannerExtension = scannerext.NewTools(config.Scanner, workDir)
 		} else {
-			extensions = append(extensions, scannerext.New(config.Scanner, workDir))
+			scannerExtension = scannerext.New(config.Scanner, workDir)
 		}
+		extensions = append(extensions, scannerExtension)
 		extensions = append(extensions, protonext.New(protonext.Config{Directory: workDir}))
 
 		extensions = append(extensions, discovery...)
@@ -141,14 +144,14 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 	}
 	browser, err := browserExtension(config, workDir)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if browser != nil {
 		extensions = append(extensions, browser)
 	}
 	record, err := recordExtension(config, workDir)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if record != nil {
 		extensions = append(extensions, record)
@@ -159,7 +162,7 @@ func extensions(config appConfig, loop agent.Loop, workDir string, proxy *proxye
 	if len(config.MCP.MCPServers) > 0 {
 		extensions = append(extensions, mcpext.New(config.MCP.MCPServers))
 	}
-	return extensions, ptyOptions, nil
+	return extensions, ptyOptions, scannerExtension, nil
 }
 
 func optionalToolEnabled(selected []string, name string) bool {

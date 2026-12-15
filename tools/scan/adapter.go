@@ -27,8 +27,16 @@ func (c *Command) scanPorts(ctx context.Context, flags flags, input target, emit
 	if target.Ports != "" {
 		ports = target.Ports
 	}
+	// The generation is held for as long as the results are read, so a
+	// reload that comes meanwhile does not close it under this scan. 4z
+	eng := c.engines.Acquire()
+	defer c.engines.Release(eng)
+	if eng == nil || eng.Gogo == nil {
+		emitError(emit, capGogoPortscan, "gogo %s: scanner engines are unavailable", target.Target)
+		return
+	}
 	c.Logger.Infof("scan capability=%s target=%s ports=%s", capGogoPortscan, target.Target, ports)
-	resultCh, err := engine.GogoScanStream(ctx, c.engines.Gogo, engine.GogoOptions{
+	resultCh, err := engine.GogoScanStream(ctx, eng.Gogo, engine.GogoOptions{
 		Target:       target.Target,
 		Ports:        ports,
 		Threads:      flags.Threads,
@@ -80,7 +88,13 @@ func (c *Command) probeWeb(ctx context.Context, flags flags, input target, sourc
 		emit(statsEvent(source, stats))
 	}
 
-	resultCh, err := engine.SprayCheckStream(ctx, c.engines.Spray, opts)
+	eng := c.engines.Acquire()
+	defer c.engines.Release(eng)
+	if eng == nil || eng.Spray == nil {
+		emitError(emit, source, "spray %s: scanner engines are unavailable", target.URL)
+		return
+	}
+	resultCh, err := engine.SprayCheckStream(ctx, eng.Spray, opts)
 	if err != nil {
 		emitError(emit, source, "spray %s: %v", target.URL, err)
 		return
@@ -106,7 +120,13 @@ func (c *Command) checkCredentials(ctx context.Context, flags flags, input targe
 		return
 	}
 
-	resultCh, err := engine.ZombieWeakpassStream(ctx, c.engines.Zombie, engine.ZombieOptions{
+	eng := c.engines.Acquire()
+	defer c.engines.Release(eng)
+	if eng == nil || eng.Zombie == nil {
+		emitError(emit, capZombieWeakpass, "zombie %s: scanner engines are unavailable", target.Target.Address())
+		return
+	}
+	resultCh, err := engine.ZombieWeakpassStream(ctx, eng.Zombie, engine.ZombieOptions{
 		Targets:   []sdkzombie.Target{target.Target},
 		Threads:   flags.ZombieThreads,
 		Timeout:   flags.Timeout,
@@ -142,7 +162,13 @@ func (c *Command) checkPOCs(ctx context.Context, flags flags, input target, emit
 	if len(target.Fingers) == 0 && !flags.BroadPOC {
 		return
 	}
-	resultCh, err := engine.NeutronExecuteStream(ctx, c.engines.Neutron, c.engines.Index, engine.NeutronOptions{
+	eng := c.engines.Acquire()
+	defer c.engines.Release(eng)
+	if eng == nil || eng.Neutron == nil {
+		emitError(emit, capNeutronPOC, "neutron %s: scanner engines are unavailable", target.Target)
+		return
+	}
+	resultCh, err := engine.NeutronExecuteStream(ctx, eng.Neutron, eng.Index, engine.NeutronOptions{
 		Target:       target.Target,
 		Fingers:      target.Fingers,
 		MaxPerFinger: flags.MaxNeutronPerFP,

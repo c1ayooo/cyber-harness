@@ -132,6 +132,20 @@ func (s *Service) saveConfig(ctx context.Context, config *types.DistributeConfig
 			}
 		}
 	}
+	// A rule library revision belongs to the scan nodes: they reload their
+	// rule engines when the broadcast reaches them. Nothing changes in this
+	// Hub process, so the config is committed and published without building
+	// a candidate profile, which would cancel local sessions. 4z
+	if _, only := cfg.RulesRevisionChange(current, prepared.Config); only {
+		if err := s.configStore.CommitDistributeConfig(ctx, prepared); err != nil {
+			return nil, err
+		}
+		committed = true
+		if s.agents != nil {
+			s.agents.BroadcastConfigReload(s.configWithRuntimeLLM(prepared.Config))
+		}
+		return s.api.Config.View(ctx)
+	}
 	if mode, onlyMode := cfg.GuardrailModeChange(current, prepared.Config); onlyMode {
 		s.appMu.Lock()
 		target, supported := s.profile.(interface{ SetGuardrailMode(string) error })

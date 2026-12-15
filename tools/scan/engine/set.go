@@ -16,9 +16,13 @@ import (
 	"github.com/chainreactors/sdk/pkg/association"
 	"github.com/chainreactors/sdk/spray"
 	sdkzombie "github.com/chainreactors/sdk/zombie"
+	"sync"
 )
 
-type Set struct {
+// Engines is one generation of the scanner engines, built from one rule set.
+// A reload builds a new generation; the users of the old one keep it until
+// they are done, so a scan in flight finishes on the rules it started with.
+type Engines struct {
 	Fingers   *sdkfingers.Engine
 	Gogo      *gogo.Engine
 	Spray     *spray.Engine
@@ -28,7 +32,10 @@ type Set struct {
 	Resources *resources.Set
 }
 
-func (e *Set) Close() {
+func (e *Engines) Close() {
+	if e == nil {
+		return
+	}
 	if e.Fingers != nil {
 		e.Fingers.Close()
 	}
@@ -46,11 +53,115 @@ func (e *Set) Close() {
 	}
 }
 
-func InitWithOptions(ctx context.Context, opts resources.Options, logger telemetry.Logger) (*Set, error) {
+// Set is the scanner engines of one node: the current generation and the
+// means to hold on to it while it is replaced. A caller takes a generation
+// with Acquire and gives it back with Release; Swap installs a new one and
+// closes the old as soon as its last holder has let go. 4z
+type Set struct {
+	mu     sync.Mutex
+	cur    *Engines
+	held   map[*Engines]int
+	closed bool
+}
+
+// NewSet makes a set whose current generation is e; nil means none yet.
+func NewSet(e *Engines) *Set {
+	return &Set{cur: e, held: map[*Engines]int{}}
+}
+
+// Acquire returns the current generation for the caller to use, and holds
+// it until the matching Release. Nil when there is none or the set closed.
+func (s *Set) Acquire() *Engines {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.cur == nil {
+		return nil
+	}
+	s.held[s.cur]++
+	return s.cur
+}
+
+// Release gives back a generation taken with Acquire. A retired generation
+// is closed here, by its last holder.
+func (s *Set) Release(e *Engines) {
+	if s == nil || e == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.held[e] > 0 {
+		s.held[e]--
+	}
+	s.retireLocked(e)
+}
+
+// retireLocked closes a generation that is no longer current and that
+// nobody holds. The caller holds the lock.
+func (s *Set) retireLocked(e *Engines) {
+	if e != nil && e != s.cur && s.held[e] == 0 {
+		delete(s.held, e)
+		e.Close()
+	}
+}
+
+// Current is the current generation without holding it: for a look, not for
+// use across a reload.
+func (s *Set) Current() *Engines {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cur
+}
+
+// Swap installs next as the current generation. The previous one is closed
+// as soon as nothing holds it; a scan in flight keeps it until it finishes.
+// A nil next leaves the node without engines.
+func (s *Set) Swap(next *Engines) {
+	if s == nil {
+		next.Close()
+		return
+	}
+	s.mu.Lock()
+	prev := s.cur
+	s.cur = next
+	s.retireLocked(prev)
+	s.mu.Unlock()
+}
+
+// Close shuts the set: a generation nobody holds is closed now, one still
+// held is closed when its holder releases it.
+func (s *Set) Close() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.closed = true
+	gens := make([]*Engines, 0, len(s.held)+1)
+	if s.cur != nil {
+		gens = append(gens, s.cur)
+	}
+	for e := range s.held {
+		if e != s.cur {
+			gens = append(gens, e)
+		}
+	}
+	s.cur = nil
+	for _, e := range gens {
+		s.retireLocked(e)
+	}
+	s.mu.Unlock()
+}
+
+func InitWithOptions(ctx context.Context, opts resources.Options, logger telemetry.Logger) (*Engines, error) {
 	if logger == nil {
 		logger = telemetry.NopLogger()
 	}
-	set := &Set{}
+	set := &Engines{}
 
 	resourceSet, err := resources.Init(ctx, opts)
 	if err != nil {

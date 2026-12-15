@@ -56,7 +56,7 @@ func TestVerificationPrecedenceAndEvidenceOnFailure(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			engines := &engine.Set{Spray: sprayEngine, Neutron: newScanTestNeutronEngine(t, scanTestTemplate("local-evidence"))}
+			engines := engine.NewSet(&engine.Engines{Spray: sprayEngine, Neutron: newScanTestNeutronEngine(t, scanTestTemplate("local-evidence"))})
 			defer engines.Close()
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()

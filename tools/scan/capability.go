@@ -35,8 +35,12 @@ func routes(accept func(event) bool, sources ...string) []pipeline.Route[event] 
 
 func (c *Command) buildCapabilities(flags flags, profile profile) []pipeline.Capability[event] {
 	if c.engines == nil {
-		c.engines = &engine.Set{}
+		c.engines = engine.NewSet(nil)
 	}
+	// One look at the current generation decides what is built; each
+	// capability takes its own hold when it runs. 4z
+	eng := c.engines.Acquire()
+	defer c.engines.Release(eng)
 	total := flags.Thread
 	if total <= 0 {
 		total = 1000
@@ -61,7 +65,7 @@ func (c *Command) buildCapabilities(flags flags, profile profile) []pipeline.Cap
 	sprayBuilt := false
 	weakpassBuilt := false
 
-	if profile.Enabled(capGogoPortscan) && c.engines.Gogo != nil {
+	if profile.Enabled(capGogoPortscan) && eng != nil && eng.Gogo != nil {
 		gogoBuilt = true
 		capabilities = append(capabilities, pipeline.Capability[event]{
 			Name:   capGogoPortscan,
@@ -74,7 +78,7 @@ func (c *Command) buildCapabilities(flags flags, profile profile) []pipeline.Cap
 	}
 
 	addSpray := func(name string, sopts engine.SprayOptions, sources ...string) {
-		if !profile.Enabled(name) || c.engines.Spray == nil {
+		if !profile.Enabled(name) || eng == nil || eng.Spray == nil {
 			return
 		}
 		sprayBuilt = true
@@ -111,7 +115,7 @@ func (c *Command) buildCapabilities(flags flags, profile profile) []pipeline.Cap
 		Finger:       true,
 	}, "", capGogoPortscan)
 
-	if profile.Enabled(capSprayCrawl) && c.engines.Spray != nil {
+	if profile.Enabled(capSprayCrawl) && eng != nil && eng.Spray != nil {
 		sprayBuilt = true
 		capabilities = append(capabilities, pipeline.Capability[event]{
 			Name:   capSprayCrawl,
@@ -125,7 +129,7 @@ func (c *Command) buildCapabilities(flags flags, profile profile) []pipeline.Cap
 
 	addSpray(capSprayBrute, engine.SprayOptions{DefaultDict: true}, "", capGogoPortscan)
 
-	if profile.Enabled(capZombieWeakpass) && c.engines.Zombie != nil {
+	if profile.Enabled(capZombieWeakpass) && eng != nil && eng.Zombie != nil {
 		weakpassBuilt = true
 		capabilities = append(capabilities, pipeline.Capability[event]{
 			Name:   capHTTPBasicAuth,
@@ -145,7 +149,7 @@ func (c *Command) buildCapabilities(flags flags, profile profile) []pipeline.Cap
 		})
 	}
 
-	if profile.Enabled(capNeutronPOC) && c.engines.Neutron != nil {
+	if profile.Enabled(capNeutronPOC) && eng != nil && eng.Neutron != nil {
 		capabilities = append(capabilities, pipeline.Capability[event]{
 			Name:   capNeutronPOC,
 			Routes: routes(acceptsTarget(targetPOC), capGogoPortscan, capCoreWeb),

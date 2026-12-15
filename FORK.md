@@ -4,7 +4,7 @@
 > harness, published at [c1ayooo/cyber-harness](https://github.com/c1ayooo/cyber-harness).
 > It is the `saker/fixes` branch of
 > [kksty/cyber-harness](https://github.com/kksty/cyber-harness) at `205939c`,
-> plus the 4zrcin additions recorded as patches 35-45 in
+> plus the 4zrcin additions recorded as patches 35-46 in
 > [Local patches](#local-patches). Everything above them is the Saker fork as
 > published: to take a newer upstream, fast-forward `205939c` to the new
 > `saker/fixes` head and re-apply the eleven patches. They were numbered 33-43
@@ -34,7 +34,7 @@ Changing that configuration alone does not change the scan executable.
 
 > **4zrcin fork.** The sections above describe the Saker fork's checkout. Here
 > `origin` is `c1ayooo/cyber-harness`, and its `master` is `saker/fixes` at
-> `205939c` plus patches 35–45 (the note at the top).
+> `205939c` plus patches 35–46 (the note at the top).
 
 ## Sync upstream
 
@@ -1199,6 +1199,51 @@ Numbers are stable identifiers used by commits and history; entries marked
     command is unchanged.
     Tests: the test itself, 60 runs under `-race`; the `test` job on this commit.
     Rollback: revert the commit; the test races the load again.
+
+46. **Reload the rule engines in place for a new rule revision**
+    (2026-12-15, 4zrcin)
+    `tools/scan/engine/set.go`, `tools/scan/{command,capability,adapter}.go`,
+    `tools/{gogo,spray,zombie,neutron}/{register,*gogo,*spray,*zombie,*neutron}.go`,
+    `exts/scanner/{extension,availability}.go`, `tools/resources/rulelib.go`,
+    `pkg/config/rules.go` (new), `pkg/node/agent.go`, `pkg/web/service/config.go`,
+    `pkg/web/host/config_store.go`, `exts/scanner/declaration.go`,
+    `cmd/cyber-scan/{extensions,profile}.go`.
+    Why: a node read its rule library once, at start (patch 40), so every
+    new fingerprint and POC the control plane synced waited for a restart
+    that also ended the sessions on that node. The engines now come in
+    generations. `engine.Set` is a box around the current one; a caller
+    takes it with `Acquire` and gives it back with `Release`, and a swap
+    closes the previous generation when its last holder lets go, so a scan
+    in flight finishes on the rules it started with. The scan command and
+    the gogo, spray, zombie, neutron and rule-search tools take the engine
+    from the box per run.
+    The trigger is one distributed setting, `extensions` → `rules` →
+    `rules_revision` (and a `rules_nonce` that is new on every push: the
+    Hub does not broadcast an unchanged configuration, so a node that only
+    now received the content of a revision already in force is re-triggered
+    by the nonce). Its section is declared by `cfg.RulesSection()` on the
+    Hub and on nodes: an undeclared section is refused as an unknown field,
+    which would have kept the revision from ever reaching a node.
+    `RulesRevisionChange` recognises an edit of nothing
+    else, as `GuardrailModeChange` does for the guardrail mode; the node
+    then calls the profile's `ReloadRules`, which rebuilds the engines from
+    the library on disk and swaps them in without rebuilding the profile,
+    so running sessions keep their transcripts. The Hub commits and
+    broadcasts such a change without building a candidate profile. When a
+    revision is asked for, the library has to carry it in its `.revision`
+    file first: content is never swapped in before it has arrived, and a
+    refused or failed reload leaves the current generation untouched.
+    A node whose first engine build failed has no scanner tools, and a
+    later reload does not add them: the tool list is fixed at load.
+    Tests: `go test ./pkg/config ./tools/resources ./tools/scan/... ./exts/scanner ./tools/gogo ./tools/spray ./tools/zombie ./tools/neutron ./cmd/cyber-scan`.
+    `TestReloadRulesSwapsInTheRevisionTheLibraryIsAt` pins the reload, the
+    held generation and the refused revision; `TestSetSwapKeepsAHeldGenerationUntilReleased`
+    pins the box; `TestRulesRevisionChangeRecognizesOnlyARuleRevisionEdit`
+    pins the classification; `TestRuleRevisionPassesThroughTheHub` and
+    `TestDistributedRuleRevisionResolvesOnANode` pin the section's way
+    through the Hub and a node.
+    Rollback: revert the commit. Nodes read the rule library at start only;
+    no stored data or protocol change.
 
 ## Superseded patches
 

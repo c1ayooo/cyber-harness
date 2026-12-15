@@ -56,7 +56,7 @@ func testSeeds(events ...event) []event {
 }
 
 func TestScanRunsWithOnlySprayStage(t *testing.T) {
-	cmd := New(&engine.Set{Spray: testEngines.Spray})
+	cmd := New(engine.NewSet(&engine.Engines{Spray: testEngines.Spray}))
 	var stdout bytes.Buffer
 	_, err := cmd.Run(context.Background(), &coretool.Execution{Args: []string{"-i", "http://127.0.0.1:1", "--mode", "quick", "--timeout", "1"}, Stdout: &stdout, Stderr: &stdout})
 	if err != nil {
@@ -155,7 +155,7 @@ func TestScanUsageContainsOnlyCanonicalFlags(t *testing.T) {
 }
 
 func TestScanRejectsRemovedAIFlag(t *testing.T) {
-	cmd := New(&engine.Set{})
+	cmd := New(engine.NewSet(&engine.Engines{}))
 	var stdout bytes.Buffer
 	_, err := cmd.Run(context.Background(), &coretool.Execution{Args: []string{
 		"-i", "http://127.0.0.1",
@@ -172,7 +172,7 @@ func TestScanRejectsRemovedAIFlag(t *testing.T) {
 
 func TestScanWarnsWhenDiscoveryFlagsCannotAffectGogoCapability(t *testing.T) {
 	var logBuf bytes.Buffer
-	cmd := New(&engine.Set{}, WithLogger(telemetry.NewLogger(telemetry.LogConfig{Output: &logBuf})))
+	cmd := New(engine.NewSet(&engine.Engines{}), WithLogger(telemetry.NewLogger(telemetry.LogConfig{Output: &logBuf})))
 	profile := profile{Capabilities: capabilitySet(capGogoPortscan)}
 	caps := cmd.buildCapabilities(flags{Ports: "top100"}, profile)
 	if len(caps) != 0 {
@@ -185,7 +185,7 @@ func TestScanWarnsWhenDiscoveryFlagsCannotAffectGogoCapability(t *testing.T) {
 
 func TestScanWarnsWhenCredentialFlagsCannotAffectWeakpassCapability(t *testing.T) {
 	var logBuf bytes.Buffer
-	cmd := New(&engine.Set{}, WithLogger(telemetry.NewLogger(telemetry.LogConfig{Output: &logBuf})))
+	cmd := New(engine.NewSet(&engine.Engines{}), WithLogger(telemetry.NewLogger(telemetry.LogConfig{Output: &logBuf})))
 	profile := profile{Capabilities: capabilitySet(capZombieWeakpass)}
 	caps := cmd.buildCapabilities(flags{Users: []string{"root"}}, profile)
 	if len(caps) != 0 {
@@ -198,7 +198,7 @@ func TestScanWarnsWhenCredentialFlagsCannotAffectWeakpassCapability(t *testing.T
 
 func TestScanWarnsWhenWebFlagsCannotAffectSprayCapability(t *testing.T) {
 	var logBuf bytes.Buffer
-	cmd := New(&engine.Set{}, WithLogger(telemetry.NewLogger(telemetry.LogConfig{Output: &logBuf})))
+	cmd := New(engine.NewSet(&engine.Engines{}), WithLogger(telemetry.NewLogger(telemetry.LogConfig{Output: &logBuf})))
 	profile := profile{Capabilities: capabilitySet(capSprayPlugins)}
 	caps := cmd.buildCapabilities(flags{Dictionaries: []string{"paths.txt"}}, profile)
 	if len(caps) != 0 {
@@ -241,10 +241,10 @@ func TestSprayResultScopeRejectsExternalURLs(t *testing.T) {
 }
 
 func TestScanBuildCapabilitiesUsesCapacityDrivenWorkers(t *testing.T) {
-	cmd := New(&engine.Set{
+	cmd := New(engine.NewSet(&engine.Engines{
 		Gogo:  testEngines.Gogo,
 		Spray: testEngines.Spray,
-	})
+	}))
 	profile := profile{Capabilities: capabilitySet(
 		capGogoPortscan,
 		capSprayCheck,
@@ -278,10 +278,10 @@ func TestScanBuildCapabilitiesUsesCapacityDrivenWorkers(t *testing.T) {
 }
 
 func TestScanBuildCapabilitiesAdaptsToHighThread(t *testing.T) {
-	cmd := New(&engine.Set{
+	cmd := New(engine.NewSet(&engine.Engines{
 		Gogo:  testEngines.Gogo,
 		Spray: testEngines.Spray,
-	})
+	}))
 	profile := profile{Capabilities: capabilitySet(capGogoPortscan, capSprayCheck)}
 
 	// --thread 2000 distributes: gogo=1600, spray=200
@@ -303,10 +303,10 @@ func TestScanBuildCapabilitiesAdaptsToHighThread(t *testing.T) {
 }
 
 func TestScanBuildCapabilitiesLowThreadCapsPerInvocation(t *testing.T) {
-	cmd := New(&engine.Set{
+	cmd := New(engine.NewSet(&engine.Engines{
 		Gogo:  testEngines.Gogo,
 		Spray: testEngines.Spray,
-	})
+	}))
 	profile := profile{Capabilities: capabilitySet(capGogoPortscan, capSprayCheck)}
 
 	// --thread 100 distributes: gogo=80, spray=10
@@ -465,7 +465,7 @@ func TestHTTPBasicAuthCapabilityEmitsWeakpassOnlyForBasicChallenge(t *testing.T)
 	}))
 	defer server.Close()
 
-	cmd := New(&engine.Set{})
+	cmd := New(engine.NewSet(&engine.Engines{}))
 	run := func(rawURL string, status int) []event {
 		var events []event
 		cmd.checkBasicAuth(context.Background(), flags{Timeout: 1}, targetEvent(capSprayCheck, newWebProbeTarget("", &parsers.SprayResult{
@@ -593,7 +593,7 @@ func TestWebProbeEventKeyIncludesSource(t *testing.T) {
 }
 
 func TestPOCCapabilitySkipsUnfingerprintedTargetsByDefault(t *testing.T) {
-	cmd := New(&engine.Set{})
+	cmd := New(engine.NewSet(&engine.Engines{}))
 	var events []event
 	cmd.checkPOCs(context.Background(), flags{}, newPOCTarget("http://127.0.0.1", nil), func(event event) {
 		events = append(events, event)
@@ -608,7 +608,7 @@ func TestPOCCapabilitySkipsFingerWithoutMappedTemplates(t *testing.T) {
 	neutronEngine := newScanTestNeutronEngine(t, scanTestTemplate("nginx-poc", "nginx"))
 	index := association.NewIndex()
 	index.Build(nil, neutronEngine.Get())
-	cmd := New(&engine.Set{Neutron: neutronEngine, Index: index})
+	cmd := New(engine.NewSet(&engine.Engines{Neutron: neutronEngine, Index: index}))
 
 	var events []event
 	cmd.checkPOCs(context.Background(), flags{}, newPOCTarget("http://127.0.0.1", []string{"unknown"}), func(event event) {
@@ -1531,7 +1531,7 @@ func TestCleanupGogoTempFilesIgnoresMissingFile(t *testing.T) {
 
 func TestAcceptedArtifactsPublishScannerFacts(t *testing.T) {
 	bus := coreevents.New()
-	cmd := New(&engine.Set{}, WithEvents(bus))
+	cmd := New(engine.NewSet(&engine.Engines{}), WithEvents(bus))
 
 	var events []*aop.Event
 	unsub := bus.Observe(func(event *aop.Event) {
@@ -1574,7 +1574,7 @@ func TestAcceptedArtifactsPublishScannerFacts(t *testing.T) {
 
 func TestAcceptedArtifactAndFinalLootShareResultIdentity(t *testing.T) {
 	bus := coreevents.New()
-	cmd := New(&engine.Set{}, WithEvents(bus))
+	cmd := New(engine.NewSet(&engine.Engines{}), WithEvents(bus))
 	var events []*aop.Event
 	unsub := bus.Observe(func(event *aop.Event) { events = append(events, event) })
 	defer unsub.Cancel()
@@ -1651,7 +1651,7 @@ func TestWebProbeUsesConfiguredDictionaryAndCrawl(t *testing.T) {
 			t.Fatalf("scan resources did not install the %q crawl extractor", name)
 		}
 	}
-	command := New(&engine.Set{Spray: testEngines.Spray})
+	command := New(engine.NewSet(&engine.Engines{Spray: testEngines.Spray}))
 	for _, test := range []struct {
 		name, path   string
 		dictionaries []string

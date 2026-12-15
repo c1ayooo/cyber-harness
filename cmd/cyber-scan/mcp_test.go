@@ -31,7 +31,7 @@ func TestExtensionsInstallMCPOnlyWhenServersAreConfigured(t *testing.T) {
 			application := minimalConfig(&agentsession.Config{}).Base
 			application.DataDir = t.TempDir()
 			application.MCP = mcpext.Config{MCPServers: test.servers}
-			values, _, err := extensions(application, agent.NoLoop(), t.TempDir(), nil, guardrailext.Config{})
+			values, _, _, err := extensions(application, agent.NoLoop(), t.TempDir(), nil, guardrailext.Config{})
 			if err != nil {
 				t.Fatal(err)
 			}

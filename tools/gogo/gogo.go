@@ -19,11 +19,18 @@ import (
 
 type Command struct {
 	toolargs.Base
-	engine *gogo.Engine
+	// engine yields the scanner engine to run with and how long to keep it.
+	// 4z: engines come in generations; one is held only while this runs.
+	engine func() (*gogo.Engine, func())
 }
 
 func New(engine *gogo.Engine) *Command {
-	c := &Command{engine: engine}
+	return NewFrom(func() (*gogo.Engine, func()) { return engine, func() {} })
+}
+
+// NewFrom builds the command on a source of engines, such as a swappable set.
+func NewFrom(source func() (*gogo.Engine, func())) *Command {
+	c := &Command{engine: source}
 	c.InitLogger(nil)
 	return c
 }
@@ -80,6 +87,8 @@ func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any
 	args := normalizeArgs(execution.Args, c.ExecutionDir(execution.Dir))
 	egress := coretool.ResolveExecutionEgress(execution, c.Proxy)
 	args = c.injectProxyURL(args, egress.ProxyURL)
+	eng, done := c.engine()
+	defer done()
 
 	if toolargs.BoolFlagEnabled(args, "--debug") {
 		restoreDebug := telemetry.ActivateDebug(c.Logger)
@@ -91,16 +100,16 @@ func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any
 	opts := gogocore.RunOptions{
 		Output: &buf,
 		BeforeInit: func() error {
-			if c.engine != nil {
-				c.engine.InstallResourceProvider()
+			if eng != nil {
+				eng.InstallResourceProvider()
 			}
 			return nil
 		},
 		AfterInit: func() error {
-			if c.engine == nil {
+			if eng == nil {
 				return nil
 			}
-			return c.engine.Init()
+			return eng.Init()
 		},
 		OnResult: func(r *parsers.GOGOResult) {
 			c.EmitArtifactCtx(ctx, "gogo", toolpb.ArtifactKindService, r.GetTarget(), r)

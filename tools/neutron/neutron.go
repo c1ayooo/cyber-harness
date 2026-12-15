@@ -28,8 +28,10 @@ import (
 
 type Command struct {
 	toolargs.Base
-	engine *sdkneutron.Engine
-	index  *association.Index
+	// engine yields the scanner engine and its index to run with, and how
+	// long to keep them. 4z: engines come in generations; one is held only
+	// while this runs.
+	engine func() (*sdkneutron.Engine, *association.Index, func())
 }
 
 type neutronFlags struct {
@@ -71,7 +73,12 @@ type neutronSummary struct {
 }
 
 func New(engine *sdkneutron.Engine, index *association.Index) *Command {
-	c := &Command{engine: engine, index: index}
+	return NewFrom(func() (*sdkneutron.Engine, *association.Index, func()) { return engine, index, func() {} })
+}
+
+// NewFrom builds the command on a source of engines, such as a swappable set.
+func NewFrom(source func() (*sdkneutron.Engine, *association.Index, func())) *Command {
+	c := &Command{engine: source}
 	c.InitLogger(nil)
 	return c
 }
@@ -148,7 +155,9 @@ func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any
 	if len(targets) == 0 && !flags.TemplateList {
 		return nil, fmt.Errorf("neutron: no input targets")
 	}
-	if c.engine == nil {
+	eng, index, done := c.engine()
+	defer done()
+	if eng == nil {
 		return nil, fmt.Errorf("neutron: engine is not available")
 	}
 	if flags.Concurrency <= 0 {
@@ -199,12 +208,12 @@ func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any
 		return nil, err
 	}
 
-	selected, filtered := selectNeutronTemplates(c.engine, c.index, opts)
+	selected, filtered := selectNeutronTemplates(eng, index, opts)
 	if filtered && len(selected) == 0 {
 		return nil, fmt.Errorf("neutron: no templates selected")
 	}
 	if len(selected) == 0 {
-		selected = nonNilSortedTemplates(c.engine.Get())
+		selected = nonNilSortedTemplates(eng.Get())
 	}
 	if len(selected) == 0 {
 		return nil, fmt.Errorf("neutron: no templates available")
@@ -231,7 +240,7 @@ func (c *Command) Run(ctx context.Context, execution *coretool.Execution) (_ any
 	for _, target := range targets {
 		targetOpts := opts
 		targetOpts.Target = target
-		resultCh, err := neutronExecuteStream(ctx, c.engine, c.index, targetOpts)
+		resultCh, err := neutronExecuteStream(ctx, eng, index, targetOpts)
 		if errors.Is(err, scanengine.ErrNoNeutronTemplates) {
 			return nil, fmt.Errorf("neutron: no templates selected")
 		}

@@ -33,6 +33,7 @@ import (
 	otelext "github.com/chainreactors/cyber/exts/otel"
 	proxyext "github.com/chainreactors/cyber/exts/proxy"
 	ptyext "github.com/chainreactors/cyber/exts/pty"
+	scannerext "github.com/chainreactors/cyber/exts/scanner" // 4z
 	sessionext "github.com/chainreactors/cyber/exts/session"
 	subagentext "github.com/chainreactors/cyber/exts/subagent"
 	tuiext "github.com/chainreactors/cyber/exts/tui"
@@ -69,6 +70,9 @@ type cyberScanProfile struct {
 	ioa                *ioatools.Service
 	bindings           *consoleapi.Registry
 	namespaces         *namespaces.Registry
+	// scanner is the extension that owns the rule engines; a rule reload
+	// goes to it. 4z
+	scanner *scannerext.Extension // 4z
 }
 
 var _ profilepkg.Profile = (*cyberScanProfile)(nil)
@@ -127,10 +131,11 @@ func buildCyberScanProfile(config config) (*cyberScanProfile, error) {
 	// Screening is selected explicitly and independently of acceleration.
 	guardrailValue := *guardrailConfig
 
-	graph, ptyOptions, err := extensions(config.Base, loop, workDir, proxyExtension, guardrailValue)
+	graph, ptyOptions, scannerExtension, err := extensions(config.Base, loop, workDir, proxyExtension, guardrailValue) // 4z: the scanner extension rides along for rule reloads
 	if err != nil {
 		return nil, fmt.Errorf("construct Cyber application: %w", err)
 	}
+	p.scanner = scannerExtension // 4z
 
 	// The graph publishes the capabilities everything else borrows, so it comes
 	// first. The observers follow it: they subscribe to hooks and to the event
@@ -494,6 +499,16 @@ func (p *cyberScanProfile) SetGuardrailMode(mode string) error {
 // the owner's already-loaded update boundary to the node transport.
 func (p *cyberScanProfile) ReloadProvider(ctx context.Context, config provider.ProviderConfig) error {
 	return p.CommitProvider(ctx, config, nil)
+}
+
+// ReloadRules rebuilds the scanner engines from the rule library on disk and
+// keeps every running session: the new generation serves the next scan, a
+// scan in flight finishes on the one it started with. 4z
+func (p *cyberScanProfile) ReloadRules(ctx context.Context, revision string) error {
+	if !p.Active() || p.scanner == nil {
+		return fmt.Errorf("scanner engines are unavailable")
+	}
+	return p.scanner.ReloadRules(ctx, revision)
 }
 
 // CommitProvider keeps validation, durable config commit and publication in

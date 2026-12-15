@@ -10,7 +10,7 @@ import (
 	"github.com/chainreactors/cyber/tools/scan/engine"
 )
 
-var testEngines *engine.Set
+var testEngines *engine.Engines
 
 func TestMain(m *testing.M) {
 	// The host installs Cyber's resources before using SDK engines. In

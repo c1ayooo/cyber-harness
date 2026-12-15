@@ -16,7 +16,7 @@ type Availability struct {
 	Commands []CommandState `json:"commands"`
 }
 
-func availability(commands []coretool.Command, engines *engine.Set) *Availability {
+func availability(commands []coretool.Command, engines *engine.Engines) *Availability {
 	registered := map[string]bool{}
 	for _, command := range commands {
 		registered[command.Name] = true

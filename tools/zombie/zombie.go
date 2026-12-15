@@ -20,11 +20,18 @@ import (
 
 type Command struct {
 	toolargs.Base
-	engine *sdkzombie.Engine
+	// engine yields the scanner engine to run with and how long to keep it.
+	// 4z: engines come in generations; one is held only while this runs.
+	engine func() (*sdkzombie.Engine, func())
 }
 
 func New(engine *sdkzombie.Engine) *Command {
-	c := &Command{engine: engine}
+	return NewFrom(func() (*sdkzombie.Engine, func()) { return engine, func() {} })
+}
+
+// NewFrom builds the command on a source of engines, such as a swappable set.
+func NewFrom(source func() (*sdkzombie.Engine, func())) *Command {
+	c := &Command{engine: source}
 	c.InitLogger(nil)
 	return c
 }
