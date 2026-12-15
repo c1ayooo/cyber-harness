@@ -20,7 +20,7 @@ runs:
         TOKEN: ${{ inputs.token }}
       run: |
         set -euo pipefail
-        for repo in 4zcontrol 4zops 4zwebshell; do
+        for repo in 4zcontrol 4zops 4zpier 4zwebshell; do
           if [[ -e "../$repo/.git" ]]; then
             echo "$repo is already checked out"
             continue
