@@ -18,6 +18,10 @@
 
 ---
 
+> **4zrcin fork。** 本仓库是 [4zrcin](https://github.com/c1ayooo/4zrcin) 的
+> harness：Saker fork（`saker/fixes`）加上 4zrcin 的产品补丁（35-47），在此发布、
+> 在产品根装配。补丁台账、上游纪律与构建说明见 [FORK.md](FORK.md)。
+
 cyber-harness 是用于 cyber 场景的通用 Agent 运行框架。它把模型循环、工具执行、知识、观测和协作按同一套 Extension 生命周期组装，由任务和已安装的扩展决定使用哪些工具与工作流；你可以使用现成发行版，也可以在 Go 应用里选择自己的能力组合。
 
 按任务选择入口：

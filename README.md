@@ -18,6 +18,11 @@
 
 ---
 
+> **4zrcin fork.** This repository is [4zrcin](https://github.com/c1ayooo/4zrcin)'s
+> harness: the Saker fork (`saker/fixes`) plus 4zrcin's product patches
+> (35-47), published here and composed at the product root. The patch ledger,
+> upstream discipline and build notes live in [FORK.md](FORK.md).
+
 cyber-harness is a general-purpose agent harness for cyber workflows. Model reasoning, tool execution, knowledge, observation, and collaboration are assembled through the same extension lifecycle. Tasks and installed extensions determine the tools and workflows to use. Use the reference distribution or compose the capabilities your own Go application needs.
 
 Choose an entry point for your task:
