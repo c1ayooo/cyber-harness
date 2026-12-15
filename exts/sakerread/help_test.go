@@ -223,9 +223,10 @@ func TestLayeredFactsDescriptionKeepsHonestySemantics(t *testing.T) {
 	if len(short) >= len(long) {
 		t.Fatalf("layered facts description = %d bytes, full = %d bytes; layered must be shorter", len(short), len(long))
 	}
-	// Measured 1272 vs 2556 bytes: just under half the long contract. Keep it
-	// at or under half so the A/B actually moves resident context rather than a
-	// few bytes.
+	// Measured 1505 vs 3077 bytes: under half the long contract. Keep it at or
+	// under half so the A/B actually moves resident context rather than a few
+	// bytes. The short text still has to carry the v2 trailer, blocked,
+	// multi-id atomic, page/summary/evidence clauses below.
 	if len(short) > len(long)/2 {
 		t.Fatalf("layered facts description = %d bytes, want at most half of the full %d bytes", len(short), len(long))
 	}
@@ -233,14 +234,21 @@ func TestLayeredFactsDescriptionKeepsHonestySemantics(t *testing.T) {
 		"只读",
 		"不带 ids", "带 ids", "fact_doc", "fact_evidence",
 		"doc_offset", "doc_limit", "evidence_offset", "evidence_limit", "next_offset",
-		"默认自动装页到预算内", "无需自行猜小窗口",
+		"默认自动装页到预算内", "无需猜小窗口",
 		"当前版本", "claim_version", "offset=0",
-		"多个 id", "有界预览", "单独传该 id",
+		"多 id", "有界预览", "单独传该 id",
 		"withheld", "撤回状态", "原因", "不是空事实", "未展示内容仍然存在",
 		"错误文本", "不是空结果", "仅 Saker 会话可用",
 		"type=…", "truncated", "dropped", "has_more", "next_cursor",
-		"blocked", "错误边界",
+		"blocked", "边界",
 		`saker_help({topic:"facts"})`,
+		// read-contract-v2: the list page line, summary flag, explicit evidence
+		// window, blocked continuation offset and atomic multi-id failure.
+		"type=page", "零结果也有", "summary_truncated=true", "fact_meta",
+		"type=evidence", "默认只给证据 id", "has_more=false 时忽略 next_cursor",
+		"blocked=true", "evidence_offset=<offset+1>", "不要循环同一 offset", "该条走 HTTP/原件",
+		"整批原子", "错误文本含失败 id", "要部分结果逐个传",
+		"truncated=true 时 next_cursor 空", "has_more=true 时 next_cursor 原样给 cursor",
 	}
 	for _, want := range required {
 		if !strings.Contains(short, want) {

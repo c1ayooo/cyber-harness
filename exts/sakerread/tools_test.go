@@ -70,8 +70,110 @@ func TestToolsExposeTheReadOnlyContract(t *testing.T) {
 	}
 }
 
+// TestToolDescriptionsStateTheReadContractV2 pins the model-visible clauses
+// read-contract-v2 adds: the focus default layer, withheld/missing rows and the
+// omitted-zero claim version, the facts page line and evidence window, blocked
+// continuation and atomic multi-id failure, changes fields/tx/reason, the
+// readiness total/notice/not_checked/verify_bytes split, board top-N vs limits
+// and API enumeration, and the wake section notices and cursor ownership. Each
+// description is the only place the model learns these rules before it calls
+// the CLI; a missing clause is how a cut page reads as the whole ledger, a
+// blocked evidence id reads as retryable at the same offset, or a multi-id
+// failure reads as a partial result.
+func TestToolDescriptionsStateTheReadContractV2(t *testing.T) {
+	want := map[string][]string{
+		boardToolName: {
+			"project 含 generated_at",
+			"capacity（free 未设上限时省略）",
+			"coordination、run_attention、progress",
+			"premise_out_of_scope、eval_pass（有判定才出现）、eval_reason、last_stop、declared",
+			"done 最多 10 行、其余每类最多 20 行",
+			"type=limits list=<list> shown=<n> total=<m> cut=true",
+			"open/stopped/waiting/running/done/frontier/findings/notes",
+			"未裁剪不输出",
+			"limits 是服务端 top-N、不是显示裁剪",
+			"truncated=true 才是显示裁剪",
+			"完整枚举用 HTTP API /api/intents、/api/facts、/api/changes、/api/graph",
+			"/api/focus",
+			"saker_facts/saker_changes/saker_focus",
+		},
+		wakeToolName: {
+			"focus 段是默认焦点层（hot+warm，不含 cold",
+			"readiness 段同 saker_readiness",
+			"?verify_bytes=1",
+			"type=notice section=<board|focus|readiness> dropped=<N>",
+			"游标属于 saker_focus，不能传回 wake",
+			"把 next_cursor 原样作为 saker_focus 的 cursor",
+		},
+		focusToolName: {
+			"layer（hot/warm/cold/focus；省略或 focus=hot+warm 焦点索引、不含 cold，cold 用 layer=cold；输出 layer=focus 可照抄回传）",
+			"首行 counts 给各层计数、total 与快照 epoch、seq",
+			"0 表示该层无行，不是数据缺失",
+			"withdrawn、missing、temperature、reasons",
+			"claim_version（为 0 或未知时省略，省略不是 0 版本）",
+			"summary（最多 400 字符，裁剪时 summary_truncated=true）",
+			"withheld=true 的行只给身份、状态、temperature、reasons、withheld_reason、withheld_note",
+			"不给 title/summary/claim_version/applies_to/时间",
+			"不是空事实或不存在",
+		},
+		factsToolName: {
+			"不带 ids 时列表",
+			"带 ids 时按 id 读详情",
+			"fact_meta 元数据、fact_doc 正文、fact_evidence 证据 id",
+			"列表首行固定 type=page",
+			"scope=facts、q/kind/intent、total、epoch、seq",
+			"零结果也输出，total=0",
+			"行带 claim_version",
+			"summary 最多 80 字符，裁剪时 summary_truncated=true",
+			"has_more=false 时忽略 next_cursor（可能仍是 watermark）",
+			"fact_meta 给完整摘要（最多 400 字符，裁剪时 summary_truncated=true）、claim_form、applies_to（kind:value 或空）、entity_ref、observed_at/effective_at（空=未提供）、source_ref、severity、tags",
+			"时间为空不是 0 或当前时间",
+			"fact_evidence 后给 type=evidence 行",
+			"unavailable=true",
+			"默认自动页只给证据 id",
+			"fact_evidence 带 blocked=true、has_more=true、next_offset 为空",
+			"evidence_offset=<offset+1>",
+			"不要循环同一 offset",
+			"多个 id 整批原子：任一 id 失败即整批失败、不返回部分结果，错误文本含失败 id",
+			"要部分结果逐个传 id",
+			"withheld=true 的 fact 行只给身份、撤回状态与原因",
+			"next_offset",
+		},
+		changesToolName: {
+			"当前窗口（epoch、seq、pending）",
+			"fields（逗号分隔的改动字段名）、tx（事务）、reason（原因）",
+			"fields 裁到 80 字符时带 fields_truncated=true",
+			"变更行不打印字段值或 title",
+			"用 saker_facts 按 id 读对应事实",
+		},
+		readinessToolName: {
+			"首行 readiness 给 intent、target_entity_refs、premises（前提总数）",
+			"顶部 notice 说明无分页/游标",
+			"truncated=true 或 dropped>0",
+			"改用 HTTP GET /api/intents/<id>/readiness 读全部前提",
+			"integrity=not_checked 表示未校验（不是通过）",
+			"HTTP ?verify_bytes=1",
+			"claim_version 为 0 或未知省略",
+			"premise_out_of_scope=true 仅跨目标前提",
+			"review_id/verifier_run 非空才出现",
+		},
+	}
+	byName := toolsByName(t, newTools(nil, time.Second))
+	for _, name := range readToolNames {
+		tool, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing tool %q", name)
+		}
+		for _, token := range want[name] {
+			if !strings.Contains(tool.Description(), token) {
+				t.Errorf("%s description is missing v2 contract clause %q", name, token)
+			}
+		}
+	}
+}
+
 // fullDescriptionBaseline pins the six full-mode descriptions to the exact
-// bytes the model saw before layered help existed (harness 3c6b2060). The
+// bytes the model sees (read-contract-v2; previously harness 3c6b2060). The
 // default arm of the A/B must not move: SAKER_READ_HELP unset or any value
 // other than "layered" keeps these strings, and saker_help returns them
 // verbatim. Update this table only for an intentional contract change, and
@@ -81,12 +183,12 @@ var fullDescriptionBaseline = []struct {
 	bytes  int
 	sha256 string
 }{
-	{boardToolName, 831, "eac922b5f1be5b24445efce55331bd08cfced3684351a89df4e45789aabb51a1"},
-	{wakeToolName, 1258, "7d30a77207b04fd322cbf734e6d94710bcf94012d9e1d6e0fc84f20f8a1d3deb"},
-	{focusToolName, 1127, "9e00c68458981b2468ed9bb067891431d1b37c6d58ea2ac6daa2cf72509a0bd5"},
-	{factsToolName, 2556, "597024f15e70cbe60ffb2ffec1ba09a00200f861c96f2038747e164e15665bb7"},
-	{changesToolName, 1080, "c00b8acec505042ff74db583a082c29d2ccafd8e202e914cd376a6e60a24bf98"},
-	{readinessToolName, 847, "c40d5ca2ab0917b299727a8d14df3a21e9b28865b9b13e6eb0e2ca9e5530f067"},
+	{boardToolName, 1372, "785a8c417a08a8f0a4aab23102401d6451b8e9e58b9fff61ad88e3f23c1d53ff"},
+	{wakeToolName, 1240, "155cacaa264c8f552d66acb0cba786c5c95b070e1d5a85f4a24b88f10e89685c"},
+	{focusToolName, 1625, "310b953b5320c4162c16de8db13b844382dc0c56cbba5181809714d4aa0be966"},
+	{factsToolName, 3205, "e8ddb7c92de6a9f4760fd56c0236cde57d5d8d037adae428e53cc1874c55983f"},
+	{changesToolName, 1147, "e9ce64137b12c2683d9a563dbd9decde0b4cf59bbf49c4fa536641d90f56c523"},
+	{readinessToolName, 1257, "09a5b63688c206526631ac9d95e50fadce5209a490ca8e82f1640d64a298aaaa"},
 }
 
 // The default surface is the A arm of the A/B: six read tools, no saker_help,
@@ -222,9 +324,20 @@ func TestFocusSchemaCarriesTheLayerEnum(t *testing.T) {
 	if !ok {
 		t.Fatalf("definition layer property = %#v", properties["layer"])
 	}
+	wantEnum := []any{"hot", "warm", "cold", "focus"}
 	got, ok := layerProperty["enum"].([]any)
-	if !ok || !slices.Equal(got, []any{"hot", "warm", "cold"}) {
-		t.Fatalf("definition layer enum = %v, want hot/warm/cold", got)
+	if !ok || !slices.Equal(got, wantEnum) {
+		t.Fatalf("definition layer enum = %v, want hot/warm/cold/focus", got)
+	}
+	// The schema must state the default, not only the enum values: a model that
+	// reads only the schema has to know omitted/focus is hot+warm and that cold
+	// is the explicit continuation. Without this, "hot, warm, cold, focus" looks
+	// like four peer layers and the focus index reads as "all layers".
+	layerDescription, _ := layerProperty["description"].(string)
+	for _, want := range []string{"省略或 focus", "hot+warm", "不含 cold", "cold 用 layer=cold"} {
+		if !strings.Contains(layerDescription, want) {
+			t.Errorf("definition layer description is missing %q: %q", want, layerDescription)
+		}
 	}
 
 	schema := coretool.SchemaOf(focusArgs{})
@@ -237,8 +350,8 @@ func TestFocusSchemaCarriesTheLayerEnum(t *testing.T) {
 		}
 	}
 	layer, ok := schema.Properties.Get("layer")
-	if !ok || !slices.Equal(layer.Enum, []any{"hot", "warm", "cold"}) {
-		t.Fatalf("layer enum = %v, want hot/warm/cold", layer.Enum)
+	if !ok || !slices.Equal(layer.Enum, wantEnum) {
+		t.Fatalf("layer enum = %v, want hot/warm/cold/focus", layer.Enum)
 	}
 }
 
@@ -287,6 +400,7 @@ func TestArgumentsMapToReadVerbFlags(t *testing.T) {
 		{"wake trimmed intent", wakeToolName, `{"intent":"  in_x  "}`, []string{"wake", "--intent", "in_x"}},
 		{"focus defaults", focusToolName, `{}`, []string{"focus"}},
 		{"focus example", focusToolName, `{"layer":"cold","limit":5,"cursor":"c"}`, []string{"focus", "--layer", "cold", "--limit", "5", "--cursor", "c"}},
+		{"focus focus layer copy-back", focusToolName, `{"layer":"focus"}`, []string{"focus", "--layer", "focus"}},
 		{"focus all flags", focusToolName, `{"intent":"in_1","layer":"hot","limit":20,"cursor":"opaque=="}`, []string{"focus", "--intent", "in_1", "--layer", "hot", "--limit", "20", "--cursor", "opaque=="}},
 		{"focus blank and zero omit", focusToolName, `{"intent":"  ","layer":" ","limit":0,"cursor":""}`, []string{"focus"}},
 		{"facts ids array", factsToolName, `{"ids":["a","b"]}`, []string{"facts", "--ids", "a,b"}},
@@ -346,7 +460,7 @@ func TestInvalidArgumentsAreRejectedBeforeRunningTheCLI(t *testing.T) {
 		{"unknown board field", boardToolName, `{"verbose":true}`, "未知参数"},
 		{"ids wrong type", factsToolName, `{"ids":"f_1,f_2"}`, "参数 JSON 无效"},
 		{"negative limit", focusToolName, `{"limit":-1}`, "limit 必须是非负整数"},
-		{"invalid layer", focusToolName, `{"layer":"warmx"}`, "layer 只能是 hot/warm/cold"},
+		{"invalid layer", focusToolName, `{"layer":"warmx"}`, "layer 只能是 hot/warm/cold/focus"},
 		{"empty ids element", factsToolName, `{"ids":["f_1",""]}`, "ids[1] 不能为空"},
 		{"negative doc offset", factsToolName, `{"ids":["f_1"],"doc_offset":-1}`, "doc_offset 必须是非负整数"},
 		{"negative doc limit", factsToolName, `{"ids":["f_1"],"doc_limit":-2}`, "doc_limit 必须是非负整数"},

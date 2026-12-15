@@ -54,64 +54,77 @@ var readToolTopics = []string{
 // the CLI writes: the four lines are always present, and the two pairs answer
 // different questions. The model must retry a clipped segment with a smaller
 // page instead of following an empty cursor, and may continue a complete page
-// with the opaque cursor.
+// with the opaque cursor. Whether to continue is decided by has_more alone: a
+// cursor that is still printed while has_more=false is a watermark, not an
+// invitation to read another page.
 const (
-	paginatedOutputGuide = "返回 Saker 只读 CLI 的格式化文本：每行一条 type=… 记录，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 表示本次输出被显示预算裁剪，has_more/next_cursor 是服务端分页，两者分开读：truncated=true 时 next_cursor 为空，不要续读，保持本次其他参数并改用更小的 limit 重试同一段；truncated=false 且 has_more=true 时，把 next_cursor 原样作为 cursor 续读下一页。"
+	paginatedOutputGuide = "返回 Saker 只读 CLI 文本：每行 type=…，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 是显示预算裁剪，has_more/next_cursor 是服务端分页：truncated=true 时 next_cursor 为空、保持其他参数换小 limit 重试；未截断且 has_more=true 时 next_cursor 原样给 cursor；has_more=false 时忽略 next_cursor（可能只是 watermark）。"
 
-	nonPagedOutputGuide = "返回 Saker 只读 CLI 的格式化文本：每行一条 type=… 记录，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 表示本次输出被显示预算裁剪；本工具不分页，has_more=false、next_cursor 为空，不能续读。"
+	nonPagedOutputGuide = "返回 Saker 只读 CLI 文本：每行 type=…，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 是显示预算裁剪；不分页，has_more=false、next_cursor 为空，不能续读。"
 
-	wakeOutputGuide = "返回 Saker 只读 CLI 的格式化文本：各段内每行一条 type=… 记录，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 表示本次输出被显示预算裁剪，各段有独立预算，某段被截断时该段内容不完整，下一段仍会继续输出。has_more/next_cursor 来自 focus 段的服务端分页（wake 本身没有 limit 参数）：truncated=true 时 next_cursor 为空，不要续读，按被截断的段落改用 saker_focus（更小 limit）、saker_board 或 saker_readiness 重读；truncated=false 且 has_more=true 时，把 next_cursor 原样作为 saker_focus 的 cursor 续读 focus 页。"
+	wakeOutputGuide = "返回 Saker 只读 CLI 文本：各段每行 type=…，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 是显示预算裁剪，各段独立预算；被裁剪段落后写 type=notice section=<board|focus|readiness> dropped=<N>，按 section 用对应读工具重读。has_more/next_cursor 来自 focus 段分页（wake 自身无 limit/cursor，游标属于 saker_focus，不能传回 wake）：truncated=true 时不续读；未截断且 has_more=true 时把 next_cursor 原样作为 saker_focus 的 cursor。"
 
-	factsOutputGuide = "返回 Saker 只读 CLI 格式化文本：每行一条 type=… 记录，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 是显示预算裁剪；has_more/next_cursor 是服务端分页。列表模式：truncated=true 时 next_cursor 为空，保持其他参数改用更小 limit 重试；truncated=false 且 has_more=true 时把 next_cursor 原样作为 cursor 续读。ids 模式没有服务端分页（trailer 恒为 has_more=false、next_cursor 为空）：单个 id 的详情看 fact_doc/fact_evidence 行的 has_more、next_offset 与 notice 续读；未展示内容仍然存在，不要当成空事实、0 条或不存在。单条证据 ID 超过本页预算时该行 blocked=true、next_offset 为空，不要循环重试，改用 HTTP 或读原件。"
+	factsOutputGuide = "返回 Saker 只读 CLI 文本：每行 type=…，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 是显示预算裁剪，has_more/next_cursor 是服务端分页：列表模式 truncated=true 时 next_cursor 为空、换小 limit 重试；未截断且 has_more=true 时 next_cursor 原样给 cursor；has_more=false 时忽略 next_cursor（可能仍是 watermark）。ids 模式无服务端分页（has_more=false、next_cursor 为空）。"
 
-	errorGuide = "非 0 退出返回错误文本，包含退出码与 CLI 的 stderr 原因；缺少 Saker 环境、超时或取消也返回明确错误文本。不要把失败当成空结果。仅 Saker 会话可用。"
+	errorGuide = "非 0 退出返回错误文本（含退出码与 CLI stderr 原因）；缺 Saker 环境、超时或取消也返回明确错误文本，不要当成空结果。仅 Saker 会话可用。"
 )
 
 const (
-	boardToolDescription = "读取 Saker 账本 board：项目暂停状态、各实体计数、目标、意图、前沿以及最近事实/笔记。只读，无参数，不分页。" +
+	boardToolDescription = "读取 Saker 账本 board（只读，无参数，不分页）：项目状态、计数与列表。" +
 		nonPagedOutputGuide +
-		"若 truncated=true 则本次显示被裁剪、内容不完整；board 不支持 cursor，需要完整列表时改用 saker_focus、saker_facts 或 saker_changes 分页读取。" +
+		"首部 project 含 generated_at；counts 后按可用性给 capacity（free 未设上限时省略）、coordination、run_attention、progress；随后列表行，frontier 另含 premise_out_of_scope、eval_pass（有判定才出现）、eval_reason、last_stop、declared。" +
+		"列表是服务端有界摘要：done 最多 10 行、其余每类最多 20 行；被裁剪的列表输出 type=limits list=<list> shown=<n> total=<m> cut=true，list 取 open/stopped/waiting/running/done/frontier/findings/notes（未裁剪不输出）。limits 是服务端 top-N、不是显示裁剪，truncated=true 才是显示裁剪。" +
+		"看到 limits 或 truncated 时不要当作全部：完整枚举用 HTTP API /api/intents、/api/facts、/api/changes、/api/graph（limit/cursor 分页）与 /api/focus；明细续读 saker_facts/saker_changes/saker_focus。" +
 		errorGuide
 
-	wakeToolDescription = "读取 Saker 唤醒摘要：一次返回 board、当前意图的 focus 与 readiness 三段（以 ## board、## focus、## readiness 分隔）。只读，本身不分页（没有 limit 或 cursor 参数）；参数 intent 可选：意图 id，省略时用当前会话意图（SAKER_SELF），未提供且无 SAKER_SELF 时 focus/readiness 段给出跳过提示。" +
+	wakeToolDescription = "读取 Saker 唤醒摘要：一次返回 board、focus、readiness 三段（以 ## board/focus/readiness 分段）。只读，本身不分页（无 limit/cursor）；intent 可选，省略用 SAKER_SELF；无 SAKER_SELF 时 focus/readiness 段给跳过提示。focus 段是默认焦点层（hot+warm，不含 cold；要看 cold 用 saker_focus layer=cold）；readiness 段同 saker_readiness（含顶部 notice；native 不校验原件字节，需校验用 HTTP ?verify_bytes=1）。" +
 		wakeOutputGuide +
 		errorGuide
 
-	focusToolDescription = "读取 Saker 当前意图的焦点页：事实按 hot/warm/cold 分层并给出各层计数与分页游标。只读，分页。参数均为可选：intent（意图 id，省略时用当前会话意图 SAKER_SELF）；layer（hot/warm/cold 之一，省略表示全部层）；limit（正整数，每页条数，省略或 0 用 CLI 默认页大小）；cursor（上一页的 next_cursor，原样传回以续读下一页）。" +
+	focusToolDescription = "读取 Saker 当前意图焦点页：事实按 hot/warm/cold 分层，给计数与游标。只读，分页。参数可选：intent（省略用 SAKER_SELF）；layer（hot/warm/cold/focus；省略或 focus=hot+warm 焦点索引、不含 cold，cold 用 layer=cold；输出 layer=focus 可照抄回传）；limit；cursor（上一页 next_cursor 原样传回）。" +
 		paginatedOutputGuide +
+		"首行 counts 给各层计数、total 与快照 epoch、seq（0 表示该层无行，不是数据缺失）；total 为当前 layer 行数（focus=hot+warm，cold=cold），非三层之和。行给身份、withdrawn、missing、temperature、reasons；可见行再给 claim_version（为 0 或未知时省略，省略不是 0 版本）、title、summary（最多 400 字符，裁剪时 summary_truncated=true）、applies_to、observed_at、effective_at；withheld=true 的行只给身份、状态、temperature、reasons、withheld_reason、withheld_note，不给 title/summary/claim_version/applies_to/时间，不是空事实或不存在。" +
 		errorGuide
 
-	factsToolDescription = "读取 Saker 事实。不带 ids 时列出事实，可按关键词、类型、来源意图过滤并分页；带 ids 时按 id 读取详情（正文 fact_doc、证据 id fact_evidence），只读。可选参数：ids（事实 id 数组）；列表模式用 q、kind、intent、limit、cursor；单个 id 详情用 doc_offset/doc_limit（正文字节窗口：起点、上限）与 evidence_offset/evidence_limit（证据 id 窗口：起点、个数）。ids 模式忽略 q/kind/intent/limit/cursor，trailer 的 has_more=false、next_cursor 为空。单个 id 默认自动分页到预算内：按 fact_doc/fact_evidence 的 next_offset 传 doc_offset 或 evidence_offset 续读；带任一 doc 参数只返回正文窗口，带任一 evidence 参数只返回证据窗口（元数据始终返回）。limit 是上限，实际可能因预算更小；offset/next_offset 分别是正文（输出中已归一换行/制表符的文本）的字节偏移和证据 id 的条数偏移。每次读取取当前版本，续读要核对 fact 行的 claim_version，变化时从 offset=0 重读，不拼接跨版本窗口。withheld=true 的 fact 行只给身份、撤回状态与原因，正文/证据未展示，不是空事实或不存在，也没有字段窗口。多个 id 只返回每个事实的有界预览；要读完某事实请单独传该 id；仅多 id 导致整页 truncated=true 时才拆批或逐个读取。单个 id 的单条记录本身超预算时不会建议拆 ids：用字段窗口续读、改用 HTTP 读该事实或读原件。" +
+	factsToolDescription = "读取 Saker 事实（只读）。不带 ids 时列表（q、kind、intent 过滤，limit、cursor 分页）；带 ids 时按 id 读详情（fact_meta 元数据、fact_doc 正文、fact_evidence 证据 id）；ids 模式忽略列表参数，trailer 的 has_more=false、next_cursor 为空。单 id 详情用 doc_offset/doc_limit（正文字节窗口）、evidence_offset/evidence_limit（证据 id 窗口）。" +
+		"列表首行固定 type=page，给 scope=facts、q/kind/intent、total、epoch、seq（零结果也输出，total=0）。行带 claim_version；summary 最多 80 字符，裁剪时 summary_truncated=true。续读以 has_more 为准：has_more=false 时忽略 next_cursor（可能仍是 watermark），不要续读。" +
+		"单个 id 默认自动分页到预算内：按 next_offset 传 doc_offset 或 evidence_offset；只带 doc 返回正文窗口、只带 evidence 返回证据窗口，同给时都返回；元数据与 fact_meta 始终返回；offset/next_offset 分别是正文（已归一换行/制表符）字节偏移与证据 id 条数偏移，limit 是上限。fact_meta 给完整摘要（最多 400 字符，裁剪时 summary_truncated=true）、claim_form、applies_to（kind:value 或空）、entity_ref、observed_at/effective_at（空=未提供）、source_ref、severity、tags；时间为空不是 0 或当前时间。" +
+		"显式传任一 evidence 参数时，fact_evidence 后给 type=evidence 行（证据元数据；当前会话不可见时 unavailable=true，不暴露隐藏原件）；放不下时 type=notice 说明只给部分证据，改用更小 evidence 窗口或 HTTP；默认自动页只给证据 id。" +
+		"单条证据超预算时 fact_evidence 带 blocked=true、has_more=true、next_offset 为空：该阻塞证据未展示，需 HTTP 或读原件；若 offset+1 后还有证据，用 evidence_offset=<offset+1> 续读，不要循环同一 offset；没有后续则不再续读。" +
+		"每次读取取当前版本，续读核对 fact 行的 claim_version，变化时从 offset=0 重读。withheld=true 的 fact 行只给身份、撤回状态与原因，不是空事实或不存在，也没有字段窗口。" +
+		"多个 id 整批原子：任一 id 失败即整批失败、不返回部分结果，错误文本含失败 id；要部分结果逐个传 id。多个 id 只给有界预览，读完须单独传该 id；多 id 预览整页 truncated=true 时拆批/逐个传 id（ids 忽略 limit，不是服务端分页）；单 id 记录本身超预算时不建议拆 ids，用字段窗口续读或 HTTP/原件。" +
 		factsOutputGuide +
 		errorGuide
 
-	changesToolDescription = "读取 Saker 变更页：先给出当前窗口，再给出 watermark 之后的变更记录。只读，分页。参数均为可选：since（非负整数 watermark，只看该 seq 之后的变更，省略表示从头读取）；limit（正整数，每页条数，省略或 0 用 CLI 默认页大小）；cursor（上一页的 next_cursor，原样传回以续读下一页）。" +
+	changesToolDescription = "读取 Saker 变更页：先给当前窗口（epoch、seq、pending），再给 watermark 之后的变更。只读，分页。参数可选：since（非负 watermark，省略从头）、limit、cursor（原样传回 next_cursor）。" +
 		paginatedOutputGuide +
+		"每行 change 另含（有值才出现）fields（逗号分隔的改动字段名）、tx（事务）、reason（原因）；fields 裁到 80 字符时带 fields_truncated=true。变更行不打印字段值或 title：要看值或标题，用 saker_facts 按 id 读对应事实（或 HTTP）。" +
 		errorGuide
 
-	readinessToolDescription = "读取 Saker 当前意图的前提就绪情况：每个 premise 的状态、完整性、版本与原因。只读，不分页；参数 intent 可选：意图 id，省略时用当前会话意图（SAKER_SELF）。" +
+	readinessToolDescription = "读取 Saker 当前意图的前提就绪情况：每个 premise 的状态、完整性与原因。只读，不分页；intent 可选，省略用 SAKER_SELF。" +
 		nonPagedOutputGuide +
-		"若 truncated=true 则本次显示被裁剪、内容不完整，不要据此断言全部前提；readiness 不支持 cursor 续读。" +
+		"首行 readiness 给 intent、target_entity_refs、premises（前提总数）；随后顶部 notice 说明无分页/游标：truncated=true 或 dropped>0 时内容不完整，不要据此断言全部前提，改用 HTTP GET /api/intents/<id>/readiness 读全部前提。native 不校验原件字节：带证据时 integrity=not_checked 表示未校验（不是通过），字节校验用 HTTP ?verify_bytes=1 或读原件。premise 行给 id、status、integrity、title、observed_at/effective_at、entity_ref、scope、reason、notice；claim_version 为 0 或未知省略，premise_out_of_scope=true 仅跨目标前提，review_id/verifier_run 非空才出现。" +
 		errorGuide
 )
 
 // factsLayeredDescription is the short always-resident contract used when
 // SAKER_READ_HELP=layered. It keeps the honesty-critical semantics: what the
 // tool reads, how list mode differs from ids mode, how one id's detail windows
-// continue with next_offset, that several ids only get bounded previews, that
-// every read is the current version and claim_version must be checked across
-// pages, what withheld rows mean, that undisplayed content is not absent, and
-// that errors are not empty results. It also states that a single id is
-// auto-paged to the page budget, so the model does not have to guess a small
-// window, and puts the saker_help pointer (with the edge cases that call for
-// it) before the details. Do not cut these safety clauses to shorten it.
-const factsLayeredDescription = "读取 Saker 事实（只读）。遇到 blocked 单条证据、跨页版本变化、多 id 预览、错误边界或需要完整契约时，查 saker_help({topic:\"facts\"})。不带 ids 时列表（q/kind/intent 过滤，limit/cursor 分页）；带 ids 时读详情（fact_doc 正文、fact_evidence 证据 id），忽略列表参数，无服务端分页。" +
-	"单个 id 默认自动装页到预算内，无需自行猜小窗口；doc_offset/doc_limit 读正文窗口，evidence_offset/evidence_limit 读证据 id 窗口；带任一 doc 参数只返回正文，带任一 evidence 参数只返回证据，元数据始终返回；按 fact_doc/fact_evidence 的 next_offset 续读。" +
-	"每次读取取当前版本，跨页核对 claim_version，变化时从 offset=0 重读，不拼接跨版本窗口。" +
-	"多个 id 只给有界预览，读完某事实须单独传该 id；仅多 id 导致整页 truncated=true 时才拆批或逐个读取。" +
-	"withheld=true 的 fact 行只给身份、撤回状态与原因，不是空事实或不存在，也没有字段窗口。" +
-	"未展示内容仍然存在，不要当成空事实、0 条或不存在；错误返回错误文本，不是空结果；仅 Saker 会话可用。" +
-	"输出为 type=… 行与末尾 truncated/dropped/has_more/next_cursor trailer。"
+// continue with next_offset, that several ids only get bounded previews and
+// fail atomically, that every read is the current version and claim_version
+// must be checked across pages, what withheld rows mean, that undisplayed
+// content is not absent, and that errors are not empty results. It also states
+// that a single id is auto-paged to the page budget, so the model does not have
+// to guess a small window, and puts the saker_help pointer (with the edge cases
+// that call for it) before the details. Do not cut these safety clauses to
+// shorten it.
+const factsLayeredDescription = "读取 Saker 事实（只读）。遇 blocked 等边界查 saker_help({topic:\"facts\"})。不带 ids 列表（q/kind/intent，limit/cursor 分页）：首行 type=page 含 total/epoch/seq，零结果也有；行带 claim_version，summary 80 字符、裁剪时 summary_truncated=true。带 ids 详情（fact_meta、fact_doc、fact_evidence），无服务端分页。" +
+	"单 id 默认自动装页到预算内，无需猜小窗口；doc_offset/doc_limit 读正文窗口，evidence_offset/evidence_limit 读证据窗口；只给 doc 回正文、只给 evidence 回证据；元数据始终回；按 next_offset 续读；显式证据窗口给 type=evidence 行，默认只给证据 id。" +
+	"读取当前版本，跨页核对 claim_version，变化时 offset=0 重读。" +
+	"blocked=true 证据未展示（has_more=true、next_offset 空），该条走 HTTP/原件；notice 说还有后续时用 evidence_offset=<offset+1> 续读，不要循环同一 offset。" +
+	"多 id 整批原子：任一 id 失败整批失败、错误文本含失败 id；要部分结果逐个传；多 id 只给有界预览，读完单独传该 id；整页截断时拆批/逐个读。" +
+	"withheld=true 的行只给身份、撤回状态与原因，不是空事实；未展示内容仍然存在，错误文本不是空结果；仅 Saker 会话可用。" +
+	"输出 type=… 行与 trailer（truncated/dropped/has_more/next_cursor）：truncated=true 时 next_cursor 空；列表模式换小 limit 重试，多 id 预览则拆批/逐个读（ids 忽略 limit）；未截断且 has_more=true 时 next_cursor 原样给 cursor；has_more=false 时忽略 next_cursor。"
 
 type boardArgs struct{}
 
@@ -121,28 +134,28 @@ type wakeArgs struct {
 
 type focusArgs struct {
 	Intent string `json:"intent,omitempty" jsonschema:"description=意图 id；省略时用当前会话意图（SAKER_SELF）"`
-	Layer  string `json:"layer,omitempty" jsonschema:"description=焦点分层，可选 hot、warm、cold；省略表示全部层,enum=hot,enum=warm,enum=cold"`
+	Layer  string `json:"layer,omitempty" jsonschema:"description=焦点分层，可选 hot、warm、cold、focus；省略或 focus 表示 hot+warm 焦点索引（不含 cold），cold 用 layer=cold,enum=hot,enum=warm,enum=cold,enum=focus"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"description=每页条数（正整数）；省略或 0 用 CLI 默认页大小"`
-	Cursor string `json:"cursor,omitempty" jsonschema:"description=上一页的 next_cursor，原样传回以续读下一页"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"description=上一页的 next_cursor，原样传回以续读下一页；仅 has_more=true 时续读，has_more=false 时忽略"`
 }
 
 type factsArgs struct {
-	IDs            []string `json:"ids,omitempty" jsonschema:"description=事实 id 的字符串数组；传入时按 id 逐个读取详情，此时忽略 q/kind/intent/limit/cursor"`
+	IDs            []string `json:"ids,omitempty" jsonschema:"description=事实 id 的字符串数组；传入时按 id 逐个读取详情，此时忽略 q/kind/intent/limit/cursor；任一 id 失败整批失败"`
 	Q              string   `json:"q,omitempty" jsonschema:"description=关键词过滤"`
 	Kind           string   `json:"kind,omitempty" jsonschema:"description=事实类型过滤"`
 	Intent         string   `json:"intent,omitempty" jsonschema:"description=来源意图 id"`
 	Limit          int      `json:"limit,omitempty" jsonschema:"description=每页条数（正整数）；省略或 0 用 CLI 默认页大小"`
-	Cursor         string   `json:"cursor,omitempty" jsonschema:"description=上一页的 next_cursor，原样传回以续读下一页"`
+	Cursor         string   `json:"cursor,omitempty" jsonschema:"description=上一页的 next_cursor，原样传回以续读下一页；仅 has_more=true 时续读，has_more=false 时忽略"`
 	DocOffset      *int     `json:"doc_offset,omitempty" jsonschema:"description=单个 id 的正文起始字节偏移（非负整数；仅与恰好一个 ids 元素一起用；带任一 doc 参数只返回正文窗口）"`
 	DocLimit       *int     `json:"doc_limit,omitempty" jsonschema:"description=单个 id 本次返回正文字节上限（非负整数；0 表示按页面预算自动；实际可能更小）"`
-	EvidenceOffset *int     `json:"evidence_offset,omitempty" jsonschema:"description=单个 id 的证据 id 列表起始下标（非负整数；仅与恰好一个 ids 元素一起用；带任一 evidence 参数只返回证据窗口）"`
-	EvidenceLimit  *int     `json:"evidence_limit,omitempty" jsonschema:"description=单个 id 本次返回证据 id 个数上限（非负整数；0 表示按页面预算自动；实际可能更小）"`
+	EvidenceOffset *int     `json:"evidence_offset,omitempty" jsonschema:"description=单个 id 的证据 id 列表起始下标（非负整数；仅与恰好一个 ids 元素一起用；带任一 evidence 参数只返回证据窗口并输出 type=evidence 行）"`
+	EvidenceLimit  *int     `json:"evidence_limit,omitempty" jsonschema:"description=单个 id 本次返回证据 id 个数上限（非负整数；0 表示按页面预算自动；实际可能更小；显式窗口输出 type=evidence 行）"`
 }
 
 type changesArgs struct {
 	Since  *uint64 `json:"since,omitempty" jsonschema:"description=非负整数 watermark（seq）；只看该 watermark 之后的变更，省略表示从头读取"`
 	Limit  int     `json:"limit,omitempty" jsonschema:"description=每页条数（正整数）；省略或 0 用 CLI 默认页大小"`
-	Cursor string  `json:"cursor,omitempty" jsonschema:"description=上一页的 next_cursor，原样传回以续读下一页"`
+	Cursor string  `json:"cursor,omitempty" jsonschema:"description=上一页的 next_cursor，原样传回以续读下一页；仅 has_more=true 时续读，has_more=false 时忽略"`
 }
 
 type readinessArgs struct {
@@ -274,10 +287,10 @@ func focusFlags(arguments string) ([]string, error) {
 	}
 	if layer := strings.TrimSpace(args.Layer); layer != "" {
 		switch layer {
-		case "hot", "warm", "cold":
+		case "hot", "warm", "cold", "focus":
 			flags = append(flags, "--layer", layer)
 		default:
-			return nil, fmt.Errorf("layer 只能是 hot/warm/cold，收到 %q", args.Layer)
+			return nil, fmt.Errorf("layer 只能是 hot/warm/cold/focus，收到 %q", args.Layer)
 		}
 	}
 	flags, err = appendLimit(flags, args.Limit)

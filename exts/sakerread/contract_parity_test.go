@@ -177,7 +177,7 @@ func readContractSampleOf(t *testing.T, name string, field reflect.StructField) 
 	t.Helper()
 	if name == "layer" {
 		// layer is an enum string; a plain "sample" would be rejected by the
-		// flag mapper and the schema enum is hot/warm/cold.
+		// flag mapper and the schema enum is hot/warm/cold/focus.
 		return "hot"
 	}
 	switch field.Type.Kind() {
@@ -731,6 +731,58 @@ func TestReadContractSnapshotIsSelfConsistent(t *testing.T) {
 			t.Errorf("snapshot %s pagination = %+v, want %+v", tool.Name, tool.Pagination, wantPagination)
 		}
 	}
+}
+
+// TestReadContractSnapshotFocusLayerEnumIncludesFocus guards the snapshot half
+// of the focus default-layer contract. The Saker parity test compares this enum
+// against the CLI's `switch layerName`, and the harness treats omitted/focus as
+// the hot+warm index with cold as the explicit continuation. A snapshot that
+// still listed only hot/warm/cold would let a CLI that rejects the copy-back
+// `layer=focus` pass the cross-repo check, and the schema description is the
+// only place a schema-only reader learns what the omitted layer means.
+func TestReadContractSnapshotFocusLayerEnumIncludesFocus(t *testing.T) {
+	raw, err := os.ReadFile(readContractSnapshotPath)
+	if err != nil {
+		t.Fatalf("read snapshot: %v", err)
+	}
+	var snapshot readContractSnapshot
+	if err := json.Unmarshal(raw, &snapshot); err != nil {
+		t.Fatalf("decode snapshot: %v", err)
+	}
+	for _, tool := range snapshot.Tools {
+		if tool.Verb != "focus" {
+			continue
+		}
+		var schema readContractSchema
+		if err := json.Unmarshal(tool.Schema, &schema); err != nil {
+			t.Fatalf("snapshot %s schema: %v", tool.Name, err)
+		}
+		rawLayer, ok := schema.Properties["layer"]
+		if !ok {
+			t.Fatalf("snapshot %s schema has no layer property", tool.Name)
+		}
+		var layer struct {
+			Type        string   `json:"type"`
+			Enum        []string `json:"enum"`
+			Description string   `json:"description"`
+		}
+		if err := json.Unmarshal(rawLayer, &layer); err != nil {
+			t.Fatalf("snapshot %s layer property: %v", tool.Name, err)
+		}
+		if layer.Type != "string" {
+			t.Errorf("snapshot %s layer type = %q, want string", tool.Name, layer.Type)
+		}
+		if want := []string{"hot", "warm", "cold", "focus"}; !slices.Equal(layer.Enum, want) {
+			t.Errorf("snapshot %s layer enum = %v, want %v", tool.Name, layer.Enum, want)
+		}
+		for _, want := range []string{"省略或 focus", "hot+warm", "不含 cold", "cold 用 layer=cold"} {
+			if !strings.Contains(layer.Description, want) {
+				t.Errorf("snapshot %s layer description is missing %q: %q", tool.Name, want, layer.Description)
+			}
+		}
+		return
+	}
+	t.Fatalf("snapshot has no focus tool")
 }
 
 // TestReadContractHelpMirrorsFullDescriptions ties the layered A/B arm's
