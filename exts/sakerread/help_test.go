@@ -259,6 +259,10 @@ func TestLayeredFactsDescriptionKeepsHonestySemantics(t *testing.T) {
 		// the assertion version. Source provenance states and the undeclared
 		// claim_form are visible on the same read surface.
 		"record_version", "confidence_state", "proof_state", "claim_form 空=未声明",
+		// explicit historical version read: the selector row carries the current
+		// comparison and the old body is not a current premise.
+		"fact_version", "historical", "current_claim_version", "current_record_version",
+		"显式读历史", "历史版本不构成本轮当前前提", "核验记录仍仅操作员可读",
 	}
 	for _, want := range required {
 		if !strings.Contains(short, want) {

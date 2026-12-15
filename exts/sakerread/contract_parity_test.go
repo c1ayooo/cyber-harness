@@ -70,6 +70,12 @@ var readContractTrailerFields = []string{"truncated", "dropped", "has_more", "ne
 // in the schema, the snapshot and the emitted flag list.
 var readContractDetailWindows = []string{"doc_offset", "doc_limit", "evidence_offset", "evidence_limit"}
 
+// readContractVersionSelectors are the mutually exclusive historical-version
+// selectors on saker_facts. They share the single-id constraint with the detail
+// windows, but are not paging windows; the flags/schema check treats them
+// separately so no single invocation may carry both.
+var readContractVersionSelectors = []string{"claim_version", "record_version"}
+
 // readContractPagination is the pagination capability of one tool. It is
 // derived from the schema (limit/cursor arguments) and the facts detail
 // windows; a change to either must show up in the snapshot and in the Saker
@@ -270,6 +276,14 @@ func readContractAllArguments(t *testing.T, info readContractArgsInfo) string {
 	t.Helper()
 	args := make(map[string]any, len(info.order))
 	for _, name := range info.order {
+		// claim_version and record_version are mutually exclusive: no single
+		// invocation can carry both. The snapshot adds the alternate selector's
+		// flag through readContractAllFlags below.
+		if name == "record_version" {
+			if _, hasClaim := info.fields["claim_version"]; hasClaim {
+				continue
+			}
+		}
 		args[name] = readContractSampleOf(t, name, info.fields[name])
 	}
 	payload, err := json.Marshal(args)
@@ -286,7 +300,7 @@ func readContractSingleArgument(t *testing.T, info readContractArgsInfo, propert
 		t.Fatalf("schema property %q has no args struct field", property)
 	}
 	args := map[string]any{property: readContractSampleOf(t, property, field)}
-	if slices.Contains(readContractDetailWindows, property) {
+	if slices.Contains(readContractDetailWindows, property) || slices.Contains(readContractVersionSelectors, property) {
 		// The detail window flags are only valid with exactly one id.
 		args["ids"] = []string{"f_sample"}
 	}
@@ -295,6 +309,20 @@ func readContractSingleArgument(t *testing.T, info readContractArgsInfo, propert
 		t.Fatalf("marshal single-argument sample %q: %v", property, err)
 	}
 	return string(payload)
+}
+
+// readContractAllFlags returns the full supported flag set. Every property is
+// emitted for the all-arguments sample except a mutually exclusive alternate
+// version selector, which is emitted from its own single-id sample; this keeps
+// the snapshot's flag list equal to the schema without asking the mapper to
+// accept an impossible combination.
+func readContractAllFlags(t *testing.T, tool *cliTool, info readContractArgsInfo) []string {
+	t.Helper()
+	emitted := readContractEmittedFlags(t, tool, readContractAllArguments(t, info))
+	if tool.name == factsToolName {
+		emitted = append(emitted, readContractEmittedFlags(t, tool, `{"ids":["f_sample"],"record_version":1}`)...)
+	}
+	return slices.Compact(readContractSorted(emitted))
 }
 
 func readContractSorted(values []string) []string {
@@ -340,7 +368,7 @@ func TestReadContractSchemaPropertiesMatchFlags(t *testing.T) {
 				arguments := readContractSingleArgument(t, info, property)
 				emitted := readContractEmittedFlags(t, tool, arguments)
 				want := []string{readContractFlagName(property)}
-				if slices.Contains(readContractDetailWindows, property) {
+				if slices.Contains(readContractDetailWindows, property) || slices.Contains(readContractVersionSelectors, property) {
 					want = append([]string{"--ids"}, want...)
 				}
 				if got, wantSorted := readContractSorted(emitted), readContractSorted(want); !slices.Equal(got, wantSorted) {
@@ -351,8 +379,7 @@ func TestReadContractSchemaPropertiesMatchFlags(t *testing.T) {
 			// With every property populated the mapper must emit exactly the
 			// schema's flag set: no hidden extra argument and no property
 			// silently dropped.
-			allArguments := readContractAllArguments(t, info)
-			emitted := readContractEmittedFlags(t, tool, allArguments)
+			emitted := readContractAllFlags(t, tool, info)
 			want := make([]string, 0, len(info.order))
 			for _, property := range info.order {
 				want = append(want, readContractFlagName(property))
@@ -424,6 +451,55 @@ func TestReadContractFactsDetailWindows(t *testing.T) {
 	} {
 		if _, err := facts.flags(arguments); err == nil {
 			t.Errorf("%s accepted %s; detail windows require exactly one ids element", factsToolName, arguments)
+		}
+	}
+}
+
+// The two historical-version selectors are integers, each maps to its own CLI
+// flag, and they are mutually exclusive single-id selectors: zero, a second id,
+// both selectors or a missing id are rejected before the CLI runs.
+func TestReadContractFactsVersionSelectors(t *testing.T) {
+	facts := map[string]*cliTool{}
+	for _, tool := range readContractFullTools(t) {
+		facts[tool.name] = tool
+	}
+	f, ok := facts[factsToolName]
+	if !ok {
+		t.Fatalf("full mode has no %s", factsToolName)
+	}
+	schema := readContractSchemaOf(t, f)
+	for _, property := range readContractVersionSelectors {
+		raw, ok := schema.Properties[property]
+		if !ok {
+			t.Fatalf("%s schema is missing %q", factsToolName, property)
+		}
+		var decoded struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatalf("%s schema property %q: %v", factsToolName, property, err)
+		}
+		if decoded.Type != "integer" {
+			t.Errorf("%s schema property %q type = %q, want integer", factsToolName, property, decoded.Type)
+		}
+		arguments := fmt.Sprintf(`{"ids":["f_sample"],%q:1}`, property)
+		emitted := readContractEmittedFlags(t, f, arguments)
+		want := []string{"--ids", readContractFlagName(property)}
+		if got, wantSorted := readContractSorted(emitted), readContractSorted(want); !slices.Equal(got, wantSorted) {
+			t.Errorf("%s %q emits flags %v, want %v", factsToolName, property, got, wantSorted)
+		}
+	}
+	for _, arguments := range []string{
+		`{"ids":["f_1","f_2"],"claim_version":1}`,
+		`{"ids":["f_1","f_2"],"record_version":1}`,
+		`{"claim_version":1}`,
+		`{"record_version":1}`,
+		`{"ids":["f_1"],"claim_version":1,"record_version":1}`,
+		`{"ids":["f_1"],"claim_version":0}`,
+		`{"ids":["f_1"],"record_version":0}`,
+	} {
+		if _, err := f.flags(arguments); err == nil {
+			t.Errorf("%s accepted %s; version selectors require one id, one selector and a positive version", factsToolName, arguments)
 		}
 	}
 }
@@ -522,8 +598,7 @@ func readContractBuildSnapshot(t *testing.T, tools []*cliTool) readContractSnaps
 				pagination.DetailWindows = append(pagination.DetailWindows, window)
 			}
 		}
-		emitted := readContractEmittedFlags(t, tool, readContractAllArguments(t, info))
-		emitted = readContractSorted(emitted)
+		emitted := readContractAllFlags(t, tool, info)
 		description := tool.Description()
 		sha, size := readContractDescriptionDigest(description)
 

@@ -87,11 +87,12 @@ const (
 		errorGuide
 
 	factsToolDescription = "读取 Saker 事实（只读）。不带 ids 时列表（q、kind、intent 过滤，limit、cursor 分页）；带 ids 时按 id 读详情（fact_meta 元数据、fact_doc 正文、fact_evidence 证据 id）；ids 模式忽略列表参数，trailer 的 has_more=false、next_cursor 为空。单 id 详情用 doc_offset/doc_limit（正文字节窗口）、evidence_offset/evidence_limit（证据 id 窗口）。" +
+		"ids 模式可按显式版本读历史：加 claim_version（断言版本）或 record_version（记录/行版本），两者互斥且只允许恰好一个 ids；0、负数、非整数或同时给会报错。省略或给当前版本时仍走当前投影：会话对当前已撤回/更正的记录仍返回 withheld，不展示正文；claim_version 小于当前断言时读该断言在历史中的最后一行（含当时标题等），record_version 小于当前记录时读该精确记录行（可读当前断言被撤回/更正前的正文）。历史结果先输出 type=fact_version 行（fact、historical、selection、claim_version、record_version、current_claim_version、current_record_version、claim_hash；给了哪个选择器就带对应的 requested_*），再给所选版本的 fact/evidence 与原有详情；selected 的 claim_version/record_version 不是 current_*。历史行按原值返回，不回退当前、不用当前改写；未知版本 404 并说明，不把当前值填进未知。历史版本只供核对当时依据，不构成本轮当前前提；核验记录仍只有操作员可读。" +
 		"列表首行固定 type=page，给 scope=facts、q/kind/intent、total、epoch、seq（零结果也输出，total=0）。列表行带 claim_version（断言版本）；summary 最多 80 字符，裁剪时 summary_truncated=true；列表行与详情头另给 confidence_state（not_recorded|declared|legacy_unrecorded）、proof 与 proof_state。ids 详情头在 claim_version 旁另给 record_version（当前记录/行修订版本；取 /api/facts/{id} 顶层 version，不是快照 epoch/seq，也不是 claim_version）。可见的列表行与详情 head（含多 id 预览）的 evidence 只算已登记证据；存在已声明但未登记的证据时另给 pending_evidence=N（只计数，不返回已声明证据的路径或正文；未登记证据不进入证据窗口），evidence=0 且 pending_evidence>0 不是「没有证据」。续读以 has_more 为准：has_more=false 时忽略 next_cursor（可能仍是 watermark），不要续读。" +
 		"单个 id 默认自动分页到预算内：按 next_offset 传 doc_offset 或 evidence_offset；只带 doc 返回正文窗口、只带 evidence 返回证据窗口，同给时都返回；元数据与 fact_meta 始终返回；offset/next_offset 分别是正文（已归一换行/制表符）字节偏移与证据 id 条数偏移，limit 是上限。fact_meta 给完整摘要（最多 400 字符，裁剪时 summary_truncated=true）、claim_form 空=未声明（不默认 observation）、applies_to（kind:value 或空）、entity_ref、observed_at/effective_at（空=未提供）、source_ref、severity、tags；时间为空不是 0 或当前时间。" +
 		"显式传任一 evidence 参数时，fact_evidence 后给 type=evidence 行（证据元数据；当前会话不可见时 unavailable=true，不暴露隐藏原件）；放不下时 type=notice 说明只给部分证据，改用更小 evidence 窗口或 HTTP；默认自动页只给证据 id。" +
 		"单条证据超预算时 fact_evidence 带 blocked=true、has_more=true、next_offset 为空：该阻塞证据未展示，需 HTTP 或读原件；若 offset+1 后还有证据，用 evidence_offset=<offset+1> 续读，不要循环同一 offset；没有后续则不再续读。" +
-		"每次读取取当前版本，续读核对 fact 行的 claim_version（断言版本），变化时从 offset=0 重读；record_version 是当前记录版本，claim_version 是断言版本，两者不是同一计数。withheld=true 的 fact 行只给身份、撤回状态与原因，不是空事实或不存在，也没有字段窗口。" +
+		"默认读取当前版本，续读核对 fact 行的 claim_version（断言版本），变化时从 offset=0 重读；record_version 是当前记录版本，claim_version 是断言版本，两者不是同一计数。显式版本读取不改变默认当前语义：历史结果带 historical=true，当前版本的 fact 行仍按当前遮罩处理。withheld=true 的 fact 行只给身份、撤回状态与原因，不是空事实或不存在，也没有字段窗口。" +
 		"多个 id 整批原子：任一 id 失败即整批失败、不返回部分结果，错误文本含失败 id；要部分结果逐个传 id。多个 id 只给有界预览，读完须单独传该 id；多 id 预览整页 truncated=true 时拆批/逐个传 id（ids 忽略 limit，不是服务端分页）；单 id 记录本身超预算时不建议拆 ids，用字段窗口续读或 HTTP/原件。" +
 		factsOutputGuide +
 		errorGuide
@@ -119,6 +120,7 @@ const (
 // window, and puts the saker_help pointer (with the edge cases that call for
 // it) before the details. Do not cut these safety clauses to shorten it.
 const factsLayeredDescription = "读取 Saker 事实（只读）。遇 blocked 等边界查 saker_help({topic:\"facts\"})。不带 ids 列表（q/kind/intent，limit/cursor 分页）：首行 type=page 含 total/epoch/seq，零结果也有；行带 claim_version（断言版本），ids 头另给 record_version（当前记录版本）；summary 80 字符、裁剪时 summary_truncated=true；列表行与详情头给 confidence_state（not_recorded|declared|legacy_unrecorded）、proof、proof_state；fact_meta 的 claim_form 空=未声明；evidence 只算已登记证据，有已声明未登记证据时另给 pending_evidence=N，evidence=0 且有 pending_evidence 不是「没有证据」。带 ids 详情（fact_meta、fact_doc、fact_evidence），无服务端分页。" +
+	"单 id 可按 claim_version 或 record_version 显式读历史（互斥；0/负数/非整数报错）：先给 type=fact_version（historical、selection、所选 claim_version/record_version、current_claim_version/current_record_version、claim_hash），再给所选版本的原值 fact/evidence。当前或当前版本仍走当前遮罩（withheld），历史版本 404/未知不回退当前；历史版本不构成本轮当前前提，核验记录仍仅操作员可读。" +
 	"单 id 默认自动装页到预算内，无需猜小窗口；doc_offset/doc_limit 读正文窗口，evidence_offset/evidence_limit 读证据窗口；只给 doc 回正文、只给 evidence 回证据；元数据始终回；按 next_offset 续读；显式证据窗口给 type=evidence 行，默认只给证据 id。" +
 	"读取当前版本，跨页核对 claim_version，变化时 offset=0 重读。" +
 	"blocked=true 证据未展示（has_more=true、next_offset 空），该条走 HTTP/原件；notice 说还有后续时用 evidence_offset=<offset+1> 续读，不要循环同一 offset。" +
@@ -150,6 +152,8 @@ type factsArgs struct {
 	DocLimit       *int     `json:"doc_limit,omitempty" jsonschema:"description=单个 id 本次返回正文字节上限（非负整数；0 表示按页面预算自动；实际可能更小）"`
 	EvidenceOffset *int     `json:"evidence_offset,omitempty" jsonschema:"description=单个 id 的证据 id 列表起始下标（非负整数；仅与恰好一个 ids 元素一起用；带任一 evidence 参数只返回证据窗口并输出 type=evidence 行）"`
 	EvidenceLimit  *int     `json:"evidence_limit,omitempty" jsonschema:"description=单个 id 本次返回证据 id 个数上限（非负整数；0 表示按页面预算自动；实际可能更小；显式窗口输出 type=evidence 行）"`
+	ClaimVersion   *uint64  `json:"claim_version,omitempty" jsonschema:"description=按断言版本读取历史版本（从 1 开始；仅与恰好一个 ids 元素一起用；与 record_version 互斥；省略读当前；0/负数/非整数报错；当前断言版本仍走当前遮罩，未知版本 404 不回退）"`
+	RecordVersion  *uint64  `json:"record_version,omitempty" jsonschema:"description=按记录/行版本读取历史版本（从 1 开始；仅与恰好一个 ids 元素一起用；与 claim_version 互斥；省略读当前；0/负数/非整数报错；当前记录版本仍走当前遮罩，未知版本 404 不回退）"`
 }
 
 type changesArgs struct {
@@ -308,11 +312,15 @@ func focusFlags(arguments string) ([]string, error) {
 // to several ids would silently give every id the same window. A caller with
 // several ids reads them one at a time (or pages the list) instead.
 func appendFactDetailFlags(flags []string, args factsArgs) ([]string, error) {
-	if args.DocOffset == nil && args.DocLimit == nil && args.EvidenceOffset == nil && args.EvidenceLimit == nil {
+	if args.ClaimVersion != nil && args.RecordVersion != nil {
+		return nil, fmt.Errorf("claim_version 与 record_version 互斥，只能给一个")
+	}
+	if args.DocOffset == nil && args.DocLimit == nil && args.EvidenceOffset == nil && args.EvidenceLimit == nil &&
+		args.ClaimVersion == nil && args.RecordVersion == nil {
 		return flags, nil
 	}
 	if len(args.IDs) != 1 {
-		return nil, fmt.Errorf("doc_offset/doc_limit/evidence_offset/evidence_limit 只能与恰好一个 ids 元素一起使用；多个 id 请逐个读取")
+		return nil, fmt.Errorf("doc_offset/doc_limit/evidence_offset/evidence_limit/claim_version/record_version 只能与恰好一个 ids 元素一起使用；多个 id 请逐个读取")
 	}
 	appendValue := func(name, flag string, value *int) error {
 		if value == nil {
@@ -334,6 +342,22 @@ func appendFactDetailFlags(flags []string, args factsArgs) ([]string, error) {
 		return nil, err
 	}
 	if err := appendValue("evidence_limit", "--evidence-limit", args.EvidenceLimit); err != nil {
+		return nil, err
+	}
+	appendVersion := func(name, flag string, value *uint64) error {
+		if value == nil {
+			return nil
+		}
+		if *value == 0 {
+			return fmt.Errorf("%s 必须是从 1 开始的整数，收到 0", name)
+		}
+		flags = append(flags, flag, strconv.FormatUint(*value, 10))
+		return nil
+	}
+	if err := appendVersion("claim_version", "--claim-version", args.ClaimVersion); err != nil {
+		return nil, err
+	}
+	if err := appendVersion("record_version", "--record-version", args.RecordVersion); err != nil {
 		return nil, err
 	}
 	return flags, nil

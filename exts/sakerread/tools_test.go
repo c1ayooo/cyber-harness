@@ -145,6 +145,11 @@ func TestToolDescriptionsStateTheReadContractV2(t *testing.T) {
 			"多个 id 整批原子：任一 id 失败即整批失败、不返回部分结果，错误文本含失败 id",
 			"要部分结果逐个传 id",
 			"withheld=true 的 fact 行只给身份、撤回状态与原因",
+			"claim_version（断言版本）或 record_version（记录/行版本），两者互斥且只允许恰好一个 ids",
+			"type=fact_version",
+			"historical、selection、claim_version、record_version、current_claim_version、current_record_version、claim_hash",
+			"历史行按原值返回，不回退当前",
+			"历史版本只供核对当时依据，不构成本轮当前前提；核验记录仍只有操作员可读",
 			"next_offset",
 		},
 		changesToolName: {
@@ -254,7 +259,7 @@ var fullDescriptionBaseline = []struct {
 	{boardToolName, 1708, "aa6874187d9cf6b4447ee1a7acfe71792f6b677c89de05107125a0bb6a22416c"},
 	{wakeToolName, 1240, "155cacaa264c8f552d66acb0cba786c5c95b070e1d5a85f4a24b88f10e89685c"},
 	{focusToolName, 2156, "376261fb36bd0d90ad9c897ec28bf3ab73e239a0ba0f40e0f4aeff4aa246e49d"},
-	{factsToolName, 4000, "8220d361965bf5e5ac1980ee9600d499f1f2202d0beed0086cf3613857261c43"},
+	{factsToolName, 5252, "e45d8c5c57690152d9f94ebb6d0a203753d19b1fe656199179d4ce8155d332ed"},
 	{changesToolName, 1431, "664d71033697097253b1191b8218b41d87df6978d7ebf9d2bfbd5d9f6af7ce21"},
 	{readinessToolName, 1529, "1cbfa375e713e01b1e3f6116fdb43183c386040ff7afa17cf73d613998bf8aea"},
 }
@@ -428,7 +433,7 @@ func TestFactsAndChangesSchemasDescribeTheirShapes(t *testing.T) {
 	if len(facts.Required) != 0 {
 		t.Fatalf("facts args must all be optional, required = %v", facts.Required)
 	}
-	for _, field := range []string{"ids", "q", "kind", "intent", "limit", "cursor", "doc_offset", "doc_limit", "evidence_offset", "evidence_limit"} {
+	for _, field := range []string{"ids", "q", "kind", "intent", "limit", "cursor", "doc_offset", "doc_limit", "evidence_offset", "evidence_limit", "claim_version", "record_version"} {
 		if _, ok := facts.Properties.Get(field); !ok {
 			t.Errorf("facts schema is missing %q", field)
 		}
@@ -437,7 +442,7 @@ func TestFactsAndChangesSchemasDescribeTheirShapes(t *testing.T) {
 	if !ok || ids.Type != "array" || ids.Items == nil || ids.Items.Type != "string" {
 		t.Fatalf("facts ids schema = %#v, want array of strings", ids)
 	}
-	for _, field := range []string{"doc_offset", "doc_limit", "evidence_offset", "evidence_limit"} {
+	for _, field := range []string{"doc_offset", "doc_limit", "evidence_offset", "evidence_limit", "claim_version", "record_version"} {
 		prop, ok := facts.Properties.Get(field)
 		if !ok || prop.Type != "integer" {
 			t.Errorf("facts %s schema = %#v, want integer", field, prop)
@@ -479,6 +484,9 @@ func TestArgumentsMapToReadVerbFlags(t *testing.T) {
 		{"facts doc zero offset selects doc only", factsToolName, `{"ids":["f_1"],"doc_offset":0}`, []string{"facts", "--ids", "f_1", "--doc-offset", "0"}},
 		{"facts evidence page", factsToolName, `{"ids":["f_1"],"evidence_offset":20,"evidence_limit":5}`, []string{"facts", "--ids", "f_1", "--evidence-offset", "20", "--evidence-limit", "5"}},
 		{"facts both windows", factsToolName, `{"ids":["f_1"],"doc_offset":0,"doc_limit":100,"evidence_offset":0,"evidence_limit":2}`, []string{"facts", "--ids", "f_1", "--doc-offset", "0", "--doc-limit", "100", "--evidence-offset", "0", "--evidence-limit", "2"}},
+		{"facts claim version", factsToolName, `{"ids":["f_1"],"claim_version":1}`, []string{"facts", "--ids", "f_1", "--claim-version", "1"}},
+		{"facts record version", factsToolName, `{"ids":["f_1"],"record_version":3}`, []string{"facts", "--ids", "f_1", "--record-version", "3"}},
+		{"facts version with doc window", factsToolName, `{"ids":["f_1"],"claim_version":2,"doc_offset":0}`, []string{"facts", "--ids", "f_1", "--doc-offset", "0", "--claim-version", "2"}},
 		{"changes defaults", changesToolName, `{}`, []string{"changes"}},
 		{"changes since", changesToolName, `{"since":10}`, []string{"changes", "--since", "10"}},
 		{"changes explicit zero since", changesToolName, `{"since":0}`, []string{"changes", "--since", "0"}},
@@ -536,6 +544,13 @@ func TestInvalidArgumentsAreRejectedBeforeRunningTheCLI(t *testing.T) {
 		{"negative evidence limit", factsToolName, `{"ids":["f_1"],"evidence_limit":-3}`, "evidence_limit 必须是非负整数"},
 		{"doc window needs one id", factsToolName, `{"ids":["f_1","f_2"],"doc_offset":0}`, "只能与恰好一个 ids 元素一起使用"},
 		{"evidence window needs ids", factsToolName, `{"evidence_limit":5}`, "只能与恰好一个 ids 元素一起使用"},
+		{"claim version needs one id", factsToolName, `{"ids":["f_1","f_2"],"claim_version":1}`, "只能与恰好一个 ids 元素一起使用"},
+		{"record version needs one id", factsToolName, `{"record_version":1}`, "只能与恰好一个 ids 元素一起使用"},
+		{"both version selectors", factsToolName, `{"ids":["f_1"],"claim_version":1,"record_version":1}`, "互斥"},
+		{"zero claim version", factsToolName, `{"ids":["f_1"],"claim_version":0}`, "必须是从 1 开始的整数"},
+		{"zero record version", factsToolName, `{"ids":["f_1"],"record_version":0}`, "必须是从 1 开始的整数"},
+		{"negative claim version", factsToolName, `{"ids":["f_1"],"claim_version":-1}`, "参数 JSON 无效"},
+		{"negative record version", factsToolName, `{"ids":["f_1"],"record_version":-1}`, "参数 JSON 无效"},
 		{"malformed json", factsToolName, `{`, "参数 JSON 无效"},
 		{"trailing content", factsToolName, `{} {}`, "多余内容"},
 		{"negative since", changesToolName, `{"since":-1}`, "参数 JSON 无效"},
