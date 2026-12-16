@@ -151,8 +151,12 @@ func Head(content string, opts Options) Result {
 	}
 }
 
-// Tail keeps the last N lines / N bytes. May return a partial first line
-// when the last line alone exceeds MaxBytes.
+// Tail keeps the last N lines / N bytes. It returns a partial first line when
+// the line that no longer fits would otherwise be dropped whole: this covers
+// both a last line that alone exceeds MaxBytes and a long line followed by
+// shorter trailing lines (for example a huge single-line JSON body followed by
+// an appended HTTP status line). Dropping the long line here would leave only
+// the short trailing lines while most of the byte budget is unused.
 func Tail(content string, opts Options) Result {
 	maxL := opts.maxLines()
 	maxB := opts.maxBytes()
@@ -183,10 +187,20 @@ func Tail(content string, opts Options) Result {
 		}
 		if outBytes+lineBytes > maxB {
 			truncatedBy = ByBytes
-			if len(out) == 0 {
-				partial := truncBytesFromEnd(lines[i], maxB)
-				out = append(out, partial)
-				outBytes = len(partial)
+			remaining := maxB - outBytes
+			if len(out) > 0 {
+				remaining-- // newline before a partial first line
+			}
+			if remaining > 0 {
+				partial := truncBytesFromEnd(lines[i], remaining)
+				if partial != "" {
+					out = append(out, partial)
+					if len(out) > 1 {
+						outBytes += 1 + len(partial)
+					} else {
+						outBytes += len(partial)
+					}
+				}
 			}
 			break
 		}

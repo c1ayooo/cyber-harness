@@ -19,9 +19,7 @@ import (
 	"github.com/chainreactors/cyber/core/telemetry"
 	coretool "github.com/chainreactors/cyber/core/tool"
 	toolhooks "github.com/chainreactors/cyber/core/tool/hooks"
-	"github.com/chainreactors/cyber/core/truncate"
 	types "github.com/chainreactors/cyber/core/types"
-	"google.golang.org/protobuf/proto"
 )
 
 func requireProvider(cfg Config) error {
@@ -604,38 +602,6 @@ func runToolCallSafely(ctx context.Context, cfg Config, tc *aop.ToolCall, turn i
 		cfg.Logger.Warnf("[turn %d] tool_error name=%s error=%q", turn, tc.Name, err.Error())
 	}
 	return result
-}
-
-// The event keeps the canonical result. Only the model-facing projection is
-// bounded, and its media and terminal flags remain intact.
-func modelToolResultMessage(result *aop.ToolResult, maxBytes int) *aop.Message {
-	text := coretool.ResultText(result)
-	tr := truncate.Head(text, truncate.Options{MaxBytes: maxBytes})
-	// Failure causes are appended after partial output. Keep the tail of failed
-	// results so the model can correct the operation even when output is large.
-	if result.IsError && tr.Truncated {
-		tr = truncate.Tail(text, truncate.Options{MaxBytes: maxBytes})
-	}
-	if tr.Truncated {
-		result = proto.CloneOf(result)
-		preview := tr.Content + fmt.Sprintf(
-			"\n\n[truncated: showing %d/%d lines (%s of %s). Refine your query or use filter/parse tools to access specific parts.]",
-			tr.OutputLines, tr.TotalLines, truncate.FormatSize(tr.OutputBytes), truncate.FormatSize(tr.TotalBytes))
-		output := make([]*aop.Content, 0, len(result.Output))
-		addedText := false
-		for _, block := range result.Output {
-			if block.GetText() != nil {
-				if !addedText {
-					output = append(output, aop.Text(preview))
-					addedText = true
-				}
-			} else {
-				output = append(output, block)
-			}
-		}
-		result.Output = output
-	}
-	return &aop.Message{Role: "tool", Content: []*aop.Content{{Value: &aop.Content_ToolResult{ToolResult: result}}}}
 }
 
 func requestMessages(ctx context.Context, cfg Config, systemPrompt string, messages []*aop.Message, turn int) []*aop.Message {

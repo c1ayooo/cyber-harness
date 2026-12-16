@@ -33,6 +33,7 @@ import (
 	otelext "github.com/chainreactors/cyber/exts/otel"
 	proxyext "github.com/chainreactors/cyber/exts/proxy"
 	ptyext "github.com/chainreactors/cyber/exts/pty"
+	sakerreadext "github.com/chainreactors/cyber/exts/sakerread"
 	sessionext "github.com/chainreactors/cyber/exts/session"
 	subagentext "github.com/chainreactors/cyber/exts/subagent"
 	tuiext "github.com/chainreactors/cyber/exts/tui"
@@ -270,6 +271,17 @@ func buildCyberScanProfile(config config) (*cyberScanProfile, error) {
 		// its decision log and handoff receipts instead. Embedders that want
 		// recaps can still compose exts/recap explicitly.
 		values = append(values, ptyext.New())
+		// Saker drives its agent sessions through `cyber-scan agent`, so the
+		// read-only ledger CLI is composed here rather than in a standalone
+		// agent binary. The tools resolve $SAKER_BIN and the rest of the Saker
+		// environment from the per-turn ToolEnv, which only a Saker turn
+		// supplies; a non-Saker session keeps the tools and gets an explicit
+		// "no Saker environment" error when it calls one.
+		// CYBER_EXCLUDE_TOOLS=sakerread removes the model-facing tools for a
+		// control group; the rest of the composition is unchanged.
+		if !toolExcluded("sakerread") {
+			values = append(values, sakerreadext.New())
+		}
 		agentConfig := *config.Session
 		agentConfig.BaseSkills = append([]string{"cyber"}, agentConfig.BaseSkills...)
 		agentConfig.NodeName = nodeName

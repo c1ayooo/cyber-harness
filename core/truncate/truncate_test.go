@@ -160,6 +160,51 @@ func TestTail_UTF8Boundary(t *testing.T) {
 	}
 }
 
+// A long line followed by shorter lines must not be dropped whole. Before this
+// regression fix, Tail kept only the short trailing lines (for example an
+// appended "HTTP 200" status line) and left most of the byte budget unused.
+func TestTail_PartialFirstLineBeforeTrailingLines(t *testing.T) {
+	body := strings.Repeat("j", 600)
+	content := body + "\nHTTP 200"
+	r := Tail(content, Options{MaxBytes: 120})
+	if !r.Truncated || r.TruncatedBy != ByBytes {
+		t.Fatalf("expected byte truncation, got truncated=%v by=%s", r.Truncated, r.TruncatedBy)
+	}
+	if len(r.Content) > 120 {
+		t.Fatalf("content %d bytes exceeds budget 120", len(r.Content))
+	}
+	if !strings.HasSuffix(r.Content, "\nHTTP 200") {
+		t.Fatalf("short trailing line lost: %q", r.Content)
+	}
+	if !strings.HasPrefix(r.Content, "jjj") {
+		t.Fatalf("long line was dropped instead of keeping a suffix: %q", r.Content)
+	}
+	if len(r.Content) < 100 {
+		t.Fatalf("byte budget mostly unused: kept %d of 120 bytes", len(r.Content))
+	}
+	if !strings.HasSuffix(content, r.Content) {
+		t.Fatalf("tail content is not a suffix of the original: %q", r.Content)
+	}
+}
+
+func TestTail_PartialFirstLineKeepsUTF8Boundary(t *testing.T) {
+	content := strings.Repeat("中", 100) + "\nHTTP 500"
+	r := Tail(content, Options{MaxBytes: 24})
+	if len(r.Content) > 24 {
+		t.Fatalf("content %d bytes exceeds budget 24", len(r.Content))
+	}
+	if !strings.HasSuffix(r.Content, "\nHTTP 500") {
+		t.Fatalf("short trailing line lost: %q", r.Content)
+	}
+	for i := 0; i < len(r.Content); {
+		_, size := utf8.DecodeRuneInString(r.Content[i:])
+		if size == 0 {
+			t.Fatalf("invalid UTF-8 in %q", r.Content)
+		}
+		i += size
+	}
+}
+
 func TestLine_NoTruncation(t *testing.T) {
 	text, trunc := Line("short", 100)
 	if trunc || text != "short" {

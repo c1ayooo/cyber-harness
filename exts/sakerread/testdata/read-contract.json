@@ -1,0 +1,291 @@
+{
+  "schema": "saker-read-contract/1",
+  "mode": "full",
+  "source": "exts/sakerread default full mode (SAKER_READ_HELP unset): tools.go descriptions + *Args JSON schema + flags mappers",
+  "trailer": {
+    "fields": [
+      "truncated",
+      "dropped",
+      "has_more",
+      "next_cursor"
+    ]
+  },
+  "tools": [
+    {
+      "name": "saker_board",
+      "verb": "board",
+      "description_bytes": 1708,
+      "description_sha256": "aa6874187d9cf6b4447ee1a7acfe71792f6b677c89de05107125a0bb6a22416c",
+      "description": "读取 Saker 账本 board（只读，无参数，不分页）：项目状态、计数与列表。返回 Saker 只读 CLI 文本：每行 type=…，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 是显示预算裁剪；不分页，has_more=false、next_cursor 为空，不能续读。首部 project 含 generated_at；counts 的 goals 行给 total/met/closed/open/needs_review（open=total-met-closed，needs_review 为账本真实总数，不是截断列表长度）；counts 后按可用性给 capacity（free 未设上限时省略）、coordination、run_attention、progress；随后列表行，frontier 另含 premise_out_of_scope、eval_pass（有判定才出现）、eval_reason、last_stop、declared。列表是服务端有界摘要：done 最多 10 行、其余每类最多 20 行；被裁剪的列表输出 type=limits list=\u003clist\u003e shown=\u003cn\u003e total=\u003cm\u003e cut=true，list 取 open/stopped/waiting/running/done/frontier/findings/notes/goals.open/goals.needs_review（未裁剪不输出）。limits 是服务端 top-N、不是显示裁剪，truncated=true 才是显示裁剪。看到 limits 或 truncated 时不要当作全部：完整枚举用 HTTP API /api/intents、/api/facts、/api/changes、/api/graph（limit/cursor 分页）、/api/focus 与 /api/goals；明细续读 saker_facts/saker_changes/saker_focus。board 的 fact/intent 行只是索引，不含正文；摘要、claim_form、applies_to、source_ref 等用 saker_facts 或相应 API 读。非 0 退出返回错误文本（含退出码与 CLI stderr 原因）；缺 Saker 环境、超时或取消也返回明确错误文本，不要当成空结果。仅 Saker 会话可用。",
+      "pagination": {
+        "server_paged": false,
+        "limit_arg": false,
+        "cursor_arg": false
+      },
+      "required": [],
+      "properties": [],
+      "flags": [],
+      "schema": {
+        "properties": {},
+        "additionalProperties": false,
+        "type": "object"
+      }
+    },
+    {
+      "name": "saker_wake",
+      "verb": "wake",
+      "description_bytes": 1240,
+      "description_sha256": "155cacaa264c8f552d66acb0cba786c5c95b070e1d5a85f4a24b88f10e89685c",
+      "description": "读取 Saker 唤醒摘要：一次返回 board、focus、readiness 三段（以 ## board/focus/readiness 分段）。只读，本身不分页（无 limit/cursor）；intent 可选，省略用 SAKER_SELF；无 SAKER_SELF 时 focus/readiness 段给跳过提示。focus 段是默认焦点层（hot+warm，不含 cold；要看 cold 用 saker_focus layer=cold）；readiness 段同 saker_readiness（含顶部 notice；native 不校验原件字节，需校验用 HTTP ?verify_bytes=1）。返回 Saker 只读 CLI 文本：各段每行 type=…，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 是显示预算裁剪，各段独立预算；被裁剪段落后写 type=notice section=\u003cboard|focus|readiness\u003e dropped=\u003cN\u003e，按 section 用对应读工具重读。has_more/next_cursor 来自 focus 段分页（wake 自身无 limit/cursor，游标属于 saker_focus，不能传回 wake）：truncated=true 时不续读；未截断且 has_more=true 时把 next_cursor 原样作为 saker_focus 的 cursor。非 0 退出返回错误文本（含退出码与 CLI stderr 原因）；缺 Saker 环境、超时或取消也返回明确错误文本，不要当成空结果。仅 Saker 会话可用。",
+      "pagination": {
+        "server_paged": false,
+        "limit_arg": false,
+        "cursor_arg": false
+      },
+      "required": [],
+      "properties": [
+        "intent"
+      ],
+      "flags": [
+        "--intent"
+      ],
+      "schema": {
+        "properties": {
+          "intent": {
+            "type": "string",
+            "description": "意图 id；省略时用当前会话意图（SAKER_SELF）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object"
+      }
+    },
+    {
+      "name": "saker_focus",
+      "verb": "focus",
+      "description_bytes": 2156,
+      "description_sha256": "376261fb36bd0d90ad9c897ec28bf3ab73e239a0ba0f40e0f4aeff4aa246e49d",
+      "description": "读取 Saker 当前意图焦点页：事实按 hot/warm/cold 分层，给计数与游标。只读，分页。参数可选：intent（省略用 SAKER_SELF）；layer（hot/warm/cold/focus；省略或 focus=hot+warm 焦点索引、不含 cold，cold 用 layer=cold；输出 layer=focus 可照抄回传）；limit；cursor（上一页 next_cursor 原样传回）。返回 Saker 只读 CLI 文本：每行 type=…，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 是显示预算裁剪，has_more/next_cursor 是服务端分页：truncated=true 时 next_cursor 为空、保持其他参数换小 limit 重试；未截断且 has_more=true 时 next_cursor 原样给 cursor；has_more=false 时忽略 next_cursor（可能只是 watermark）。首行 counts 给各层计数、total 与快照 epoch、seq（0 表示该层无行，不是数据缺失）；total 为当前 layer 行数（focus=hot+warm，cold=cold），非三层之和。行给身份、withdrawn、missing、temperature、reasons；可见行再给 claim_version（断言版本；为 0 或未知时省略，省略不是 0 版本）、record_version（该行在快照里的记录/行修订版本；缺失时省略）、title、summary（最多 240 字符，裁剪时末尾追加省略号并标 summary_truncated=true）、applies_to、observed_at、effective_at。temperature（hot/warm/cold）来自 reasons，说明本任务为何引用该行（required/pinned/reference 为 hot，provenance/same_recorded_entity/same_recorded_scope 为 warm，其余为 cold），不代表该事实为真或已有证据；missing 表示本任务引用但当前快照缺该行，不是「未加载」；没有 applies_to 是作用域未记录，不是整主机已测。withheld=true 的行只给身份、状态、temperature、reasons、withheld_reason、withheld_note，不给 title/summary/claim_version/record_version/applies_to/时间，不是空事实或不存在。非 0 退出返回错误文本（含退出码与 CLI stderr 原因）；缺 Saker 环境、超时或取消也返回明确错误文本，不要当成空结果。仅 Saker 会话可用。",
+      "pagination": {
+        "server_paged": true,
+        "limit_arg": true,
+        "cursor_arg": true
+      },
+      "required": [],
+      "properties": [
+        "intent",
+        "layer",
+        "limit",
+        "cursor"
+      ],
+      "flags": [
+        "--cursor",
+        "--intent",
+        "--layer",
+        "--limit"
+      ],
+      "schema": {
+        "properties": {
+          "intent": {
+            "type": "string",
+            "description": "意图 id；省略时用当前会话意图（SAKER_SELF）"
+          },
+          "layer": {
+            "type": "string",
+            "enum": [
+              "hot",
+              "warm",
+              "cold",
+              "focus"
+            ],
+            "description": "焦点分层，可选 hot、warm、cold、focus；省略或 focus 表示 hot+warm 焦点索引（不含 cold），cold 用 layer=cold"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "每页条数（正整数）；省略或 0 用 CLI 默认页大小"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "上一页的 next_cursor，原样传回以续读下一页；仅 has_more=true 时续读，has_more=false 时忽略"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object"
+      }
+    },
+    {
+      "name": "saker_facts",
+      "verb": "facts",
+      "description_bytes": 6461,
+      "description_sha256": "02c415a62cb999b79538fc162d1875c3b9d13b8f4c15788ee5a6814c422194fa",
+      "description": "读取 Saker 事实（只读）。不带 ids 时列表（q、kind、intent 过滤，limit、cursor 分页）；带 ids 时按 id 读详情（fact_meta 元数据、fact_doc 正文、fact_evidence 证据 id）；ids 模式忽略列表参数，trailer 的 has_more=false、next_cursor 为空。单 id 详情用 doc_offset/doc_limit（正文字节窗口）、evidence_offset/evidence_limit（证据 id 窗口）。ids 模式可按显式版本读历史：加 claim_version（断言版本）或 record_version（记录/行版本），两者互斥且只允许恰好一个 ids；0、负数、非整数或同时给会报错。省略或给当前版本时仍走当前投影：会话对当前已撤回/更正的记录仍返回 withheld，不展示正文；claim_version 小于当前断言时读该断言在历史中的最后一行（含当时标题等），record_version 小于当前记录时读该精确记录行（可读当前断言被撤回/更正前的正文）。历史结果先输出 type=fact_version 行（fact、historical、selection、claim_version、record_version、current_claim_version、current_record_version、claim_hash；给了哪个选择器就带对应的 requested_*），再给所选版本的 fact/evidence 与原有详情；selected 的 claim_version/record_version 不是 current_*。历史行按原值返回，不回退当前、不用当前改写；未知版本 404 并说明，不把当前值填进未知。历史版本只供核对当时依据，不构成本轮当前前提；核验记录仍只有操作员可读。列表首行固定 type=page，给 scope=facts、q/kind/intent、total、epoch、seq（零结果也输出，total=0）。列表行带 claim_version（断言版本）；summary 最多 80 字符，裁剪时 summary_truncated=true；列表行与详情头另给 confidence_state（not_recorded|declared|legacy_unrecorded）、proof 与 proof_state。ids 详情头在 claim_version 旁另给 record_version（当前记录/行修订版本；取 /api/facts/{id} 顶层 version，不是快照 epoch/seq，也不是 claim_version）。可见的列表行与详情 head（含多 id 预览）的 evidence 是已登记证据数；若该行保留未确认全部登记的可解析文件声明路径集合（不含缺失文件/URL/artifact 引用），另给 declared_evidence=N（保留的声明原件数，不是未登记数、也不是完整声明集合；其中可能已有登记项）、evidence_incomplete=true 与 evidence_note（具体未登记项账本未记录，无法确定）；列表/详情头不返回声明路径或正文，未登记证据不进入证据窗口。evidence=0 且有 declared_evidence 不是「没有证据」；不要用 evidence 与 declared_evidence 相减推断未登记数量；声明原件未登记完可能尚未收口或保全失败。缺失文件、URL、artifact 等无已登记原件的引用另给 refs_count=N 与 refs=\u003c逗号分隔的 file:\u003clocator\u003e|url:\u003clocator\u003e|artifact:\u003clocator\u003e，按 wire 顺序；连接后超过 400 字符时截断并给 refs_truncated=true（refs_count 仍为全量）；无 refs 不输出；withheld 行不输出 refs，未遮罩的 withdrawn 行（操作员/显式历史读）仍按其 refs 输出；refs 不计入 evidence，不是「没有证据」，也不是完整保全的证明。列表行与详情头的 withdrawn、confidence_state、proof_state 以读投影为准，旧投影缺这些字段才回退派生；withdrawn=true 而投影没有 withdrawn_at 时留空，不推断时间。续读以 has_more 为准：has_more=false 时忽略 next_cursor（可能仍是 watermark），不要续读。单个 id 默认自动分页到预算内：按 next_offset 传 doc_offset 或 evidence_offset；只带 doc 返回正文窗口、只带 evidence 返回证据窗口，同给时都返回；元数据与 fact_meta 始终返回；offset/next_offset 分别是正文（已归一换行/制表符）字节偏移与证据 id 条数偏移，limit 是上限。fact_meta 给完整摘要（最多 400 字符，裁剪时 summary_truncated=true）、claim_form 空=未声明（不默认 observation）、applies_to（kind:value 或空）、entity_ref、observed_at/effective_at（空=未提供）、source_ref、severity、tags；时间为空不是 0 或当前时间。fact_meta 在 refs 非空时末尾追加同一组 refs_count/refs/refs_truncated（列表行同口径）。显式传任一 evidence 参数时，fact_evidence 后给 type=evidence 行（证据元数据；当前会话不可见时 unavailable=true，不暴露隐藏原件）；放不下时 type=notice 说明只给部分证据，改用更小 evidence 窗口或 HTTP；默认自动页只给证据 id。单条证据超预算时 fact_evidence 带 blocked=true、has_more=true、next_offset 为空：该阻塞证据未展示，需 HTTP 或读原件；若 offset+1 后还有证据，用 evidence_offset=\u003coffset+1\u003e 续读，不要循环同一 offset；没有后续则不再续读。默认读取当前版本，续读核对 fact 行的 claim_version（断言版本），变化时从 offset=0 重读；record_version 是当前记录版本，claim_version 是断言版本，两者不是同一计数。显式版本读取不改变默认当前语义：历史结果带 historical=true，当前版本的 fact 行仍按当前遮罩处理。withheld=true 的 fact 行只给身份、撤回状态与原因，不是空事实或不存在，也没有字段窗口。多个 id 整批原子：任一 id 失败即整批失败、不返回部分结果，错误文本含失败 id；要部分结果逐个传 id。多个 id 只给有界预览，读完须单独传该 id；多 id 预览整页 truncated=true 时拆批/逐个传 id（ids 忽略 limit，不是服务端分页）；单 id 记录本身超预算时不建议拆 ids，用字段窗口续读或 HTTP/原件。返回 Saker 只读 CLI 文本：每行 type=…，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 是显示预算裁剪，has_more/next_cursor 是服务端分页：列表模式 truncated=true 时 next_cursor 为空、换小 limit 重试；未截断且 has_more=true 时 next_cursor 原样给 cursor；has_more=false 时忽略 next_cursor（可能仍是 watermark）。ids 模式无服务端分页（has_more=false、next_cursor 为空）。非 0 退出返回错误文本（含退出码与 CLI stderr 原因）；缺 Saker 环境、超时或取消也返回明确错误文本，不要当成空结果。仅 Saker 会话可用。",
+      "pagination": {
+        "server_paged": true,
+        "limit_arg": true,
+        "cursor_arg": true,
+        "detail_windows": [
+          "doc_offset",
+          "doc_limit",
+          "evidence_offset",
+          "evidence_limit"
+        ]
+      },
+      "required": [],
+      "properties": [
+        "ids",
+        "q",
+        "kind",
+        "intent",
+        "limit",
+        "cursor",
+        "doc_offset",
+        "doc_limit",
+        "evidence_offset",
+        "evidence_limit",
+        "claim_version",
+        "record_version"
+      ],
+      "flags": [
+        "--claim-version",
+        "--cursor",
+        "--doc-limit",
+        "--doc-offset",
+        "--evidence-limit",
+        "--evidence-offset",
+        "--ids",
+        "--intent",
+        "--kind",
+        "--limit",
+        "--q",
+        "--record-version"
+      ],
+      "schema": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "description": "事实 id 的字符串数组；传入时按 id 逐个读取详情，此时忽略 q/kind/intent/limit/cursor；任一 id 失败整批失败"
+          },
+          "q": {
+            "type": "string",
+            "description": "关键词过滤"
+          },
+          "kind": {
+            "type": "string",
+            "description": "事实类型过滤"
+          },
+          "intent": {
+            "type": "string",
+            "description": "来源意图 id"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "每页条数（正整数）；省略或 0 用 CLI 默认页大小"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "上一页的 next_cursor，原样传回以续读下一页；仅 has_more=true 时续读，has_more=false 时忽略"
+          },
+          "doc_offset": {
+            "type": "integer",
+            "description": "单个 id 的正文起始字节偏移（非负整数；仅与恰好一个 ids 元素一起用；带任一 doc 参数只返回正文窗口）"
+          },
+          "doc_limit": {
+            "type": "integer",
+            "description": "单个 id 本次返回正文字节上限（非负整数；0 表示按页面预算自动；实际可能更小）"
+          },
+          "evidence_offset": {
+            "type": "integer",
+            "description": "单个 id 的证据 id 列表起始下标（非负整数；仅与恰好一个 ids 元素一起用；带任一 evidence 参数只返回证据窗口并输出 type=evidence 行）"
+          },
+          "evidence_limit": {
+            "type": "integer",
+            "description": "单个 id 本次返回证据 id 个数上限（非负整数；0 表示按页面预算自动；实际可能更小；显式窗口输出 type=evidence 行）"
+          },
+          "claim_version": {
+            "type": "integer",
+            "description": "按断言版本读取历史版本（从 1 开始；仅与恰好一个 ids 元素一起用；与 record_version 互斥；省略读当前；0/负数/非整数报错；当前断言版本仍走当前遮罩，未知版本 404 不回退）"
+          },
+          "record_version": {
+            "type": "integer",
+            "description": "按记录/行版本读取历史版本（从 1 开始；仅与恰好一个 ids 元素一起用；与 claim_version 互斥；省略读当前；0/负数/非整数报错；当前记录版本仍走当前遮罩，未知版本 404 不回退）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object"
+      }
+    },
+    {
+      "name": "saker_changes",
+      "verb": "changes",
+      "description_bytes": 1431,
+      "description_sha256": "664d71033697097253b1191b8218b41d87df6978d7ebf9d2bfbd5d9f6af7ce21",
+      "description": "读取 Saker 变更页：先给当前窗口（epoch、seq、pending），再给 watermark 之后的变更。只读，分页。参数可选：since（非负 watermark，省略从头）、limit、cursor（原样传回 next_cursor）。返回 Saker 只读 CLI 文本：每行 type=…，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 是显示预算裁剪，has_more/next_cursor 是服务端分页：truncated=true 时 next_cursor 为空、保持其他参数换小 limit 重试；未截断且 has_more=true 时 next_cursor 原样给 cursor；has_more=false 时忽略 next_cursor（可能只是 watermark）。每行 change 另含（有值才出现）fields（逗号分隔的改动字段名）、tx（事务）、reason（原因）；fields 裁到 80 字符时带 fields_truncated=true。行里的 version 是该事件写行后的记录版本（事件版本），不是当前记录的 record_version，也不是断言的 claim_version；当前记录版本用 saker_facts ids 或 saker_focus 的 record_version，断言版本用 saker_facts/saker_focus 的 claim_version。变更行不打印字段值或 title：要看值或标题，用 saker_facts 按 id 读对应事实（或 HTTP）。非 0 退出返回错误文本（含退出码与 CLI stderr 原因）；缺 Saker 环境、超时或取消也返回明确错误文本，不要当成空结果。仅 Saker 会话可用。",
+      "pagination": {
+        "server_paged": true,
+        "limit_arg": true,
+        "cursor_arg": true
+      },
+      "required": [],
+      "properties": [
+        "since",
+        "limit",
+        "cursor"
+      ],
+      "flags": [
+        "--cursor",
+        "--limit",
+        "--since"
+      ],
+      "schema": {
+        "properties": {
+          "since": {
+            "type": "integer",
+            "description": "非负整数 watermark（seq）；只看该 watermark 之后的变更，省略表示从头读取"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "每页条数（正整数）；省略或 0 用 CLI 默认页大小"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "上一页的 next_cursor，原样传回以续读下一页；仅 has_more=true 时续读，has_more=false 时忽略"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object"
+      }
+    },
+    {
+      "name": "saker_readiness",
+      "verb": "readiness",
+      "description_bytes": 2096,
+      "description_sha256": "43b9d2b46bfd993f33193f92ebdbc2b9e6541d6ca5d0558f720f804825d6b9e2",
+      "description": "读取 Saker 当前意图的前提就绪情况：每个 premise 的状态、完整性与原因。只读，不分页；intent 可选，省略用 SAKER_SELF。返回 Saker 只读 CLI 文本：每行 type=…，末尾固定四行 trailer：truncated=…、dropped=…、has_more=…、next_cursor=…。truncated/dropped 是显示预算裁剪；不分页，has_more=false、next_cursor 为空，不能续读。首行 readiness 给 intent、target_entity_refs、premises（前提总数）；随后顶部 notice 说明无分页/游标：truncated=true 或 dropped\u003e0 时内容不完整，不要据此断言全部前提，改用 HTTP GET /api/intents/\u003cid\u003e/readiness 读全部前提。native 不校验原件字节：带已登记证据时 integrity=not_checked 表示未校验（不是通过），字节校验用 HTTP ?verify_bytes=1 或读原件。premise 行给 id、status、integrity、evidence（已登记证据数）、title、observed_at/effective_at、entity_ref、scope、reason、notice；claim_version 为 0 或未知省略，premise_out_of_scope=true 仅跨目标前提；若保留未确认全部登记的可解析文件声明路径集合（不含缺失文件/URL/artifact 引用），另给 declared_evidence=N（保留的声明原件数，不是未登记数、也不是完整声明集合；其中可能已有登记项）、evidence_incomplete=true、evidence_note（具体未登记项账本未记录，无法确定；可能尚未收口或保全失败）；未确认保全的声明不计入 integrity 通过；recorded 行有缺失文件/URL/artifact 等无原件引用时给 refs_count/refs/refs_truncated（同 facts 口径：逗号分隔 file:/url:/artifact:，400 字符截断；不计入 evidence；withdrawn/missing 行不输出）；review_id/verifier_run 仅在当前断言存在有效通过核验时出现，缺失不等于未核验或未通过，这里只给核验引用，不提供核验正文。非 0 退出返回错误文本（含退出码与 CLI stderr 原因）；缺 Saker 环境、超时或取消也返回明确错误文本，不要当成空结果。仅 Saker 会话可用。",
+      "pagination": {
+        "server_paged": false,
+        "limit_arg": false,
+        "cursor_arg": false
+      },
+      "required": [],
+      "properties": [
+        "intent"
+      ],
+      "flags": [
+        "--intent"
+      ],
+      "schema": {
+        "properties": {
+          "intent": {
+            "type": "string",
+            "description": "意图 id；省略时用当前会话意图（SAKER_SELF）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object"
+      }
+    }
+  ]
+}

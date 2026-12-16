@@ -129,6 +129,31 @@ func TestLargeShellOutputRemainsReadableAfterBufferEviction(t *testing.T) {
 	}
 }
 
+// A single huge line followed by a short status line (the common `curl -w`
+// shape) used to keep only the status line: the complete-line tail cap dropped
+// the long line before adding the marker and the saved-file hint. The tail
+// budget must still carry the end of the long line plus the trailing line.
+func TestLargeSingleLineWithTrailingStatusKeepsBodySuffix(t *testing.T) {
+	dir := t.TempDir()
+	bash := NewBashTool(dir, 10, nil)
+	defer bash.Close()
+	body := "BODY-" + strings.Repeat("x", 70000) + "-END"
+	result, err := bash.RunForegroundTool(t.Context(), "printf '%s\\nHTTP 200' '"+body+"'", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := coretool.ResultText(result)
+	if !strings.Contains(text, "-END") || !strings.Contains(text, "HTTP 200") {
+		t.Fatalf("trailing body/status lost: %d bytes", len(text))
+	}
+	if !strings.Contains(text, "[truncated: showing lines") {
+		t.Fatalf("missing truncation marker: %d bytes", len(text))
+	}
+	if len(text) < 50<<10 || len(text) > 60<<10 {
+		t.Fatalf("tail budget not used as expected: %d bytes", len(text))
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Test helpers
 // ---------------------------------------------------------------------------
