@@ -2,12 +2,13 @@
 
 > **4zrcin fork.** This repository is [4zrcin](https://github.com/c1ayooo/4zrcin)'s
 > harness, published at [c1ayooo/cyber-harness](https://github.com/c1ayooo/cyber-harness).
-> It is the `saker/fixes` branch of
-> [kksty/cyber-harness](https://github.com/kksty/cyber-harness) at `205939c`,
+> It carries the `saker/fixes` branch of
+> [kksty/cyber-harness](https://github.com/kksty/cyber-harness)
+> through `7cb047b1` (merged 2026-12-16),
 > plus the 4zrcin additions recorded as patches 35-47 in
-> [Local patches](#local-patches). Everything above them is the Saker fork as
-> published: to take a newer upstream, fast-forward `205939c` to the new
-> `saker/fixes` head and re-apply the eleven patches. They were numbered 33-43
+> [Local patches](#local-patches). Taking a newer upstream means merging the
+> new `saker/fixes` head into `master` and resolving the conflicts as
+> [Merge history](#merge-history) records. The patch numbers were 33-43
 > until the 2026-12-14 sync brought upstream's own 33 and 34, so commits
 > published before it cite the old numbers. Every engine module the
 > build needs resolves to the project's own mirrors (patch 37), so no step of a
@@ -33,8 +34,8 @@ Changing that configuration alone does not change the scan executable.
 | How do I verify the checkout and identify a build? | [Tests](#tests) and [build and deploy](#build-and-deploy) |
 
 > **4zrcin fork.** The sections above describe the Saker fork's checkout. Here
-> `origin` is `c1ayooo/cyber-harness`, and its `master` is `saker/fixes` at
-> `205939c` plus patches 35–46 (the note at the top).
+> `origin` is `c1ayooo/cyber-harness`, and its `master` is the Saker fork
+> through `7cb047b1` plus patches 35–47 (the note at the top).
 
 ## Sync upstream
 
@@ -120,6 +121,36 @@ tree, the control plane's build, vet and unit packages pass, and the six
 harness-backed tests that fail fail the same way against binaries built from
 the previous head. All 21 AOP files and the IOA protocol source still match
 the control plane's vendored copies.
+
+On 2026-12-16, upstream `saker/fixes` at `7cb047b1` was merged into the 4zrcin
+fork: 22 commits in four groups — `exts/sakerread` (the Saker read-only ledger
+CLI exposed as agent tools with the layered `saker_facts` contract and
+`saker_help`), `tools/contracteval` (the read-only contract evaluation suite
+and the single-item corrections paging contract), tool-result display
+truncation that keeps the result head and tail across a partial line boundary
+(`agent/tool_result_display.go`, `core/truncate`), and model detection that
+reports the actually served model with the model-settings web UI. No new
+numbered Saker patches, so the 4zrcin patch numbers are unchanged. Conflict:
+`cmd/cyber-scan/profile.go` only, both sides' import block plus the pty
+composition line; the fork keeps `ptyext.New(ptyOptions...)` beside the
+upstream comment block. The fork does not compose `exts/sakerread` at all
+(commit `ebc104c7`): its six tools resolve `$SAKER_BIN` from a per-turn
+ToolEnv only a Saker turn supplies — 4zrcin's ledger is the control plane's
+own — and on the 4z tool surface the extra descriptions push `exts/jev`'s
+serialized capabilities past the 32 KiB observation budget, so
+`TestJEVProfileStreamingCompilationRuntimeAndProtocolEvents` fails with
+`declaration_failed` on the composed default and passes with
+`CYBER_EXCLUDE_TOOLS=sakerread` (verified against the pre-merge head
+`3b4515a0`, where the test passes composed). The composition follows patch
+16's pattern: no link, pinned by `TestProfileDoesNotLinkSakerreadLedgerCLI`;
+upstream's `TestExcludedSakerReadRemovesReadOnlyTools` was rewritten to the
+fork contract (the default session profile must not compose the six tools;
+the exclusion path must leave unrelated tools intact). `go build ./...` and
+`go vet` pass on the root module; `go test -count=1` passes `agent`,
+`agent/provider`, `core/truncate`, `exts/sakerread`, `pkg/web/api` and
+`tools/terminal` without tags, `tools/contracteval`, and `cmd/cyber-scan`
+with the scan-node tags (`forceposix emptytemplates noembed osusergo netgo
+sqlite`, `CGO_ENABLED=0`).
 
 ## Local patches
 
