@@ -223,9 +223,20 @@ func TestToolDescriptionsPinTheReadContractClarifications(t *testing.T) {
 		},
 		factsToolName: {
 			"可见的列表行与详情 head（含多 id 预览）的 evidence 是已登记证据数",
-			"另给 declared_evidence=N（整份声明原件数，不是未登记数；其中可能已有登记项）、evidence_incomplete=true 与 evidence_note（具体未登记项账本未记录，无法确定）",
+			"另给 declared_evidence=N（保留的声明原件数，不是未登记数、也不是完整声明集合；其中可能已有登记项）、evidence_incomplete=true 与 evidence_note（具体未登记项账本未记录，无法确定）",
 			"evidence=0 且有 declared_evidence 不是「没有证据」",
 			"不要用 evidence 与 declared_evidence 相减推断未登记数量",
+			// refs are citations without registered originals, distinct from the
+			// retained resolvable-file declaration set; the count is full, the
+			// joined list clips at 400 runes, and withheld rows expose none.
+			"缺失文件、URL、artifact 等无已登记原件的引用另给 refs_count=N 与 refs=<逗号分隔的 file:<locator>|url:<locator>|artifact:<locator>，按 wire 顺序",
+			"连接后超过 400 字符时截断并给 refs_truncated=true（refs_count 仍为全量）",
+			"withheld 行不输出 refs，未遮罩的 withdrawn 行（操作员/显式历史读）仍按其 refs 输出",
+			"refs 不计入 evidence",
+			// The CLI renders wire-derived state preferentially; legacy fallback
+			// only applies to old projections, and withdrawn_at is never invented.
+			"列表行与详情头的 withdrawn、confidence_state、proof_state 以读投影为准，旧投影缺这些字段才回退派生",
+			"withdrawn=true 而投影没有 withdrawn_at 时留空，不推断时间",
 		},
 		changesToolName: {
 			"行里的 version 是该事件写行后的记录版本（事件版本），不是当前记录的 record_version，也不是断言的 claim_version",
@@ -233,7 +244,8 @@ func TestToolDescriptionsPinTheReadContractClarifications(t *testing.T) {
 			"断言版本用 saker_facts/saker_focus 的 claim_version",
 		},
 		readinessToolName: {
-			"另给 declared_evidence=N（整份声明原件数，不是未登记数；其中可能已有登记项）、evidence_incomplete=true、evidence_note（具体未登记项账本未记录，无法确定；可能尚未收口或保全失败）",
+			"另给 declared_evidence=N（保留的声明原件数，不是未登记数、也不是完整声明集合；其中可能已有登记项）、evidence_incomplete=true、evidence_note（具体未登记项账本未记录，无法确定；可能尚未收口或保全失败）",
+			"recorded 行有缺失文件/URL/artifact 等无原件引用时给 refs_count/refs/refs_truncated（同 facts 口径：逗号分隔 file:/url:/artifact:，400 字符截断；不计入 evidence；withdrawn/missing 行不输出）",
 			"未确认保全的声明不计入 integrity 通过",
 			"review_id/verifier_run 仅在当前断言存在有效通过核验时出现，缺失不等于未核验或未通过，这里只给核验引用，不提供核验正文",
 		},
@@ -267,9 +279,9 @@ var fullDescriptionBaseline = []struct {
 	{boardToolName, 1708, "aa6874187d9cf6b4447ee1a7acfe71792f6b677c89de05107125a0bb6a22416c"},
 	{wakeToolName, 1240, "155cacaa264c8f552d66acb0cba786c5c95b070e1d5a85f4a24b88f10e89685c"},
 	{focusToolName, 2156, "376261fb36bd0d90ad9c897ec28bf3ab73e239a0ba0f40e0f4aeff4aa246e49d"},
-	{factsToolName, 5579, "2d4000f848caf476df84356c9724db1dec1dc92b81e9a879ea46643b234a4a12"},
+	{factsToolName, 6461, "02c415a62cb999b79538fc162d1875c3b9d13b8f4c15788ee5a6814c422194fa"},
 	{changesToolName, 1431, "664d71033697097253b1191b8218b41d87df6978d7ebf9d2bfbd5d9f6af7ce21"},
-	{readinessToolName, 1780, "dc39c37acd66733ffc1c1176b6d52bfd12f4e805ff708a82a9c68d415435adab"},
+	{readinessToolName, 2096, "43b9d2b46bfd993f33193f92ebdbc2b9e6541d6ca5d0558f720f804825d6b9e2"},
 }
 
 // The default surface is the A arm of the A/B: six read tools, no saker_help,

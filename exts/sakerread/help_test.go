@@ -256,6 +256,9 @@ func TestLayeredFactsDescriptionKeepsHonestySemantics(t *testing.T) {
 		"evidence 是已登记证据数",
 		"evidence=0 且有 declared_evidence 不是「没有证据」",
 		"具体未登记项账本未记录、无法确定",
+		// refs are citations without registered originals, separate from the
+		// retained declaration-path set; withheld rows expose none.
+		"refs_count/refs", "refs_truncated", "不计入 evidence", "withheld 行不给、未遮罩的 withdrawn 行仍给",
 		// record_version is the current record/row revision; claim_version stays
 		// the assertion version. Source provenance states and the undeclared
 		// claim_form are visible on the same read surface.
