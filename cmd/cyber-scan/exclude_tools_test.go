@@ -100,17 +100,20 @@ func TestExcludedSubagentKeepsEngineComposition(t *testing.T) {
 	}
 }
 
-// A session profile composes the six Saker read-only tools by default; excluding
-// "sakerread" removes that model-facing surface for a control group while the
-// rest of the session tools (and the CLI the shell can still call) stay.
+// The fork session profile never composes the six Saker read-only tools: they
+// resolve $SAKER_BIN from a per-turn ToolEnv only a Saker turn supplies, and on
+// the 4z tool surface their descriptions exceed exts/jev's observation budget
+// (FORK.md merge history, 2026-12-16). Excluding "sakerread" must still leave
+// the rest of the session tools (and the shell the CLI fallback would use)
+// untouched.
 func TestExcludedSakerReadRemovesReadOnlyTools(t *testing.T) {
 	readTools := []string{"saker_board", "saker_wake", "saker_focus", "saker_facts", "saker_changes", "saker_readiness"}
 
 	t.Setenv(excludeToolsEnv, "")
 	_, defRuntime := loadCyberScan(t, minimalConfig(&agentsession.Config{}))
 	for _, name := range readTools {
-		if !hasTool(defRuntime, name) {
-			t.Fatalf("the default session profile must compose %s", name)
+		if hasTool(defRuntime, name) {
+			t.Fatalf("the fork session profile must not compose %s", name)
 		}
 	}
 
