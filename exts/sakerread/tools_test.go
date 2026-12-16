@@ -1,0 +1,609 @@
+package sakerread
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	coretool "github.com/chainreactors/cyber/core/tool"
+)
+
+// readToolNames is defined in tools.go: the six CLI read verbs are production
+// knowledge (registration order and saker_help topics), not test-only data.
+// saker_help is not a read verb and is not part of that list.
+
+func toolsByName(t *testing.T, tools []coretool.Tool) map[string]coretool.Tool {
+	t.Helper()
+	out := make(map[string]coretool.Tool, len(tools))
+	for _, tool := range tools {
+		if _, exists := out[tool.Name()]; exists {
+			t.Fatalf("duplicate tool %q", tool.Name())
+		}
+		out[tool.Name()] = tool
+	}
+	return out
+}
+
+func TestToolsExposeTheReadOnlyContract(t *testing.T) {
+	tools := newTools(func(context.Context, commandRequest) processResult {
+		return processResult{stdout: "ok\n"}
+	}, time.Second)
+	total := 0
+	defer func() { t.Logf("six tool descriptions: %d bytes total", total) }()
+
+	byName := toolsByName(t, tools)
+	if len(byName) != len(readToolNames) {
+		t.Fatalf("registered %d tools, want %d", len(byName), len(readToolNames))
+	}
+	for _, name := range readToolNames {
+		tool, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing tool %q", name)
+		}
+		definition := tool.Definition()
+		if definition == nil || definition.Name != name || definition.Type != "function" {
+			t.Fatalf("%s definition = %#v", name, definition)
+		}
+		if definition.Description != tool.Description() || strings.TrimSpace(tool.Description()) == "" {
+			t.Fatalf("%s description does not match its definition", name)
+		}
+		if definition.InputSchema == nil {
+			t.Fatalf("%s has no input schema", name)
+		}
+		total += len(tool.Description())
+		t.Logf("%s description: %d bytes", name, len(tool.Description()))
+		for _, want := range []string{"只读", "type=…", "truncated", "dropped", "has_more", "next_cursor", "错误文本", "仅 Saker 会话可用"} {
+			if !strings.Contains(tool.Description(), want) {
+				t.Errorf("%s description is missing %q", name, want)
+			}
+		}
+		for _, forbidden := range []string{"curl", "bash", "Authorization", "Bearer", "令牌"} {
+			if strings.Contains(tool.Description(), forbidden) {
+				t.Errorf("%s description carries %q; the tool description should stay self-contained", name, forbidden)
+			}
+		}
+	}
+}
+
+// TestToolDescriptionsStateTheReadContractV2 pins the model-visible clauses
+// read-contract-v2 adds: the focus default layer, withheld/missing rows and the
+// omitted-zero claim version, the facts page line and evidence window, blocked
+// continuation and atomic multi-id failure, changes fields/tx/reason, the
+// readiness total/notice/not_checked/verify_bytes split, board top-N vs limits
+// and API enumeration, and the wake section notices and cursor ownership. Each
+// description is the only place the model learns these rules before it calls
+// the CLI; a missing clause is how a cut page reads as the whole ledger, a
+// blocked evidence id reads as retryable at the same offset, or a multi-id
+// failure reads as a partial result. The later goal/pending-evidence/focus/
+// review/version clarifications are pinned by the test below.
+func TestToolDescriptionsStateTheReadContractV2(t *testing.T) {
+	want := map[string][]string{
+		boardToolName: {
+			"project 含 generated_at",
+			"capacity（free 未设上限时省略）",
+			"coordination、run_attention、progress",
+			"premise_out_of_scope、eval_pass（有判定才出现）、eval_reason、last_stop、declared",
+			"done 最多 10 行、其余每类最多 20 行",
+			"type=limits list=<list> shown=<n> total=<m> cut=true",
+			"open/stopped/waiting/running/done/frontier/findings/notes",
+			"goals.open/goals.needs_review",
+			"未裁剪不输出",
+			"limits 是服务端 top-N、不是显示裁剪",
+			"truncated=true 才是显示裁剪",
+			"完整枚举用 HTTP API /api/intents、/api/facts、/api/changes、/api/graph",
+			"/api/focus",
+			"/api/goals",
+			"saker_facts/saker_changes/saker_focus",
+		},
+		wakeToolName: {
+			"focus 段是默认焦点层（hot+warm，不含 cold",
+			"readiness 段同 saker_readiness",
+			"?verify_bytes=1",
+			"type=notice section=<board|focus|readiness> dropped=<N>",
+			"游标属于 saker_focus，不能传回 wake",
+			"把 next_cursor 原样作为 saker_focus 的 cursor",
+		},
+		focusToolName: {
+			"layer（hot/warm/cold/focus；省略或 focus=hot+warm 焦点索引、不含 cold，cold 用 layer=cold；输出 layer=focus 可照抄回传）",
+			"首行 counts 给各层计数、total 与快照 epoch、seq",
+			"0 表示该层无行，不是数据缺失",
+			"withdrawn、missing、temperature、reasons",
+			"claim_version（断言版本；为 0 或未知时省略，省略不是 0 版本）",
+			"record_version（该行在快照里的记录/行修订版本；缺失时省略）",
+			"summary（最多 240 字符，裁剪时末尾追加省略号并标 summary_truncated=true）",
+			"withheld=true 的行只给身份、状态、temperature、reasons、withheld_reason、withheld_note",
+			"不给 title/summary/claim_version/record_version/applies_to/时间",
+			"不是空事实或不存在",
+		},
+		factsToolName: {
+			"不带 ids 时列表",
+			"带 ids 时按 id 读详情",
+			"fact_meta 元数据、fact_doc 正文、fact_evidence 证据 id",
+			"列表首行固定 type=page",
+			"scope=facts、q/kind/intent、total、epoch、seq",
+			"零结果也输出，total=0",
+			"行带 claim_version",
+			"summary 最多 80 字符，裁剪时 summary_truncated=true",
+			"列表行与详情头另给 confidence_state（not_recorded|declared|legacy_unrecorded）、proof 与 proof_state",
+			"ids 详情头在 claim_version 旁另给 record_version（当前记录/行修订版本",
+			"claim_form 空=未声明（不默认 observation）",
+			"declared_evidence=N",
+			"evidence_incomplete=true",
+			"evidence_note",
+			"has_more=false 时忽略 next_cursor（可能仍是 watermark）",
+			"fact_meta 给完整摘要（最多 400 字符，裁剪时 summary_truncated=true）、claim_form 空=未声明（不默认 observation）、applies_to（kind:value 或空）、entity_ref、observed_at/effective_at（空=未提供）、source_ref、severity、tags",
+			"时间为空不是 0 或当前时间",
+			"fact_evidence 后给 type=evidence 行",
+			"unavailable=true",
+			"默认自动页只给证据 id",
+			"fact_evidence 带 blocked=true、has_more=true、next_offset 为空",
+			"evidence_offset=<offset+1>",
+			"不要循环同一 offset",
+			"多个 id 整批原子：任一 id 失败即整批失败、不返回部分结果，错误文本含失败 id",
+			"要部分结果逐个传 id",
+			"withheld=true 的 fact 行只给身份、撤回状态与原因",
+			"claim_version（断言版本）或 record_version（记录/行版本），两者互斥且只允许恰好一个 ids",
+			"type=fact_version",
+			"historical、selection、claim_version、record_version、current_claim_version、current_record_version、claim_hash",
+			"历史行按原值返回，不回退当前",
+			"历史版本只供核对当时依据，不构成本轮当前前提；核验记录仍只有操作员可读",
+			"next_offset",
+		},
+		changesToolName: {
+			"当前窗口（epoch、seq、pending）",
+			"fields（逗号分隔的改动字段名）、tx（事务）、reason（原因）",
+			"fields 裁到 80 字符时带 fields_truncated=true",
+			"行里的 version 是该事件写行后的记录版本（事件版本），不是当前记录的 record_version，也不是断言的 claim_version",
+			"当前记录版本用 saker_facts ids 或 saker_focus 的 record_version",
+			"断言版本用 saker_facts/saker_focus 的 claim_version",
+			"变更行不打印字段值或 title",
+			"用 saker_facts 按 id 读对应事实",
+		},
+		readinessToolName: {
+			"首行 readiness 给 intent、target_entity_refs、premises（前提总数）",
+			"顶部 notice 说明无分页/游标",
+			"truncated=true 或 dropped>0",
+			"改用 HTTP GET /api/intents/<id>/readiness 读全部前提",
+			"integrity=not_checked 表示未校验（不是通过）",
+			"HTTP ?verify_bytes=1",
+			"claim_version 为 0 或未知省略",
+			"premise_out_of_scope=true 仅跨目标前提",
+			"evidence（已登记证据数）",
+			"declared_evidence=N",
+			"evidence_incomplete=true",
+			"evidence_note",
+			"review_id/verifier_run 仅在当前断言存在有效通过核验时出现",
+		},
+	}
+	byName := toolsByName(t, newTools(nil, time.Second))
+	for _, name := range readToolNames {
+		tool, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing tool %q", name)
+		}
+		for _, token := range want[name] {
+			if !strings.Contains(tool.Description(), token) {
+				t.Errorf("%s description is missing v2 contract clause %q", name, token)
+			}
+		}
+	}
+}
+
+// TestToolDescriptionsPinTheReadContractClarifications pins the model-visible
+// sentences added after the read-contract-v2 round while field names stay the
+// same: goal counts come from the ledger while the goal lists are cut and
+// type=limits names goals.open/goals.needs_review; board rows are an index
+// rather than full fact text; temperature is a per-task reference reason (not
+// truth or evidence), missing is an absent snapshot row (not an unloaded page)
+// and an absent applies_to is unrecorded scope (not a tested whole host);
+// declared_evidence is the whole declared-original count (not a pending count)
+// and evidence=0 with declared_evidence is not "no evidence"; the note says the
+// per-path gap is not recorded; readiness review
+// references exist only for a valid passing proof of the current assertion and
+// their absence is not a verdict; and a change row's version is the ledger
+// record version, not the assertion's claim_version. Each clause is the only
+// place the model hears it before reading the CLI output.
+func TestToolDescriptionsPinTheReadContractClarifications(t *testing.T) {
+	want := map[string][]string{
+		boardToolName: {
+			"counts 的 goals 行给 total/met/closed/open/needs_review（open=total-met-closed，needs_review 为账本真实总数，不是截断列表长度）",
+			"list 取 open/stopped/waiting/running/done/frontier/findings/notes/goals.open/goals.needs_review",
+			"/api/focus 与 /api/goals",
+			"board 的 fact/intent 行只是索引，不含正文；摘要、claim_form、applies_to、source_ref 等用 saker_facts 或相应 API 读",
+		},
+		focusToolName: {
+			"temperature（hot/warm/cold）来自 reasons，说明本任务为何引用该行（required/pinned/reference 为 hot，provenance/same_recorded_entity/same_recorded_scope 为 warm，其余为 cold），不代表该事实为真或已有证据",
+			"missing 表示本任务引用但当前快照缺该行，不是「未加载」",
+			"没有 applies_to 是作用域未记录，不是整主机已测",
+		},
+		factsToolName: {
+			"可见的列表行与详情 head（含多 id 预览）的 evidence 是已登记证据数",
+			"另给 declared_evidence=N（保留的声明原件数，不是未登记数、也不是完整声明集合；其中可能已有登记项）、evidence_incomplete=true 与 evidence_note（具体未登记项账本未记录，无法确定）",
+			"evidence=0 且有 declared_evidence 不是「没有证据」",
+			"不要用 evidence 与 declared_evidence 相减推断未登记数量",
+			// refs are citations without registered originals, distinct from the
+			// retained resolvable-file declaration set; the count is full, the
+			// joined list clips at 400 runes, and withheld rows expose none.
+			"缺失文件、URL、artifact 等无已登记原件的引用另给 refs_count=N 与 refs=<逗号分隔的 file:<locator>|url:<locator>|artifact:<locator>，按 wire 顺序",
+			"连接后超过 400 字符时截断并给 refs_truncated=true（refs_count 仍为全量）",
+			"withheld 行不输出 refs，未遮罩的 withdrawn 行（操作员/显式历史读）仍按其 refs 输出",
+			"refs 不计入 evidence",
+			// The CLI renders wire-derived state preferentially; legacy fallback
+			// only applies to old projections, and withdrawn_at is never invented.
+			"列表行与详情头的 withdrawn、confidence_state、proof_state 以读投影为准，旧投影缺这些字段才回退派生",
+			"withdrawn=true 而投影没有 withdrawn_at 时留空，不推断时间",
+		},
+		changesToolName: {
+			"行里的 version 是该事件写行后的记录版本（事件版本），不是当前记录的 record_version，也不是断言的 claim_version",
+			"当前记录版本用 saker_facts ids 或 saker_focus 的 record_version",
+			"断言版本用 saker_facts/saker_focus 的 claim_version",
+		},
+		readinessToolName: {
+			"另给 declared_evidence=N（保留的声明原件数，不是未登记数、也不是完整声明集合；其中可能已有登记项）、evidence_incomplete=true、evidence_note（具体未登记项账本未记录，无法确定；可能尚未收口或保全失败）",
+			"recorded 行有缺失文件/URL/artifact 等无原件引用时给 refs_count/refs/refs_truncated（同 facts 口径：逗号分隔 file:/url:/artifact:，400 字符截断；不计入 evidence；withdrawn/missing 行不输出）",
+			"未确认保全的声明不计入 integrity 通过",
+			"review_id/verifier_run 仅在当前断言存在有效通过核验时出现，缺失不等于未核验或未通过，这里只给核验引用，不提供核验正文",
+		},
+	}
+	byName := toolsByName(t, newTools(nil, time.Second))
+	for _, name := range readToolNames {
+		tool, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing tool %q", name)
+		}
+		for _, clause := range want[name] {
+			if !strings.Contains(tool.Description(), clause) {
+				t.Errorf("%s description is missing clarification %q", name, clause)
+			}
+		}
+	}
+}
+
+// fullDescriptionBaseline pins the six full-mode descriptions to the exact
+// bytes the model sees (read-contract-v2 plus the goal/declared-evidence/focus/
+// review/version clarifications; previously harness 3c6b2060). The default arm
+// of the A/B must not move: SAKER_READ_HELP unset or any value other than
+// "layered" keeps these strings, and saker_help returns them verbatim. Update
+// this table only for an intentional contract change, and together with the
+// parity fixture that records the same contract.
+var fullDescriptionBaseline = []struct {
+	name   string
+	bytes  int
+	sha256 string
+}{
+	{boardToolName, 1708, "aa6874187d9cf6b4447ee1a7acfe71792f6b677c89de05107125a0bb6a22416c"},
+	{wakeToolName, 1240, "155cacaa264c8f552d66acb0cba786c5c95b070e1d5a85f4a24b88f10e89685c"},
+	{focusToolName, 2156, "376261fb36bd0d90ad9c897ec28bf3ab73e239a0ba0f40e0f4aeff4aa246e49d"},
+	{factsToolName, 6461, "02c415a62cb999b79538fc162d1875c3b9d13b8f4c15788ee5a6814c422194fa"},
+	{changesToolName, 1431, "664d71033697097253b1191b8218b41d87df6978d7ebf9d2bfbd5d9f6af7ce21"},
+	{readinessToolName, 2096, "43b9d2b46bfd993f33193f92ebdbc2b9e6541d6ca5d0558f720f804825d6b9e2"},
+}
+
+// The default surface is the A arm of the A/B: six read tools, no saker_help,
+// and the full descriptions recorded above byte for byte.
+func TestFullModeDescriptionsMatchTheBaseline(t *testing.T) {
+	byName := toolsByName(t, newTools(nil, time.Second))
+	if len(byName) != len(readToolNames) {
+		t.Fatalf("registered %d tools, want %d", len(byName), len(readToolNames))
+	}
+	if len(fullDescriptionBaseline) != len(readToolNames) {
+		t.Fatalf("baseline lists %d tools, want %d", len(fullDescriptionBaseline), len(readToolNames))
+	}
+	for _, want := range fullDescriptionBaseline {
+		tool, ok := byName[want.name]
+		if !ok {
+			t.Fatalf("full mode is missing %s", want.name)
+		}
+		got := tool.Description()
+		if len(got) != want.bytes {
+			t.Errorf("%s description is %d bytes, baseline is %d", want.name, len(got), want.bytes)
+		}
+		sum := sha256.Sum256([]byte(got))
+		if gotSHA := hex.EncodeToString(sum[:]); gotSHA != want.sha256 {
+			t.Errorf("%s description sha256 = %s, baseline is %s", want.name, gotSHA, want.sha256)
+		}
+	}
+	if _, ok := byName[helpToolName]; ok {
+		t.Fatal("full mode must not register saker_help")
+	}
+}
+
+// newTools is the full-mode constructor used by existing tests and callers
+// that do not opt into layered help. It must ignore the ambient env: only
+// Extension.Load reads SAKER_READ_HELP.
+func TestNewToolsStaysFullWhenEnvIsLayered(t *testing.T) {
+	t.Setenv(readHelpEnvKey, "layered")
+	byName := toolsByName(t, newTools(nil, time.Second))
+	if len(byName) != len(readToolNames) {
+		t.Fatalf("registered %d tools, want %d", len(byName), len(readToolNames))
+	}
+	if _, ok := byName[helpToolName]; ok {
+		t.Fatal("newTools must not register saker_help")
+	}
+	if got := byName[factsToolName].Description(); got != factsToolDescription {
+		t.Fatalf("newTools facts description = %d bytes, want the full %d bytes", len(got), len(factsToolDescription))
+	}
+}
+
+// Layered mode is the B arm: seven tools, only saker_facts gets the short
+// resident contract, the other five descriptions stay identical, the facts
+// schema is untouched, and the new saker_help carries a short description.
+func TestLayeredModeShortensOnlyFactsAndAddsHelp(t *testing.T) {
+	full := toolsByName(t, newTools(nil, time.Second))
+	layered := toolsByName(t, newToolsForMode(nil, time.Second, readHelpModeLayered))
+	if len(layered) != len(readToolNames)+1 {
+		t.Fatalf("layered registered %d tools, want %d", len(layered), len(readToolNames)+1)
+	}
+	for _, name := range readToolNames {
+		if _, ok := layered[name]; !ok {
+			t.Fatalf("layered mode is missing %s", name)
+		}
+	}
+	help, ok := layered[helpToolName]
+	if !ok {
+		t.Fatal("layered mode is missing saker_help")
+	}
+	if help.Description() != helpToolDescription {
+		t.Fatalf("saker_help description = %q, want the short help description", help.Description())
+	}
+	for _, name := range readToolNames {
+		if name == factsToolName {
+			continue
+		}
+		if got, want := layered[name].Description(), full[name].Description(); got != want {
+			t.Errorf("%s description changed in layered mode; only saker_facts may be shortened", name)
+		}
+	}
+	factsLayered := layered[factsToolName]
+	if factsLayered.Description() != factsLayeredDescription {
+		t.Fatal("layered saker_facts does not use the short resident contract")
+	}
+	if len(factsLayered.Description()) >= len(full[factsToolName].Description()) {
+		t.Fatalf("layered facts description is %d bytes, not shorter than the full %d bytes",
+			len(factsLayered.Description()), len(full[factsToolName].Description()))
+	}
+	if got, want := string(factsLayered.Definition().InputSchema.Data), string(full[factsToolName].Definition().InputSchema.Data); got != want {
+		t.Fatalf("layered saker_facts schema changed:\n got: %s\nwant: %s", got, want)
+	}
+	if string(help.Definition().InputSchema.Data) == "" {
+		t.Fatal("saker_help has no input schema")
+	}
+}
+
+// Layered mode changes only the description: the arguments still map to the
+// same read verb flags and still run the CLI.
+func TestLayeredFactsStillMapsArgumentsToTheCLI(t *testing.T) {
+	var requests []commandRequest
+	run := func(_ context.Context, req commandRequest) processResult {
+		requests = append(requests, req)
+		return processResult{stdout: "ok\n"}
+	}
+	tools := toolsByName(t, newToolsForMode(run, time.Second, readHelpModeLayered))
+	result, err := tools[factsToolName].Execute(
+		contextWithToolEnv("", "SAKER_BIN=/turn/saker"),
+		`{"ids":["f_1"],"doc_offset":12,"doc_limit":40}`,
+	)
+	if err != nil {
+		t.Fatalf("Execute returned error: %v", err)
+	}
+	if result.IsError {
+		t.Fatalf("Execute failed: %s", coretool.ResultText(result))
+	}
+	if len(requests) != 1 {
+		t.Fatalf("runner calls = %d, want 1", len(requests))
+	}
+	want := []string{"facts", "--ids", "f_1", "--doc-offset", "12", "--doc-limit", "40"}
+	if got := requests[0].args; !slices.Equal(got, want) {
+		t.Fatalf("argv = %v, want %v", got, want)
+	}
+}
+
+func TestFocusSchemaCarriesTheLayerEnum(t *testing.T) {
+	definition := toolsByName(t, newTools(nil, time.Second))[focusToolName].Definition()
+	var encoded map[string]any
+	if err := json.Unmarshal(definition.InputSchema.Data, &encoded); err != nil {
+		t.Fatalf("decode definition schema: %v", err)
+	}
+	properties, ok := encoded["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("definition properties = %#v", encoded["properties"])
+	}
+	layerProperty, ok := properties["layer"].(map[string]any)
+	if !ok {
+		t.Fatalf("definition layer property = %#v", properties["layer"])
+	}
+	wantEnum := []any{"hot", "warm", "cold", "focus"}
+	got, ok := layerProperty["enum"].([]any)
+	if !ok || !slices.Equal(got, wantEnum) {
+		t.Fatalf("definition layer enum = %v, want hot/warm/cold/focus", got)
+	}
+	// The schema must state the default, not only the enum values: a model that
+	// reads only the schema has to know omitted/focus is hot+warm and that cold
+	// is the explicit continuation. Without this, "hot, warm, cold, focus" looks
+	// like four peer layers and the focus index reads as "all layers".
+	layerDescription, _ := layerProperty["description"].(string)
+	for _, want := range []string{"省略或 focus", "hot+warm", "不含 cold", "cold 用 layer=cold"} {
+		if !strings.Contains(layerDescription, want) {
+			t.Errorf("definition layer description is missing %q: %q", want, layerDescription)
+		}
+	}
+
+	schema := coretool.SchemaOf(focusArgs{})
+	if len(schema.Required) != 0 {
+		t.Fatalf("focus args must all be optional, required = %v", schema.Required)
+	}
+	for _, field := range []string{"intent", "layer", "limit", "cursor"} {
+		if _, ok := schema.Properties.Get(field); !ok {
+			t.Errorf("focus schema is missing %q", field)
+		}
+	}
+	layer, ok := schema.Properties.Get("layer")
+	if !ok || !slices.Equal(layer.Enum, wantEnum) {
+		t.Fatalf("layer enum = %v, want hot/warm/cold/focus", layer.Enum)
+	}
+}
+
+func TestFactsAndChangesSchemasDescribeTheirShapes(t *testing.T) {
+	facts := coretool.SchemaOf(factsArgs{})
+	if len(facts.Required) != 0 {
+		t.Fatalf("facts args must all be optional, required = %v", facts.Required)
+	}
+	for _, field := range []string{"ids", "q", "kind", "intent", "limit", "cursor", "doc_offset", "doc_limit", "evidence_offset", "evidence_limit", "claim_version", "record_version"} {
+		if _, ok := facts.Properties.Get(field); !ok {
+			t.Errorf("facts schema is missing %q", field)
+		}
+	}
+	ids, ok := facts.Properties.Get("ids")
+	if !ok || ids.Type != "array" || ids.Items == nil || ids.Items.Type != "string" {
+		t.Fatalf("facts ids schema = %#v, want array of strings", ids)
+	}
+	for _, field := range []string{"doc_offset", "doc_limit", "evidence_offset", "evidence_limit", "claim_version", "record_version"} {
+		prop, ok := facts.Properties.Get(field)
+		if !ok || prop.Type != "integer" {
+			t.Errorf("facts %s schema = %#v, want integer", field, prop)
+		}
+	}
+
+	changes := coretool.SchemaOf(changesArgs{})
+	if len(changes.Required) != 0 {
+		t.Fatalf("changes args must all be optional, required = %v", changes.Required)
+	}
+	since, ok := changes.Properties.Get("since")
+	if !ok || since.Type != "integer" {
+		t.Fatalf("changes since schema = %#v, want integer", since)
+	}
+}
+
+func TestArgumentsMapToReadVerbFlags(t *testing.T) {
+	cases := []struct {
+		name      string
+		tool      string
+		arguments string
+		want      []string
+	}{
+		{"board empty string", boardToolName, "", []string{"board"}},
+		{"board object", boardToolName, `{}`, []string{"board"}},
+		{"wake defaults", wakeToolName, `{}`, []string{"wake"}},
+		{"wake intent", wakeToolName, `{"intent":"in_x"}`, []string{"wake", "--intent", "in_x"}},
+		{"wake trimmed intent", wakeToolName, `{"intent":"  in_x  "}`, []string{"wake", "--intent", "in_x"}},
+		{"focus defaults", focusToolName, `{}`, []string{"focus"}},
+		{"focus example", focusToolName, `{"layer":"cold","limit":5,"cursor":"c"}`, []string{"focus", "--layer", "cold", "--limit", "5", "--cursor", "c"}},
+		{"focus focus layer copy-back", focusToolName, `{"layer":"focus"}`, []string{"focus", "--layer", "focus"}},
+		{"focus all flags", focusToolName, `{"intent":"in_1","layer":"hot","limit":20,"cursor":"opaque=="}`, []string{"focus", "--intent", "in_1", "--layer", "hot", "--limit", "20", "--cursor", "opaque=="}},
+		{"focus blank and zero omit", focusToolName, `{"intent":"  ","layer":" ","limit":0,"cursor":""}`, []string{"focus"}},
+		{"facts ids array", factsToolName, `{"ids":["a","b"]}`, []string{"facts", "--ids", "a,b"}},
+		{"facts ids trimmed", factsToolName, `{"ids":[" f_1 "," f_2 "]}`, []string{"facts", "--ids", "f_1,f_2"}},
+		{"facts all filters", factsToolName, `{"q":"登录","kind":"vuln","intent":"in_1","limit":7,"cursor":"cur-1"}`, []string{"facts", "--q", "登录", "--kind", "vuln", "--intent", "in_1", "--limit", "7", "--cursor", "cur-1"}},
+		{"facts ids keep other flags", factsToolName, `{"ids":["f_1"],"limit":3,"cursor":"c"}`, []string{"facts", "--ids", "f_1", "--limit", "3", "--cursor", "c"}},
+		{"facts doc page", factsToolName, `{"ids":["f_1"],"doc_offset":120,"doc_limit":500}`, []string{"facts", "--ids", "f_1", "--doc-offset", "120", "--doc-limit", "500"}},
+		{"facts doc zero offset selects doc only", factsToolName, `{"ids":["f_1"],"doc_offset":0}`, []string{"facts", "--ids", "f_1", "--doc-offset", "0"}},
+		{"facts evidence page", factsToolName, `{"ids":["f_1"],"evidence_offset":20,"evidence_limit":5}`, []string{"facts", "--ids", "f_1", "--evidence-offset", "20", "--evidence-limit", "5"}},
+		{"facts both windows", factsToolName, `{"ids":["f_1"],"doc_offset":0,"doc_limit":100,"evidence_offset":0,"evidence_limit":2}`, []string{"facts", "--ids", "f_1", "--doc-offset", "0", "--doc-limit", "100", "--evidence-offset", "0", "--evidence-limit", "2"}},
+		{"facts claim version", factsToolName, `{"ids":["f_1"],"claim_version":1}`, []string{"facts", "--ids", "f_1", "--claim-version", "1"}},
+		{"facts record version", factsToolName, `{"ids":["f_1"],"record_version":3}`, []string{"facts", "--ids", "f_1", "--record-version", "3"}},
+		{"facts version with doc window", factsToolName, `{"ids":["f_1"],"claim_version":2,"doc_offset":0}`, []string{"facts", "--ids", "f_1", "--doc-offset", "0", "--claim-version", "2"}},
+		{"changes defaults", changesToolName, `{}`, []string{"changes"}},
+		{"changes since", changesToolName, `{"since":10}`, []string{"changes", "--since", "10"}},
+		{"changes explicit zero since", changesToolName, `{"since":0}`, []string{"changes", "--since", "0"}},
+		{"changes full", changesToolName, `{"since":18446744073709551615,"limit":3,"cursor":"c"}`, []string{"changes", "--since", "18446744073709551615", "--limit", "3", "--cursor", "c"}},
+		{"readiness defaults", readinessToolName, `{}`, []string{"readiness"}},
+		{"readiness intent", readinessToolName, `{"intent":"in_self"}`, []string{"readiness", "--intent", "in_self"}},
+	}
+
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			var requests []commandRequest
+			run := func(_ context.Context, req commandRequest) processResult {
+				requests = append(requests, req)
+				return processResult{stdout: "ok\n"}
+			}
+			tools := toolsByName(t, newTools(run, time.Second))
+			tool, ok := tools[test.tool]
+			if !ok {
+				t.Fatalf("unknown tool %q", test.tool)
+			}
+			ctx := contextWithToolEnv("", "SAKER_BIN=/turn/saker")
+			result, err := tool.Execute(ctx, test.arguments)
+			if err != nil {
+				t.Fatalf("Execute returned error: %v", err)
+			}
+			if result.IsError {
+				t.Fatalf("Execute failed: %s", coretool.ResultText(result))
+			}
+			if len(requests) != 1 {
+				t.Fatalf("runner calls = %d, want 1", len(requests))
+			}
+			if got := requests[0].args; !slices.Equal(got, test.want) {
+				t.Fatalf("argv = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestInvalidArgumentsAreRejectedBeforeRunningTheCLI(t *testing.T) {
+	cases := []struct {
+		name      string
+		tool      string
+		arguments string
+		want      string
+	}{
+		{"unknown focus field", focusToolName, `{"layers":"cold"}`, "未知参数"},
+		{"unknown board field", boardToolName, `{"verbose":true}`, "未知参数"},
+		{"ids wrong type", factsToolName, `{"ids":"f_1,f_2"}`, "参数 JSON 无效"},
+		{"negative limit", focusToolName, `{"limit":-1}`, "limit 必须是非负整数"},
+		{"invalid layer", focusToolName, `{"layer":"warmx"}`, "layer 只能是 hot/warm/cold/focus"},
+		{"empty ids element", factsToolName, `{"ids":["f_1",""]}`, "ids[1] 不能为空"},
+		{"negative doc offset", factsToolName, `{"ids":["f_1"],"doc_offset":-1}`, "doc_offset 必须是非负整数"},
+		{"negative doc limit", factsToolName, `{"ids":["f_1"],"doc_limit":-2}`, "doc_limit 必须是非负整数"},
+		{"negative evidence offset", factsToolName, `{"ids":["f_1"],"evidence_offset":-1}`, "evidence_offset 必须是非负整数"},
+		{"negative evidence limit", factsToolName, `{"ids":["f_1"],"evidence_limit":-3}`, "evidence_limit 必须是非负整数"},
+		{"doc window needs one id", factsToolName, `{"ids":["f_1","f_2"],"doc_offset":0}`, "只能与恰好一个 ids 元素一起使用"},
+		{"evidence window needs ids", factsToolName, `{"evidence_limit":5}`, "只能与恰好一个 ids 元素一起使用"},
+		{"claim version needs one id", factsToolName, `{"ids":["f_1","f_2"],"claim_version":1}`, "只能与恰好一个 ids 元素一起使用"},
+		{"record version needs one id", factsToolName, `{"record_version":1}`, "只能与恰好一个 ids 元素一起使用"},
+		{"both version selectors", factsToolName, `{"ids":["f_1"],"claim_version":1,"record_version":1}`, "互斥"},
+		{"zero claim version", factsToolName, `{"ids":["f_1"],"claim_version":0}`, "必须是从 1 开始的整数"},
+		{"zero record version", factsToolName, `{"ids":["f_1"],"record_version":0}`, "必须是从 1 开始的整数"},
+		{"negative claim version", factsToolName, `{"ids":["f_1"],"claim_version":-1}`, "参数 JSON 无效"},
+		{"negative record version", factsToolName, `{"ids":["f_1"],"record_version":-1}`, "参数 JSON 无效"},
+		{"malformed json", factsToolName, `{`, "参数 JSON 无效"},
+		{"trailing content", factsToolName, `{} {}`, "多余内容"},
+		{"negative since", changesToolName, `{"since":-1}`, "参数 JSON 无效"},
+	}
+
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			calls := 0
+			run := func(context.Context, commandRequest) processResult {
+				calls++
+				return processResult{stdout: "should not run\n"}
+			}
+			tools := toolsByName(t, newTools(run, time.Second))
+			ctx := contextWithToolEnv("", "SAKER_BIN=/turn/saker", "SAKER_AUTH=Authorization: Bearer turn-secret")
+			result, err := tools[test.tool].Execute(ctx, test.arguments)
+			if err != nil {
+				t.Fatalf("Execute returned error: %v", err)
+			}
+			if calls != 0 {
+				t.Fatalf("CLI ran %d times for invalid arguments", calls)
+			}
+			if !result.IsError {
+				t.Fatalf("invalid arguments were accepted: %s", coretool.ResultText(result))
+			}
+			text := coretool.ResultText(result)
+			for _, want := range []string{"参数无效", test.want, "未读取任何数据"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("error text %q does not contain %q", text, want)
+				}
+			}
+			if strings.Contains(text, "turn-secret") {
+				t.Fatalf("argument error leaked SAKER_AUTH: %q", text)
+			}
+		})
+	}
+}

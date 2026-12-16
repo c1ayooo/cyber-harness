@@ -326,7 +326,7 @@ func probe(ctx context.Context, provCfg ProviderConfig, logger telemetry.Logger,
 	}
 
 	health.State = HealthReady
-	logger.Infof("%s", telemetry.StartupOK("llm", fmt.Sprintf("%s · %dms", llmConfigLabel(result.Provider, result.Model), result.LatencyMs)))
+	logger.Infof("%s", telemetry.StartupOK("llm", fmt.Sprintf("%s · %dms", llmConfigLabel(provCfg.Provider, provCfg.Model), result.LatencyMs)))
 	return health
 }
 

@@ -342,6 +342,10 @@ func stubLLMServer(t *testing.T, reply string, gotAuth *string) *httptest.Server
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"id": "cmpl-1",
+			// TestLLM reports only the model the response names, never the
+			// requested alias; a fixed response model keeps this fixture
+			// independent of the configured name.
+			"model": "stub-model",
 			"choices": []map[string]any{
 				{"message": map[string]any{"role": "assistant", "content": reply}, "finish_reason": "stop"},
 			},
@@ -371,6 +375,25 @@ func TestTestLLMSuccess(t *testing.T) {
 	}
 	if res.LatencyMs < 0 {
 		t.Fatalf("expected non-negative latency, got %d", res.LatencyMs)
+	}
+}
+
+// The configured name may be a gateway alias. Echoing it as a response
+// reported a model even when the upstream supplied no identity at all.
+func TestTestLLMReturnsOnlyResponseModel(t *testing.T) {
+	for _, model := range []string{"served-model", ""} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": model, "choices": []any{map[string]any{"message": map[string]string{"role": "assistant", "content": "ok"}}},
+			})
+		}))
+		defer srv.Close()
+		res, err := newConfig(&fakeConfigStore{}).TestLLM(t.Context(), &types.LLMProbeRequest{
+			Provider: "openai", BaseUrl: srv.URL + "/v1", ApiKey: "fixture", Model: "alias",
+		})
+		if err != nil || !res.GetOk() || res.GetModel() != model {
+			t.Fatalf("want response model %q, got %v, %v", model, res, err)
+		}
 	}
 }
 

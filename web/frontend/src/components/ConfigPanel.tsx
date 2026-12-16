@@ -425,6 +425,23 @@ function LLMTab({
   const profile = profiles.find(item => item.id === selectedProfileID) || profiles[0]
   const configuredProfile = cs?.llm?.providers.find(item => item.id === profile?.id)
 
+  // A late response from another profile must not populate the active form.
+  // Editing the model alone keeps the endpoint's catalogue usable.
+  const listRequest = useRef<AbortController>()
+  const testRequest = useRef<AbortController>()
+  useEffect(() => {
+    setModels([])
+    setModelsError(null)
+    setModelsNotice(null)
+    setFetchingModels(false)
+    return () => listRequest.current?.abort()
+  }, [profile?.id, profile?.provider, profile?.base_url, profile?.api_key, profile?.proxy])
+  useEffect(() => {
+    setResult(null)
+    setTesting(false)
+    return () => testRequest.current?.abort()
+  }, [profile?.id, profile?.provider, profile?.base_url, profile?.api_key, profile?.proxy, profile?.model])
+
   const patchProfile = (patch: Partial<LLMProfileForm>) => {
     if (!profile) return
     setForm(current => ({
@@ -440,28 +457,16 @@ function LLMTab({
     patchProfile({ [key]: value } as Partial<LLMProfileForm>)
   }
 
-  const resetProviderState = () => {
-    setModels([])
-    setModelsError(null)
-    setModelsNotice(null)
-    setResult(null)
-  }
-
   const selectProviderPreset = (value: string) => {
     const selected = LLM_PROVIDER_PRESETS.find(item => item.value === value)
     if (!selected) return
     patchProfile({ provider: selected.protocol, base_url: selected.baseUrl })
-    resetProviderState()
   }
 
   const addProfile = () => {
     const next = blankLLMProfile(`llm-${Date.now()}`, t('newProfileName'))
     setForm(current => ({ ...current, llm: { ...current.llm, providers: [...current.llm.providers, next] } }))
     onSelectProfile(next.id)
-    setModels([])
-    setModelsError(null)
-    setModelsNotice(null)
-    setResult(null)
   }
 
   const removeProfile = () => {
@@ -473,10 +478,6 @@ function LLMTab({
       llm: { ...current.llm, active_profile: nextActive, providers: remaining },
     }))
     onSelectProfile(remaining[0].id)
-    setModels([])
-    setModelsError(null)
-    setModelsNotice(null)
-    setResult(null)
   }
 
   const setActiveProfile = () => {
@@ -490,7 +491,10 @@ function LLMTab({
 
   const handleFetchModels = async () => {
     if (!profile) return
+    const request = new AbortController()
+    listRequest.current = request
     setFetchingModels(true)
+    setModels([])
     setModelsError(null)
     setModelsNotice(null)
     try {
@@ -500,24 +504,28 @@ function LLMTab({
         baseUrl: profile.base_url,
         apiKey: profile.api_key,
         proxy: profile.proxy,
-      })
+      }, request.signal)
+      if (request.signal.aborted) return
       if (res.ok) {
-        setModels(res.models ?? [])
+        setModels([...new Set(res.models)])
         if (!res.supported) setModelsNotice(t('modelsUnsupported'))
         else if ((res.models ?? []).length === 0) setModelsNotice(t('modelsEmpty'))
       } else {
         setModelsError(res.error || t('modelsFailed'))
       }
     } catch (err: unknown) {
+      if (request.signal.aborted) return
       const message = err instanceof Error ? err.message : String(err)
       setModelsError(message || t('modelsFailed'))
     } finally {
-      setFetchingModels(false)
+      if (!request.signal.aborted) setFetchingModels(false)
     }
   }
 
   const handleTest = async () => {
     if (!profile) return
+    const request = new AbortController()
+    testRequest.current = request
     setTesting(true)
     setResult(null)
     try {
@@ -528,13 +536,14 @@ function LLMTab({
         apiKey: profile.api_key,
         model: profile.model,
         proxy: profile.proxy,
-      })
-      setResult(res)
+      }, request.signal)
+      if (!request.signal.aborted) setResult(res)
     } catch (err: unknown) {
+      if (request.signal.aborted) return
       const message = err instanceof Error ? err.message : String(err)
       setResult(create(LLMProbeResultSchema, { ok: false, provider: profile.provider, model: profile.model, error: message || t('testFailed') }))
     } finally {
-      setTesting(false)
+      if (!request.signal.aborted) setTesting(false)
     }
   }
 
@@ -550,7 +559,7 @@ function LLMTab({
           const active = item.id === form.llm.active_profile
           const selected = item.id === profile.id
           return (
-            <button key={item.id} type="button" onClick={() => { onSelectProfile(item.id); setModels([]); setModelsError(null); setModelsNotice(null); setResult(null) }}>
+            <button key={item.id} type="button" onClick={() => onSelectProfile(item.id)}>
               <Badge
                 variant={active ? 'success' : selected ? 'secondary' : 'outline'}
                 className={cn('gap-1.5 py-1 text-xs transition-colors', selected && 'ring-2 ring-primary/15')}

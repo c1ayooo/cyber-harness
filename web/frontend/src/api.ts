@@ -211,12 +211,12 @@ export async function setGuardrailMode(mode: 'safe' | 'auto'): Promise<ConfigVie
 }
 
 // Blank api_key asks the server to reuse the stored secret.
-export async function testLLM(req: MessageInitShape<typeof LLMProbeRequestSchema>): Promise<LLMProbeResult> {
-  return cyberRPC.config.testLLM(req)
+export async function testLLM(req: MessageInitShape<typeof LLMProbeRequestSchema>, signal?: AbortSignal): Promise<LLMProbeResult> {
+  return cyberRPC.config.testLLM(req, { signal })
 }
 
-export async function listLLMModels(req: MessageInitShape<typeof LLMProbeRequestSchema>): Promise<ListModelsResult> {
-  return cyberRPC.config.listModels(req)
+export async function listLLMModels(req: MessageInitShape<typeof LLMProbeRequestSchema>, signal?: AbortSignal): Promise<ListModelsResult> {
+  return cyberRPC.config.listModels(req, { signal })
 }
 
 // testConn probes the external dependencies of a settings section

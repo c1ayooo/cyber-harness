@@ -178,6 +178,7 @@ export function ModelCombobox({ value, onChange, models, loading = false, error,
               className="shrink-0"
               onMouseDown={(e) => e.preventDefault()}
               onClick={onRefresh}
+              aria-label={t('fetchModels')}
               disabled={loading}
             >
               <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />

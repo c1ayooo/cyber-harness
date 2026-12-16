@@ -54,6 +54,7 @@ func TestExcludedToolsParsing(t *testing.T) {
 		{"subagent", []string{"subagent"}},
 		{" SubAgent , IOA ", []string{"ioa", "subagent"}},
 		{"ioa", []string{"ioa"}},
+		{"SAKERREAD", []string{"sakerread"}},
 	} {
 		t.Run(test.value, func(t *testing.T) {
 			t.Setenv(excludeToolsEnv, test.value)
@@ -96,6 +97,35 @@ func TestExcludedSubagentKeepsEngineComposition(t *testing.T) {
 	_, runtime := loadCyberScan(t, c)
 	if hasTool(runtime, "subagent") {
 		t.Fatal("engine composition re-exposed the subagent tool")
+	}
+}
+
+// A session profile composes the six Saker read-only tools by default; excluding
+// "sakerread" removes that model-facing surface for a control group while the
+// rest of the session tools (and the CLI the shell can still call) stay.
+func TestExcludedSakerReadRemovesReadOnlyTools(t *testing.T) {
+	readTools := []string{"saker_board", "saker_wake", "saker_focus", "saker_facts", "saker_changes", "saker_readiness"}
+
+	t.Setenv(excludeToolsEnv, "")
+	_, defRuntime := loadCyberScan(t, minimalConfig(&agentsession.Config{}))
+	for _, name := range readTools {
+		if !hasTool(defRuntime, name) {
+			t.Fatalf("the default session profile must compose %s", name)
+		}
+	}
+
+	t.Setenv(excludeToolsEnv, "sakerread")
+	_, excludedRuntime := loadCyberScan(t, minimalConfig(&agentsession.Config{}))
+	for _, name := range readTools {
+		if hasTool(excludedRuntime, name) {
+			t.Fatalf("CYBER_EXCLUDE_TOOLS=sakerread still exposed %s", name)
+		}
+	}
+	if !hasTool(excludedRuntime, "subagent") {
+		t.Fatal("excluding sakerread removed an unrelated session tool")
+	}
+	if !hasTool(excludedRuntime, "bash") {
+		t.Fatal("excluding sakerread removed the shell tool the CLI fallback depends on")
 	}
 }
 
